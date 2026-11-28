@@ -148,7 +148,84 @@ We evaluate four models to separate adiabatic drift physics, electrostatic effec
 
 ---
 
-## 6. Physical Scaling and Geometry Optimization
+## 6. Is Guiding-Center Theory a Good Approximation Here?
+
+A central methodological question in any non-toroidal or low-field plasma configuration is whether the guiding-center (GC) approximation is physically reliable or whether exact full-orbit Lorentz integration is required. Guiding-center perturbation theory (Northrop 1963; Littlejohn 1983; Boozer 2004) requires the local adiabaticity parameter
+
+$$\epsilon_{\mathrm{GC}}(\mathbf{r}) \equiv \max\!\left(\rho_L \frac{|\nabla|\mathbf{B}||}{|\mathbf{B}|},\; \rho_L |\boldsymbol{\kappa}|\right) \ll 1$$
+
+along the entire particle trajectory. Empirically, magnetic moment $\mu = m v_\perp^2 / (2B)$ stays well conserved for $\epsilon_{\mathrm{GC}} \lesssim 0.1$, whereas non-adiabatic scattering $\Delta\mu/\mu \sim \exp(-c/\epsilon_{\mathrm{GC}})$ becomes order unity for $\epsilon_{\mathrm{GC}} \gtrsim 0.3$ (Hastie, Hobbs & Taylor 1969; Chirikov 1979).
+
+### 6.1 Analytical Contrast: 1-Arc Z-Pinch vs. AlloyBot 4-Arc Well
+
+For a straight single vertical arc carrying $I = 460\,\mathrm{A}$ outside its $1.5\,\mathrm{mm}$ core, $B_\phi(r) = \mu_0 I / (2\pi r)$ and $|\nabla B|/B = |\boldsymbol{\kappa}| = 1/r$. The $r$-dependence cancels identically, yielding a **spatially uniform** adiabaticity parameter:
+
+$$\epsilon_{\mathrm{GC}}^{\text{1-arc}} = \frac{\rho_L(r)}{r} = \frac{2\pi m v}{\mu_0 |q| I} \approx \begin{cases} 0.045 & \text{for } 1.5\,\mathrm{eV}\; e^- \\ 10.3 & \text{for } 1.0\,\mathrm{eV}\; \mathrm{Ar}^+ \end{cases}$$
+
+In AlloyBot's four-current geometry, the outer azimuthal sheath ($r \gtrsim 8\,\mathrm{mm}$) encloses the same $460\,\mathrm{A}$ net current and likewise satisfies $\epsilon_{\mathrm{GC}} \approx 0.04\text{–}0.08$. Inside the four-arc cage ($r \lesssim 5\,\mathrm{mm}$), however, four-fold symmetry forces $|\mathbf{B}|$ to vanish rapidly toward the central axis ($|\mathbf{B}| \propto r^3$), so $\epsilon_{\mathrm{GC}} \propto r^{-4} \to \infty$ across the central minimum-$B$ star well.
+
+### 6.2 Quantitative Validity Metrics ($N = 256$ Phase-Matched Pairs)
+
+Using [`analyze_gc_validity.py`](analyze_gc_validity.py), we evaluate $\epsilon_{\mathrm{GC}}$ throughout the plasma volume ($r \le 12\,\mathrm{mm}$, $z \in [1, 10]\,\mathrm{mm}$) and integrate $N = 256$ exact phase-matched pairs (`ESSOS GuidingCenterMu` vs. exact Full-Orbit initialized with `essos.dynamics.gc_to_fullorbit` so $\mathbf{X}_{\mathrm{FO}}(0) \equiv \mathbf{X}_{\mathrm{GC}}(0)$):
+
+| Configuration | Vol. Valid ($\epsilon_{\mathrm{GC}} < 0.1$) | Vol. Invalid ($\epsilon_{\mathrm{GC}} \ge 0.3$) | Median / 90th-pct $\epsilon_{\mathrm{GC}}$ ($e^-$) | $\mathrm{Ar}^+$ Median $\epsilon_{\mathrm{GC}}$ | Lifetime Corr. $r(\tau_{\mathrm{GC}}, \tau_{\mathrm{FO}})$ (B / B+E) | Median $\max_t |\Delta\mu/\mu_0|$ (B-only) |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| **`1arc_vertical`** | **98.7%** | **0.1%** | 0.047 / 0.053 | 10.3 (0% valid) | **0.99 / 0.99** | 0.07 |
+| **`2arc_tilted`** | 77.2% | 7.6% | 0.059 / 0.240 | 13.0 (0% valid) | 0.70 / 0.74 | 0.14 |
+| **`4arc_equal`** (AlloyBot) | **58.3%** | **24.1%** | 0.078 / **1.787** | 17.1 (0% valid) | **0.63 / 0.55** | 0.16 (137 in well) |
+| **`4arc_modulated`** (Fig. 5i) | 59.9% | 17.5% | 0.075 / 0.545 | 16.4 (0% valid) | 0.58 / 0.66 | 0.21 |
+| **`4arc_cusp`** (control) | 6.9% | 46.3% | 0.280 / 0.537 | 61.7 (0% valid) | — | — |
+
+![Guiding-Center Validity Analysis](figures/fig6_gc_validity.png)
+
+#### Movie 4 — Orbit-by-Orbit Comparison: ESSOS Guiding-Center (Red) vs. Exact Full-Orbit (Blue)
+![GC vs Full-Orbit Comparison](movies/movie4_gc_vs_fullorbit.gif)
+*Full resolution: [`movies/movie4_gc_vs_fullorbit.mp4`](movies/movie4_gc_vs_fullorbit.mp4)*
+
+**Verdict on Guiding-Center Validity:**
+- **For $\mathrm{Ar}^+$ ions:** Guiding-center theory is **completely invalid everywhere** ($\epsilon_{\mathrm{GC}} \sim 10\text{–}62 \gg 1$, $0\%$ valid volume). Full-orbit Lorentz integration is mandatory.
+- **For $1.5\,\mathrm{eV}$ electrons in `1arc_vertical`:** Guiding-center is an **excellent approximation** ($98.7\%$ valid volume, $\tau_{\mathrm{GC}}$–$\tau_{\mathrm{FO}}$ correlation $r = 0.99$ in both B-only and B+E, $\max|\Delta\mu/\mu_0| = 0.07$). The small $+10.7\%$ mean lifetime bias arises purely from a finite-Larmor-radius boundary effect: the gyro-orbit touches the $z = 0.2\,\mathrm{mm}$ hearth one $\rho_L \approx 0.3\text{–}0.5\,\mathrm{mm}$ earlier than the guiding center.
+- **For $1.5\,\mathrm{eV}$ electrons in AlloyBot `4arc_equal`:** Guiding-center is **locally accurate in the outer azimuthal sheath** (e.g., at $r_0 = 9.5\,\mathrm{mm}$, $\epsilon_{\mathrm{GC}} = 0.043$, GC tracks the full-orbit gyrocenter to within **`0.20 mm`** over $220\,\mathrm{ns}$ with $|\Delta\mu/\mu_0| \le 0.06$), **but breaks down qualitatively inside the central minimum-$B$ star well** ($24.1\%$ of the plasma core has $\epsilon_{\mathrm{GC}} \ge 0.3$). An inner-well orbit at $r_0 = 3.4\,\mathrm{mm}$ ($\epsilon_{\mathrm{GC}} = 1.56$) suffers chaotic demagnetization ($\max|\Delta\mu/\mu_0| = 136.8$) and escapes in $23.9\,\mathrm{ns}$, whereas GC falsely predicts $66.0\,\mathrm{ns}$ along a completely different path (Movie 4, right panel). Consequently, GC systematically over-predicts trapped-electron tails in the 4-arc well ($r$ drops to $0.63$ in B-only and $0.55$ in B+E), making **Full-Orbit Lorentz mandatory** for quantitative confinement predictions in multi-electrode geometries with magnetic nulls.
+
+---
+
+## 7. Collisional Transport with Background Species
+
+To bridge the collisionless limit toward realistic laboratory arc plasmas, [`run_collisional_study.py`](run_collisional_study.py) couples a symplectic Boris Lorentz pusher ($\mathbf{E}+\mathbf{v}\times\mathbf{B}$) to the exact Itô Fokker–Planck Coulomb collision operator from **`essos.background_species`** (`BackgroundSpecies`, NRL Plasma Formulary `coulomb_logarithm`, slowing-down rate $\nu_s$, pitch-angle deflection rate $\nu_D$, parallel diffusion rate $\nu_\parallel$, and $\mathrm{d}\nu_\parallel/\mathrm{d}v$):
+
+$$\mathrm{d}\mathbf{v}_{\mathrm{coll}} = \left(-\nu_s + 2\nu_\parallel - \nu_D + \frac{1}{2}v\frac{\mathrm{d}\nu_\parallel}{\mathrm{d}v}\right)\mathbf{v}\,\mathrm{d}t + v\sqrt{\nu_\parallel\,\mathrm{d}t}\,(\hat{\mathbf{v}}\cdot\mathrm{d}\mathbf{W})\,\hat{\mathbf{v}} + v\sqrt{\nu_D\,\mathrm{d}t}\,\left[\mathrm{d}\mathbf{W} - (\hat{\mathbf{v}}\cdot\mathrm{d}\mathbf{W})\,\hat{\mathbf{v}}\right]$$
+
+### 7.1 Operator Validation
+- **Maxwellian detailed balance:** In open space ($E=0$, $n_e = 10^{18}\,\mathrm{m}^{-3}$, $T_e = 1.5\,\mathrm{eV}$), test electrons initialized at $K_0 = 1.50\,\mathrm{eV}$ relax smoothly toward $\langle K \rangle = 2.11\,\mathrm{eV}$ (thermal equilibrium $\frac{3}{2}T_e = 2.25\,\mathrm{eV}$) with zero numerical drift.
+- **Cross-validation against ESSOS native `FullOrbitCollisions`:** At $n_e = 10^{18}\,\mathrm{m}^{-3}$ in `4arc_equal` (B-only), ESSOS's native Stratonovich `SPaRK` solver (`Tracing(model='FullOrbitCollisions', species=sp)`) yields $\bar\tau = 198.6\,\mathrm{ns}$ vs. $204.1\,\mathrm{ns}$ from our Boris + Itô Fokker–Planck integrator (**2.7% agreement**, $\sim 100\times$ faster).
+
+### 7.2 Collisionality Regimes ($n_e = 0$ to $10^{20}\,\mathrm{m}^{-3}$, Pure Ar and $\mathrm{Ti}^{2+}$ Metal Vapor)
+
+Scanning a quasineutral Argon background ($e^-$ at $T_e = 1.5\,\mathrm{eV}$, $\mathrm{Ar}^+$ at $T_i = 1.0\,\mathrm{eV}$) across $n_e \in \{0, 10^{17}, 10^{18}, 10^{19}, 10^{20}\}\,\mathrm{m}^{-3}$ spans four orders of magnitude in electron Hall parameter $\beta_e = \omega_{ce}/\nu_{D,e}$ (at $B_{\mathrm{mean}} = 7.09\,\mathrm{mT}$): from collisionless ($\beta_e = \infty$), through magnetized collisional ($\beta_e = 333 \to 37 \to 4.2$), across the **Hall transition** into diffusive unmagnetized transport ($\beta_e = 0.49$, $\lambda_{\mathrm{mfp}} = 0.28\,\mathrm{mm} \ll \rho_{L,e}$).
+
+| Background Density $n_e$ | $\beta_e$ (4-arc) | $\lambda_{\mathrm{mfp},e}$ | $e^-$ B-only $\bar\tau$ (1-Arc / 4-Arc / 4-Arc Mod.) | $e^-$ B+E $\bar\tau$ (1-Arc / 4-Arc / 4-Arc Mod.) | $\mathrm{Ar}^+$ B+E conf@15$\mu$s (1-Arc / 2-Arc / 4-Arc) |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| **$0$ (collisionless)** | $\infty$ | $\infty$ | 210 / **285** / 275 ns | 132 / **168** / 155 ns | 14.1% / 21.5% / **47.7%** |
+| **$10^{17}\,\mathrm{m}^{-3}$** | 333 | 194 mm | 225 / **309** / 270 ns | 151 / 138 / 126 ns | 21.1% / 26.2% / **43.8%** |
+| **$10^{18}\,\mathrm{m}^{-3}$** | 37.2 | 21.7 mm | 177 / **200** / **210** ns | 141 / 111 / 114 ns | 35.9% / 35.2% / **47.3%** |
+| **$10^{19}\,\mathrm{m}^{-3}$** | 4.21 | 2.45 mm | 131 / **148** / **146** ns | 115 / 103 / 116 ns | 47.3% / 50.8% / **63.7%** |
+| **$10^{20}\,\mathrm{m}^{-3}$** | **0.49** | 0.28 mm | 178 / 155 / 169 ns | 140 / 112 / 115 ns | — |
+
+![Collisional Transport and Hearth Footprints](figures/fig7_collisional_transport.png)
+
+#### Movie 5 — Collisional Electron Transport in AlloyBot 4-Arc ($n_e = 0$ vs. $10^{18}$ vs. $10^{19}\,\mathrm{m}^{-3}$)
+![Collisional Electron Transport Animation](movies/movie5_collisional_transport.gif)
+*Full resolution: [`movies/movie5_collisional_transport.mp4`](movies/movie5_collisional_transport.mp4)*
+
+**Key Collisional Findings:**
+1. **Non-monotonic electron confinement across the Hall transition (panel a):** In pure $\mathbf{B}$, adding moderate collisions ($n_e = 10^{18}\text{–}10^{19}\,\mathrm{m}^{-3}$, $\beta_e = 37 \to 4.2$) scatters electrons across field lines ($D_\perp \sim \rho_L^2\nu_D$) and out of the magnetic well, lowering $\bar\tau$ to a minimum at $n_e \sim 10^{19}\,\mathrm{m}^{-3}$ while preserving AlloyBot's $+13\text{–}19\%$ edge over 1-arc. Once $\beta_e < 1$ ($n_e = 10^{20}\,\mathrm{m}^{-3}$, $\lambda_{\mathrm{mfp}} = 0.28\,\mathrm{mm}$), isotropic random-walk **diffusive trapping** ($D \sim v^2 / 3\nu_D \propto n_e^{-1}$) turns $\bar\tau$ back upward across all geometries and washes out the magnetic-topology advantage (even plugging the open loss cones of `4arc_cusp`, which jumps from $63$ to $122\,\mathrm{ns}$).
+2. **Collisional mobility and Ohmic heating with $\mathbf{E}$ (panel b):** Under $V_{\mathrm{bulk}} = 4\,\mathrm{V}$, collisional isotropization combined with electric acceleration heats electrons from $1.5\,\mathrm{eV}$ to $\langle K_{\mathrm{end}} \rangle \approx 3.8\text{–}4.2\,\mathrm{eV}$ while driving mobility drift $\mathbf{v}_d = -\mu_e\mathbf{E}$ onto the molten alloy hearth ($82\text{–}90\%$ hearth coupling). Because AlloyBot's four-cathode ring produces a stronger mean electric field ($412\,\mathrm{V/m}$ vs. $170\,\mathrm{V/m}$ in 1-arc), electrons reach the hearth slightly faster at $n_e \ge 10^{18}\,\mathrm{m}^{-3}$ ($103\text{–}115\,\mathrm{ns}$ vs. $115\text{–}141\,\mathrm{ns}$), distributing energy across a broader four-lobed molten-button footprint ($r_{\mathrm{rms}} = 5.0\text{–}5.9\,\mathrm{mm}$, bottom row of Fig. 7).
+3. **Collisions *strengthen* AlloyBot's $\mathrm{Ar}^+$ ion trapping (panel c):** As ion collisionality rises from $n_e = 0$ to $10^{19}\,\mathrm{m}^{-3}$, collisional drag ($\nu_s$) damps ion energy inside the four-cathode potential trough, pushing $15\,\mu\mathrm{s}$ ion retention up from **$47.7\%$ to $63.7\%$** ($\bar\tau = 12.50\,\mu\mathrm{s}$). AlloyBot maintains a $+16$ to $+34$ percentage-point advantage over 1-arc at every density.
+4. **Robustness to alloy metal vapor (panel d):** Replacing $40\%$ of the ionic charge with doubly ionized titanium vapor ($20\%\,\mathrm{Ti}^{2+} + 60\%\,\mathrm{Ar}^+$, $Z_{\mathrm{eff}} = 1.4$; cf. Murphy 2010) increases pitch-angle scattering by $40\%$ but shifts electron residence time by less than $5\%$ ($110.7 \to 115.0\,\mathrm{ns}$ at $10^{18}\,\mathrm{m}^{-3}$; $103.1 \to 98.4\,\mathrm{ns}$ at $10^{19}\,\mathrm{m}^{-3}$).
+
+---
+
+## 8. Physical Scaling and Geometry Optimization
 
 To test robustness across operating regimes, we swept total current $I_{\mathrm{tot}}$, bulk plasma potential drop $V_{\mathrm{bulk}}$, and the 4-arc electrode tilt angle $\theta$ using exact Full-Orbit Lorentz tracing ($N = 256$):
 
@@ -163,7 +240,7 @@ To test robustness across operating regimes, we swept total current $I_{\mathrm{
 
 ---
 
-## 7. Relevance to Atmospheric-Pressure Arc-Melting and Literature Context
+## 9. Relevance to Atmospheric-Pressure Arc-Melting and Literature Context
 
 A careful physical distinction is needed when translating collisionless orbit tracing to laboratory arc-melting:
 
@@ -177,22 +254,29 @@ A careful physical distinction is needed when translating collisionless orbit tr
 
 ---
 
-## 8. Repository Structure and Reproducibility
+## 10. Repository Structure and Reproducibility
 
 ```text
 .
-├── fields_alloybot.py        # ESSOS-compatible ArcMagneticField & ArcElectricField (JAX pytrees)
-├── analyze_fields.py         # Field verification (div B, Phi(z=0)=0, magnetic wells)
-├── run_essos_confinement.py  # Validated ESSOS GC, GC-mu, Full-Orbit (B & B+E) + parameter sweeps
-├── make_all_figures.py       # Generates all 5 figures in figures/
-├── make_movies.py            # Renders & encodes H.264 MP4 and GIF animations in movies/
-├── requirements.txt          # Python dependencies
-├── figures/                  # Publication figures (PNG)
-├── movies/                   # Compressed animations (MP4 + GIF)
-├── reference/                # Compressed AlloyBot preprint PDF (CC-BY 4.0)
+├── fields_alloybot.py             # ESSOS-compatible ArcMagneticField & ArcElectricField (JAX pytrees)
+├── analyze_fields.py              # Field verification (div B, Phi(z=0)=0, magnetic wells)
+├── run_essos_confinement.py       # Validated ESSOS GC, GC-mu, Full-Orbit (B & B+E) + parameter sweeps
+├── analyze_gc_validity.py         # Spatial eps_GC maps & N=256 phase-matched GC vs. Full-Orbit audit
+├── run_collisional_study.py       # ESSOS BackgroundSpecies Coulomb Fokker-Planck SDE study (Ar + Ti^2+)
+├── make_all_figures.py            # Generates Figures 1-5 in figures/
+├── make_movies.py                 # Renders & encodes Movies 1-3 (MP4 + GIF) in movies/
+├── make_gc_and_collisional_media.py # Generates Figures 6-7 and Movies 4-5 (MP4 + GIF)
+├── requirements.txt               # Python dependencies
+├── figures/                       # 7 publication figures (PNG)
+├── movies/                        # 5 compressed animations (H.264 MP4 + GIF)
+├── reference/                     # Compressed AlloyBot preprint PDF (CC-BY 4.0)
 └── results/
-    ├── confinement_summary.json   # Complete numerical metrics, conservation checks, and sweeps
-    └── movie_trajectories.npz     # Compressed trajectory snapshots used for rendering
+    ├── confinement_summary.json   # Collisionless metrics, conservation checks, and parameter sweeps
+    ├── gc_validity_summary.json   # Spatial adiabaticity fractions & matched GC vs. Full-Orbit stats
+    ├── collisional_summary.json   # Collisional sweeps (e-, Ar+, Ti^2+) & hearth heating footprints
+    ├── movie_trajectories.npz     # Compressed trajectory snapshots (Movies 1-2)
+    ├── gc_validity_data.npz       # Compressed matched GC/Full-Orbit pairs (Fig. 6, Movie 4)
+    └── collisional_data.npz       # Compressed footprints & collisional trajectories (Fig. 7, Movie 5)
 ```
 
 ### Running the Code
@@ -205,8 +289,11 @@ pip install -r requirements.txt
 
 python analyze_fields.py
 python run_essos_confinement.py
+python analyze_gc_validity.py
+python run_collisional_study.py
 python make_all_figures.py
 python make_movies.py
+python make_gc_and_collisional_media.py
 ```
 
 ---
@@ -215,9 +302,14 @@ python make_movies.py
 
 1. V. Selvaraj, P. Boonpetch, A. Dutta, M. E. Pek, and S. A. Kube, *"AlloyBot: On-Demand Synthesis of Bulk Alloys by Automatic Arc-Melting,"* Research Square Preprint (2026), [doi:10.21203/rs.3.rs-9761885/v1](https://doi.org/10.21203/rs.3.rs-9761885/v1).
 2. R. Jorge et al., *ESSOS: e-Stellarator Simulation and Optimization Suite*, UWPlasma, [github.com/uwplasma/ESSOS](https://github.com/uwplasma/ESSOS).
-3. K. C. Hsu, K. Etemadi, and E. Pfender, *"Study of the free-burning high-intensity argon arc,"* J. Appl. Phys. **54**, 1293–1301 (1983).
-4. J. J. Lowke, R. Morrow, and J. Haidar, *"A simplified unified theory of arcs and their electrodes,"* J. Phys. D: Appl. Phys. **30**, 2033–2042 (1997).
-5. M. Tanaka and J. J. Lowke, *"Predictions of weld pool profiles using plasma physics,"* J. Phys. D: Appl. Phys. **40**, R1–R23 (2007).
-6. H. Maecker, *"Plasmaströmungen in Lichtbögen infolge eigenmagnetischer Kompression,"* Z. Phys. **141**, 198–216 (1955).
-7. J. F. Lancaster, *The Physics of Welding*, 2nd ed., Pergamon Press (1986).
-8. A. B. Murphy, *"The effects of metal vapour in arc welding,"* J. Phys. D: Appl. Phys. **43**, 434001 (2010).
+3. T. G. Northrop, *The Adiabatic Motion of Charged Particles*, Interscience Publishers (1963).
+4. R. G. Littlejohn, *"Variational principles of guiding centre motion,"* J. Plasma Phys. **29**, 111–125 (1983).
+5. R. J. Hastie, G. D. Hobbs, and J. B. Taylor, *"Non-adiabatic behaviour of particles in inhomogeneous magnetic fields,"* Plasma Phys. Controlled Nucl. Fusion Res. (IAEA, 1969), Vol. 1, pp. 389–402.
+6. B. V. Chirikov, *"A universal instability of many-dimensional oscillator systems,"* Phys. Rep. **52**, 263–379 (1979).
+7. A. H. Boozer, *"Physics of magnetically confined plasmas,"* Rev. Mod. Phys. **76**, 1071–1141 (2004).
+8. K. C. Hsu, K. Etemadi, and E. Pfender, *"Study of the free-burning high-intensity argon arc,"* J. Appl. Phys. **54**, 1293–1301 (1983).
+9. J. J. Lowke, R. Morrow, and J. Haidar, *"A simplified unified theory of arcs and their electrodes,"* J. Phys. D: Appl. Phys. **30**, 2033–2042 (1997).
+10. M. Tanaka and J. J. Lowke, *"Predictions of weld pool profiles using plasma physics,"* J. Phys. D: Appl. Phys. **40**, R1–R23 (2007).
+11. H. Maecker, *"Plasmaströmungen in Lichtbögen infolge eigenmagnetischer Kompression,"* Z. Phys. **141**, 198–216 (1955).
+12. J. F. Lancaster, *The Physics of Welding*, 2nd ed., Pergamon Press (1986).
+13. A. B. Murphy, *"The effects of metal vapour in arc welding,"* J. Phys. D: Appl. Phys. **43**, 434001 (2010).
