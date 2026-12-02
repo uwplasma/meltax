@@ -4,6 +4,8 @@ Multi-physics modeling, charged-particle transport, 3D arc current continuity, l
 
 This repository compares AlloyBot's four-current geometry against single- and two-electrode baselines at fixed total current (460 A), audits guiding-center validity, maps Coulomb and neutral-gas collisions from vacuum-arc to atmospheric-pressure Argon (`0.01–700 mbar`), solves 3D self-consistent arc coalescence, optimizes four-channel stirring waveforms in a 3D molten Ti–6Al–4V pool via reverse-mode automatic differentiation, and closes the cathode/anode sheath voltage budget.
 
+**Manuscript Preprint:** [**`preprint/alloybot_arc_mhd_preprint.pdf`**](preprint/alloybot_arc_mhd_preprint.pdf) ([LaTeX source & BibTeX in `preprint/`](preprint/))
+
 **Contents:** [Summary](#summary-of-findings) · [UWPlasma PRs](#uwplasma-stack-and-upstream-pull-requests) · [1. Geometry](#1-alloybot-geometry) · [2. Fields](#2-electromagnetic-fields) · [3. Collisionless Confinement](#3-collisionless-confinement-and-scaling) · [4. Guiding-Center Validity](#4-validity-of-the-guiding-center-approximation) · [5. Coulomb Collisions](#5-collisional-transport-with-background-species) · [6. 3D Arc Continuity & Coalescence](#6-self-consistent-3d-arc-continuity-and-coalescence) · [7. Neutral Argon Pressure Scan](#7-partially-ionized-argon-transport-across-pressure) · [8. Molten-Pool MHD & Waveform Optimization](#8-coupled-3d-molten-pool-mhd-and-waveform-optimization) · [9. Electrode Sheaths & PIC Roadmap](#9-electrode-sheath-physics-and-pic-roadmap) · [10. Experimental Roadmap](#10-prioritized-experimental-roadmap-for-alloybot) · [11. Reproducibility](#11-reproducing-the-results) · [References](#references)
 
 ---
@@ -420,6 +422,7 @@ python make_phase2_figures_and_movies.py
 | [`run_sheath_analysis.py`](run_sheath_analysis.py) | Coupled thermionic W cathode + molten anode sheath solver (`SOLVAX`) and 1D3V `JAX-in-Cell` PIC benchmarks |
 | [`make_all_figures.py`](make_all_figures.py) / [`make_movies.py`](make_movies.py) / [`make_gc_and_collisional_media.py`](make_gc_and_collisional_media.py) | Figures 1–7 and Movies 1–5 |
 | [`make_phase2_figures_and_movies.py`](make_phase2_figures_and_movies.py) | Figures 8–12 and compressed Movies 6–7 |
+| [`preprint/`](preprint/) | Two-column `revtex4-2` manuscript source (`main.tex`, `references.bib`, `make_preprint_figures.py`) and compiled [`alloybot_arc_mhd_preprint.pdf`](preprint/alloybot_arc_mhd_preprint.pdf) |
 | [`results/`](results/) | JSON summary metrics and compressed `float32` `.npz` archives |
 
 ---
