@@ -1,7 +1,12 @@
-jax>=0.4.28
-jaxlib>=0.4.28
-diffrax>=0.5.0
+jax>=0.6.2
+jaxlib>=0.6.2
+diffrax>=0.7.1
+optax>=0.2.0
+solvax>=0.37.0
 numpy>=1.26
 scipy>=1.12
 matplotlib>=3.8
-# Install ESSOS from https://github.com/uwplasma/ESSOS
+# UWPlasma stack:
+# - ESSOS:        https://github.com/uwplasma/ESSOS (PR #284: neutral-gas collisions, ElectricField, TimeDependentField)
+# - HARTMAX:      https://github.com/uwplasma/HARTMAX (PR #364: Marangoni shear, surface current, passive-scalar mixing)
+# - JAX-in-Cell:  https://github.com/uwplasma/JAX-in-Cell (1D3V kinetic PIC sheath benchmark)
