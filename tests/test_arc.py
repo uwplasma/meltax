@@ -1,0 +1,76 @@
+"""Operator checks of the arc model against closed forms, and a coarse end-to-end balance."""
+import jax
+
+jax.config.update("jax_enable_x64", True)
+import jax.numpy as jnp
+import numpy as np
+import pytest
+from solvax import flux_form_operator
+
+from alloybot.arc import MU0, P_ENDS, PHI_ENDS, Arc, _gradient_flux, _volume, diagnostics, fields, graded, magnetic_field, setup, solve, uniform, widths
+from alloybot.properties import load
+
+
+def test_properties_ideal_gas_limit_and_monotone_enthalpy():
+    gas = load()
+    pr = gas(jnp.array([300.0, 1000.0, 15000.0]))
+    assert np.allclose(pr["rho"][:2], gas.pressure * 39.948e-3 / (8.314462618 * np.array([300.0, 1000.0])), rtol=1e-4)
+    assert np.allclose(pr["cp"][:2], 2.5 * 8.314462618 / 39.948e-3, rtol=1e-4)  # monatomic gas
+    assert np.all(np.diff(np.asarray(gas(jnp.linspace(300.0, 30000.0, 500))["h"])) > 0)
+
+
+@pytest.mark.parametrize("ends", [PHI_ENDS, P_ENDS])
+def test_face_fluxes_reproduce_the_solvax_operator(ends):
+    n, rng = (6, 5, 4), np.random.default_rng(0)
+    w = tuple(rng.uniform(0.05, 0.2, m) for m in n)  # a graded grid
+    op = flux_form_operator(w, ends, 1.0, 0.0, 1.0).with_coefficients(conductivity=jnp.asarray(rng.uniform(1, 3, n)))
+    x = jnp.asarray(rng.normal(size=n))
+    div = sum(jnp.diff(f, axis=ax) / w[ax].reshape([-1 if i == ax else 1 for i in range(3)]) for ax, f in enumerate(_gradient_flux(op, ends, x)))
+    assert np.allclose(op.apply(x), -_volume(w) * div, atol=1e-12)
+
+
+def test_anode_collects_the_injected_current_and_joule_power_is_current_times_voltage():
+    xy = graded(-0.012, 0.012, 5e-4, -2e-3, 2e-3, 2e-3)
+    cfg = Arc(edges=(xy, xy, graded(0.0, 0.018, 5e-4, 8e-3, 11e-3, 1.5e-3)))
+    geo, w = setup(cfg), widths(cfg)
+    em = fields(cfg, geo, geo["T0"], jnp.zeros(cfg.shape))
+    assert float(jnp.sum(em["Jf"][2][:, :, 0] * np.outer(w[0], w[1]))) == pytest.approx(200.0, rel=1e-5)
+    volts = -float(jnp.sum(em["phi"] * geo["sink"] * _volume(w))) / 200.0  # current-weighted cathode potential
+    assert float(jnp.sum(em["joule"] * _volume(w))) == pytest.approx(200.0 * volts, rel=1e-5)
+
+
+def test_field_of_a_uniform_current_column_matches_ampere():
+    # A column of radius a and uniform J_z from the anode to the top, without rods: B_theta = mu0 I r / (2 pi a^2) inside.
+    xy = graded(-0.012, 0.012, 2.5e-4, -4e-3, 4e-3, 1e-3)
+    cfg = Arc(edges=(xy, xy, uniform((1, 1, 96), (1, 1, 0.096))[2]), currents=(0.0,))
+    geo, w = setup(cfg), widths(cfg)
+    X, Y = np.meshgrid(geo["x"], geo["y"], indexing="ij")
+    r, a, current = np.hypot(X, Y), 3e-3, 200.0
+    jz = np.where(r < a, 1.0, 0.0)
+    jz *= current / np.sum(jz * np.outer(w[0], w[1]))
+    J = jnp.zeros((3,) + cfg.shape).at[2].set(jnp.asarray(jz)[:, :, None])
+    B = np.asarray(magnetic_field(cfg, geo, J))[:, :, :, 4]  # near the anode: far from the truncated top
+    b_theta = (-B[0] * Y + B[1] * X) / r
+    inside, outside = (r > 1e-3) & (r < 2.5e-3), (r > 3.5e-3) & (r < 6e-3)
+    assert np.max(np.abs(b_theta[inside] / (MU0 * current * r[inside] / (2 * np.pi * a**2)) - 1)) < 0.05
+    assert np.max(np.abs(b_theta[outside] / (MU0 * current / (2 * np.pi * r[outside])) - 1)) < 0.05
+
+
+def test_rods_and_their_images_make_an_infinite_wire():
+    cfg = Arc(edges=uniform((16, 16, 12), (0.024, 0.024, 0.018)), lead_length=10.0, tips=((0.0, 0.0, 1e-5),))  # no gap: rod and image join at the anode
+    geo = setup(cfg)
+    X, Y = np.meshgrid(geo["x"], geo["y"], indexing="ij")
+    r = np.hypot(X, Y)
+    b = np.asarray(geo["b_ext"])[:, :, :, -1]  # top layer, beside the rod
+    assert np.allclose(((-b[0] * Y + b[1] * X) / r)[r > 4e-3], (MU0 * 200.0 / (2 * np.pi * r))[r > 4e-3], rtol=0.02)
+
+
+@pytest.mark.slow
+def test_coarse_arc_reaches_a_steady_state_whose_energy_balance_closes():
+    cfg = Arc(edges=uniform((24, 24, 18), (0.024, 0.024, 0.018)))
+    state, geo, history = solve(cfg, steps=400, chunk=50, tol=0.2, log=None)
+    _, s = diagnostics(cfg, geo, state)
+    assert history[-1]["change"] < 2.0
+    assert s["current_anode"] == pytest.approx(200.0, rel=1e-4)
+    assert abs(s["power_residual"]) < 0.05 * s["power_joule"]  # what the slowly warming outer gas still stores
+    assert 8000.0 < s["t_max"] < 30000.0 and s["w_min"] < -20.0  # a hot column and a cathode jet toward the anode

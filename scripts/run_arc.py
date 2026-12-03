@@ -1,0 +1,64 @@
+"""Run a named arc case and write results/arc/<case>_<nx>.npz (fields, anode maps) and .json (scalars, history).
+
+Usage: python scripts/run_arc.py CASE [fine_spacing_um=200] [max_field_updates=3000] [key=value ...]
+"""
+import json, sys, time
+from pathlib import Path
+
+import jax
+
+jax.config.update("jax_enable_x64", True)
+import numpy as np
+
+from alloybot.arc import Arc, diagnostics, graded, solve
+
+
+def grid(fine, half, core, height, gap):
+    """Edges refined to `fine` within `core` of the axis and around the cathode tips, growing to 2.5 fine elsewhere."""
+    xy = graded(-half, half, fine, -core, core, 2.5 * fine)
+    return (xy, xy, graded(0.0, height, fine, gap - 1.5e-3, gap + 0.8e-3, 2.5 * fine))
+
+
+def alloybot(currents, tilt=35.0, gap=5e-3, ring=6e-3, fine=2e-4, **kw):
+    """Four cathodes at azimuths 45, 135, 225, 315 degrees, tilted outward by `tilt` from the vertical."""
+    th, az = np.deg2rad(tilt), np.deg2rad(45.0 + 90.0 * np.arange(4))
+    tips = tuple((ring * np.cos(a), ring * np.sin(a), gap) for a in az)
+    axes = tuple((np.sin(th) * np.cos(a), np.sin(th) * np.sin(a), np.cos(th)) for a in az)
+    return Arc(edges=grid(fine, 0.018, ring + 1e-3, gap + 0.011, gap), tips=tips, axes=axes, currents=tuple(currents), **kw)
+
+
+def single(current, gap=10e-3, fine=2e-4, **kw):
+    return Arc(edges=grid(fine, 0.012, 1.5e-3, gap + 0.008, gap), tips=((0.0, 0.0, gap),), currents=(current,), **kw)
+
+
+def pair(spacing, gap=5e-3, fine=2e-4, **kw):  # two vertical 100 A cathodes
+    tips = ((-spacing / 2, 0.0, gap), (spacing / 2, 0.0, gap))
+    return Arc(edges=grid(fine, 0.014, spacing / 2 + 1.5e-3, gap + 0.008, gap), tips=tips, axes=((0, 0, 1.0),) * 2, currents=(100.0, 100.0), **kw)
+
+
+CASES = {
+    "hsu200": lambda **k: single(200.0, **k), "hsu100": lambda **k: single(100.0, **k),
+    "single460": lambda **k: single(460.0, gap=5e-3, **k), "single140": lambda **k: single(140.0, gap=5e-3, **k),
+    "pair3": lambda **k: pair(3e-3, **k), "pair6": lambda **k: pair(6e-3, **k), "pair9": lambda **k: pair(9e-3, **k),
+    "alloybot_4x115": lambda **k: alloybot((115.0,) * 4, **k),
+    "alloybot_stir": lambda **k: alloybot((20.0, 50.0, 40.0, 30.0), **k),  # 50 A top left, then 20, 30, 40 clockwise, seen from above
+}
+
+if __name__ == "__main__":
+    case, um = sys.argv[1], int(sys.argv[2]) if len(sys.argv) > 2 else 200
+    steps = int(sys.argv[3]) if len(sys.argv) > 3 else 3000
+    extra = {k: float(v) for k, v in (a.split("=") for a in sys.argv[4:])}
+    tag = "".join(f"_{k}{v:g}" for k, v in extra.items())
+    cfg = CASES[case](fine=um * 1e-6, **extra)
+    out = Path("results/arc")
+    out.mkdir(parents=True, exist_ok=True)
+    print(case, "cells", cfg.shape, flush=True)
+    t0 = time.perf_counter()
+    state, geo, history = solve(cfg, steps=steps)
+    fields, scalars = diagnostics(cfg, geo, state)
+    scalars.update(case=case, cells=cfg.shape, fine_spacing_um=um, wall_seconds=time.perf_counter() - t0,
+                   flow_steps=len(history) * 50 * cfg.em_every, last_change_K=history[-1]["change"], device=str(jax.devices()[0]),
+                   config={k: getattr(cfg, k) for k in cfg.__dataclass_fields__ if k != "edges"})
+    np.savez_compressed(out / f"{case}_{um}um{tag}.npz", **{k: np.asarray(v, np.float32) for k, v in fields.items()})
+    (out / f"{case}_{um}um{tag}.json").write_text(json.dumps(dict(scalars=scalars, history=history), indent=1))
+    print(json.dumps({k: v for k, v in scalars.items() if k != "config"}, indent=1))
