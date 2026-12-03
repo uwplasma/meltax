@@ -77,8 +77,8 @@ def skull_thickness(heat_flux_base, T_melt, T_water, k_solid, h_contact):
 
 
 def mixing_time(length, speed, diffusivity):
-    """Time to homogenise by chaotic stirring, (L / u) ln(u L / D) (Sec. IV D)."""
-    return length / speed * np.log(speed * length / diffusivity)
+    """Time to homogenise by chaotic stirring at stretching rate u / L, (L / 2u) ln(u L / D) (Sec. IV D)."""
+    return 0.5 * length / speed * np.log(speed * length / diffusivity)
 
 
 def knudsen_flux(p_vapour, molar_mass, T):
