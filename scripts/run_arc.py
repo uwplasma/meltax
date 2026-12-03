@@ -55,6 +55,10 @@ def resume(cfg, path):
 CASES = {
     "hsu200": lambda **k: single(200.0, **k), "hsu100": lambda **k: single(100.0, **k), "hsu300": lambda **k: single(300.0, **k),
     "haddad200": lambda **k: single(200.0, **{"gap": 5e-3, **k}),  # Haddad and Farmer (1984): 200 A, 5 mm
+    # Lowke, Morrow and Haidar (1997), Sec. 3 and 4.1: the same arc with a thermionic cathode, flat tip of 0.2 mm radius,
+    # a 30 mm rod ending at 300 K, 300 K surroundings and the radiation of Evans and Tankin
+    "lowke200": lambda **k: single(200.0, **{"gap": 5e-3, "top": 0.03, "tip_radius": 2e-4, "cathode": "thermionic", "t_rod": 300.0,
+                                             "t_ambient": 300.0, "gas": "argon_lte_1atm_evans_tankin", **k}),
     "hsu200tip": lambda **k: single(200.0, **{"core": 0.8e-3, "below": 1.0e-3, "above": 0.5e-3, "half": 0.012, "top": 8e-3, **k}),  # tip refinement study
     "hsu100tip": lambda **k: single(100.0, **{"core": 0.8e-3, "below": 1.0e-3, "above": 0.5e-3, "half": 0.012, "top": 8e-3, **k}),
     "single460": lambda **k: single(460.0, **{"gap": 5e-3, **k}), "single140": lambda **k: single(140.0, **{"gap": 5e-3, **k}),
