@@ -84,13 +84,11 @@ def verify():
         s = pool.run(s, 3.0)
         z, u = pool.g["z"], np.asarray(s["U"][0, n // 2 - 1 : n // 2 + 1, n // 2 - 1 : n // 2 + 1].mean((0, 1)))
         out[f"birikh_maxerr_n{n}"] = float(np.abs(u + (3 * z**2 - 2 * z) / 4).max())
-    for n in (24, 48):
-        g, el = P.grid(8e-3, 8e-3, n), P.electrodes(8e-3, n=1)
-        J, B = P.em_basis(g, el, 2e-3, 6e5)
-        kk, r, dA = g["n"][2] // 2, np.hypot(g["X"], g["Y"])[..., 0], g["d"][0] * g["d"][1]
-        Bth = (-B[0, 0, ..., kk] * g["Y"][..., 0] + B[0, 1, ..., kk] * g["X"][..., 0]) / r
-        out[f"ampere_relerr_n{n}"] = max(abs(Bth[np.abs(r - rr) < 0.6 * g["d"][0]].mean() / (M.MU0 * (J[0, 2, ..., kk] * (r <= rr)).sum() * dA / (2 * np.pi * rr)) - 1)
-                                         for rr in (2e-3, 4e-3, 6e-3))
+    sys.path.insert(0, str(Path(__file__).parent / "tests"))
+    from test_pool import ampere_error
+
+    for n in (24, 48, 72):
+        out[f"ampere_relerr_n{n}"] = float(ampere_error(n)[1])
     (OUT / "verification.json").write_text(json.dumps(out, indent=1))
     print(json.dumps(out, indent=1))
 

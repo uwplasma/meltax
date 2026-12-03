@@ -2,6 +2,7 @@
 import jax.numpy as jnp
 import numpy as np
 import pytest
+from scipy.interpolate import RegularGridInterpolator
 from scipy.optimize import brentq
 from scipy.special import erf
 
@@ -16,17 +17,30 @@ def test_segment_is_an_infinite_wire_in_the_limit():
     assert np.allclose(B, [[0, 2e-7 / 0.01, 0]], rtol=1e-6)
 
 
+def ampere_error(n, radii=(2e-3, 4e-3, 6e-3)):
+    """Largest relative difference between B_theta at mid-height and mu0 I_enclosed/(2 pi r), single axial arc."""
+    g = P.grid(8e-3, 8e-3, n)
+    J, B = P.em_basis(g, P.electrodes(8e-3, n=1), 2e-3, 6e5)
+    k, x = g["n"][2] // 2, g["x"]
+    jz = RegularGridInterpolator((x, x), J[0, 2, ..., k], bounds_error=False, fill_value=None)
+    bx, by = (RegularGridInterpolator((x, x), B[0, i, ..., k]) for i in (0, 1))
+    th = (np.arange(256) + 0.5) * 2 * np.pi / 256
+    err = []
+    for rr in radii:
+        rho = (np.arange(200) + 0.5) * rr / 200
+        Rm, Tm = np.meshgrid(rho, th, indexing="ij")
+        enclosed = (jz(np.stack([Rm * np.cos(Tm), Rm * np.sin(Tm)], -1)) * Rm).sum() * (rr / 200) * (2 * np.pi / 256)
+        ring = np.stack([rr * np.cos(th), rr * np.sin(th)], -1)
+        Bth = (-bx(ring) * np.sin(th) + by(ring) * np.cos(th)).mean()
+        err.append(abs(Bth / (M.MU0 * enclosed / (2 * np.pi * rr)) - 1))
+    return J, max(err)
+
+
 def test_axisymmetric_field_obeys_ampere_and_charge_is_conserved():
-    g, el = P.grid(8e-3, 8e-3, 32), P.electrodes(8e-3, n=1)
-    J, B = P.em_basis(g, el, 2e-3, 6e5)
-    dA = g["d"][0] * g["d"][1]
-    assert np.allclose(J[0, 2].sum((0, 1)) * dA, -1.0, rtol=2e-3)  # one ampere crosses every plane
-    k, r = g["n"][2] // 2, np.hypot(g["X"], g["Y"])[..., 0]
-    Bth = (-B[0, 0, ..., k] * g["Y"][..., 0] + B[0, 1, ..., k] * g["X"][..., 0]) / r
-    for rr in (2e-3, 4e-3, 6e-3):
-        ring = np.abs(r - rr) < 0.6 * g["d"][0]
-        ampere = M.MU0 * (J[0, 2, ..., k] * (r <= rr)).sum() * dA / (2 * np.pi * rr)
-        assert Bth[ring].mean() == pytest.approx(ampere, rel=0.06)
+    J, err = ampere_error(32)
+    g = P.grid(8e-3, 8e-3, 32)
+    assert np.allclose(J[0, 2].sum((0, 1)) * g["d"][0] * g["d"][1], -1.0, rtol=1e-9)  # one ampere crosses every plane
+    assert err < 0.03
 
 
 @pytest.mark.parametrize("n,floor", [(32, 0.55), (64, 0.85)])

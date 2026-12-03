@@ -319,9 +319,12 @@ class Pool:
         return jax.lax.fori_loop(0, steps, lambda i, x: ssprk3(self.euler, x, dt), s)
 
     def timestep(self, s, cfl=0.3):
+        """Step allowed by advection, by the acceleration from rest, and by explicit diffusion."""
         v, dm = self.v, min(self.d)
-        u = float(jnp.max(jnp.abs(s["U"]))) + 1e-3
-        return min(cfl * dm / u, 0.1 * dm**2 * v["rho"] * v["cp_liq"] / v["k_liq"], 0.1 * dm**2 * v["rho"] / v["mu"])
+        T, f = self.thermo(s["h"])
+        a = float(jnp.max(jnp.abs(self.force(T, f, s["t"])[0]) * (f > 0))) / v["rho"] + 1e-9
+        u = float(jnp.max(jnp.abs(s["U"]))) + 1e-6
+        return min(cfl * dm / u, np.sqrt(cfl * dm / a), 0.1 * dm**2 * v["rho"] * v["cp_liq"] / v["k_liq"], 0.1 * dm**2 * v["rho"] / v["mu"])
 
     def run(self, s, time, chunk=200, log=None):
         """Advance by ``time`` seconds in chunks of fixed step, re-evaluating the step between chunks."""
