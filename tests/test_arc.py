@@ -19,6 +19,24 @@ def test_properties_ideal_gas_limit_and_monotone_enthalpy():
     assert np.all(np.diff(np.asarray(gas(jnp.linspace(300.0, 30000.0, 500))["h"])) > 0)
 
 
+def test_ionisation_degree_matches_the_saha_equation_and_conductivity_the_spitzer_limit():
+    gas, kb, h, me, e = load(), 1.380649e-23, 6.62607015e-34, 9.1093837015e-31, 1.602176634e-19
+    for T in (10000.0, 15000.0, 20000.0):
+        pr = gas(jnp.asarray(T))
+        alpha = gas.pressure * 39.948e-3 / (float(pr["rho"]) * 8.314462618 * T) - 1.0  # from the density: p = (1 + alpha) rho R T / M
+        q_ion = 4.0 + 2.0 * np.exp(-1432.0 * 1.4388 / T)  # Ar+ ground doublet; Ar ground state has weight 1
+        k_saha = 2 * q_ion * (2 * np.pi * me * kb * T / h**2) ** 1.5 * np.exp(-15.7596 * e / (kb * T))  # n_e n_i / n_a
+        n = gas.pressure / (kb * T)  # all particles
+        a = k_saha / n
+        alpha_saha = np.sqrt(a / (1 + a))  # alpha^2 / (1 - alpha^2) = K / n
+        assert alpha == pytest.approx(alpha_saha, rel=0.08)
+    pr, T = gas(jnp.asarray(20000.0)), 20000.0  # nearly fully ionised: Spitzer and Harm, sigma = 1.53e-2 T^1.5 / ln(Lambda)
+    ne = 0.5 * gas.pressure / (kb * T)
+    debye = np.sqrt(8.8541878128e-12 * kb * T / (2 * ne * e**2))
+    coulomb_log = np.log(12 * np.pi * ne * debye**3)
+    assert float(pr["sigma"]) == pytest.approx(1.53e-2 * T**1.5 / coulomb_log, rel=0.25)
+
+
 @pytest.mark.parametrize("ends", [PHI_ENDS, P_ENDS])
 def test_face_fluxes_reproduce_the_solvax_operator(ends):
     n, rng = (6, 5, 4), np.random.default_rng(0)

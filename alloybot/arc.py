@@ -321,8 +321,12 @@ def step(cfg: Arc, geo, s: State, em):
     inv_d2 = sum(2.0 / _r(w[ax], ax) ** 2 for ax in range(3))
     drift = 2.5 * KB / QE * sum(jnp.abs(em["J"][ax]) / _r(w[ax], ax) for ax in range(3)) / (rho * pr["cp"])
     dt = cfg.cfl / jnp.max(g * (speed + inv_d2 * pr["mu"] / rho))
-    rate = sum(energy_terms(cfg, geo, s.T, s.F, em, pr).values()) / (rho * pr["cp"])
+    terms = energy_terms(cfg, geo, s.T, s.F, em, pr)
+    rate = sum(terms.values()) / (rho * pr["cp"])
     dt_T = jnp.minimum(cfg.cfl / (speed + drift + inv_d2 * pr["k"] / (rho * pr["cp"])), dt)
+    # At a held current the Joule heating falls as sigma rises with T; that feedback is taken implicitly.
+    stiff = terms["joule"] * jnp.log(_sigma(cfg, geo, gas(s.T + 50.0)) / _sigma(cfg, geo, pr)) / 50.0 / (rho * pr["cp"])
+    rate = rate / (1.0 + dt_T * jnp.maximum(stiff, 0.0))
     dt_T = jnp.minimum(dt_T, cfg.dT_max / jnp.maximum(jnp.abs(rate), 1e-30))
     T = jnp.where(g > 0, jnp.clip(s.T + dt_T * rate, gas.t0, gas.t0 + gas.dt * (gas.table.shape[0] - 1)), cfg.t_cathode)
     rho = gas(T)["rho"]
