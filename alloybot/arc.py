@@ -66,6 +66,7 @@ class Arc:
     cone_half_angle: float = 30.0  # degrees
     lead_length: float = 0.1  # m of rod carried as a filament
     j_max: float = 1.2e8  # A/m^2, cathode current density on the rod axis
+    surface_density: bool = False  # False: j_max exp(-b r) per area normal to the rod; True: per area of the cone, r along it
     t_cathode: float = 3000.0  # K
     t_anode: float = 1000.0  # K
     t_ambient: float = 1000.0  # K, gas entering through the open faces
@@ -242,13 +243,16 @@ def setup(cfg: Arc):
             for sh in (1, -1):  # the cathode is the neighbour on the lower (sh = 1) or upper (sh = -1) side
                 nb = np.roll(body, sh, ax)
                 nb[tuple(slice(None) if i != ax else (0 if sh == 1 else -1) for i in range(3))] = False
-                facing = max(0.0, -sh * axis[ax])  # only faces that look away from the rod, toward the anode
+                facing = 1.0 if cfg.surface_density else max(0.0, -sh * axis[ax])  # projected: only faces that look toward the anode
                 wet += nb * vol / _r(w[ax], ax) * facing
                 reach += nb * vol / 2 * facing
         path += reach / np.where(wet > 0, wet, np.inf) ** 2 * ~solid
         s = (pts - tip) @ axis
         r = np.sqrt(np.maximum(np.sum((pts - tip) ** 2, -1) - s**2, 0.0))
-        b = np.sqrt(2 * np.pi * cfg.j_max / abs(current))  # I = 2 pi j_max / b^2
+        if cfg.surface_density:  # I = 2 pi sin(alpha) j_max / b^2 with the distance r / sin(alpha) along the cone
+            b, r = np.sqrt(2 * np.pi * np.sin(alpha) * cfg.j_max / abs(current)), r / np.sin(alpha)
+        else:
+            b = np.sqrt(2 * np.pi * cfg.j_max / abs(current))  # I = 2 pi j_max / b^2
         wet = wet * ~solid * np.exp(-b * r) * (s < cfg.rod_radius / np.tan(alpha))  # the cone only, not the shaft
         sink += current * wet / (wet.sum() * vol)
     t0[solid] = cfg.t_cathode
@@ -390,10 +394,15 @@ def diagnostics(cfg: Arc, geo, s: State):
         emission_top_view=jnp.sum(pr["nec"] * g * _r(w[2], 2), axis=2),
     )
     watts = {k: float(jnp.sum(v * g * vol)) for k, v in terms.items()}
+    pts = np.stack(np.meshgrid(geo["x"], geo["y"], geo["z"], indexing="ij"), -1)
+    gas_cells, tips = np.asarray(g) > 0, np.array(cfg.tips)
+    below = [np.unravel_index(np.argmin(np.where(gas_cells, np.sum((pts - t) ** 2, -1), np.inf)), g.shape) for t in tips]  # gas cell nearest each tip
+    hottest = np.unravel_index(np.argmax(np.asarray(g * s.T)), g.shape)
     scal = dict(
         current_anode=float(np.sum(jz * area)), volts=float(em["volts"]),
         volts_max=float(-jnp.min(em["phi"])), t_max=float(jnp.max(g * s.T)), u_max=float(jnp.max(jnp.abs(s.u))),
         w_min=float(jnp.min(s.u[2])), p_max=float(jnp.max(g * s.p)), p_anode_max=float(jnp.max(s.p[:, :, 0])),
+        p_tip=float(max(s.p[i] for i in below)), t_max_from_tip=float(np.min(np.linalg.norm(pts[hottest] - tips, axis=-1))),
         jz_anode_max=float(np.max(np.abs(jz))), q_anode_max=float(np.max(q_electron + q_cond + q_rad)),
         anode_power_electron=float(np.sum(q_electron * area)), anode_power_conduction=float(np.sum(q_cond * area)),
         anode_power_radiation=float(np.sum(q_rad * area)), joule_total=float(jnp.sum(em["joule"] * vol)),
@@ -403,8 +412,8 @@ def diagnostics(cfg: Arc, geo, s: State):
     return {k: np.asarray(v) for k, v in out.items()}, scal
 
 
-def solve(cfg: Arc, steps=20000, chunk=50, tol=1.0, state=None, log=print):
-    """March up to `steps` field updates in chunks; stop when T changes by less than `tol` kelvin per step."""
+def solve(cfg: Arc, steps=20000, chunk=50, tol=5e6, state=None, log=print):
+    """March up to `steps` field updates in chunks; stop when T changes by less than `tol` kelvin per second of pseudo-time."""
     geo = setup(cfg)
     s = initial(geo) if state is None else state
     history = []
@@ -413,6 +422,6 @@ def solve(cfg: Arc, steps=20000, chunk=50, tol=1.0, state=None, log=print):
         history.append({k: float(v) for k, v in mon.items()})
         if log:
             log(f"{done:7d} " + " ".join(f"{k}={v:.4g}" for k, v in history[-1].items()))
-        if not np.isfinite(history[-1]["t_max"]) or history[-1]["change"] < tol:
+        if not np.isfinite(history[-1]["t_max"]) or history[-1]["change"] < tol * history[-1]["dt"]:
             break
     return s, geo, history

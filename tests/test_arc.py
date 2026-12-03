@@ -86,9 +86,9 @@ def test_rods_and_their_images_make_an_infinite_wire():
 @pytest.mark.slow
 def test_coarse_arc_reaches_a_steady_state_whose_energy_balance_closes():
     cfg = Arc(edges=uniform((24, 24, 18), (0.024, 0.024, 0.018)))
-    state, geo, history = solve(cfg, steps=400, chunk=50, tol=0.2, log=None)
+    state, geo, history = solve(cfg, steps=400, chunk=50, tol=1e5, log=None)
     _, s = diagnostics(cfg, geo, state)
-    assert history[-1]["change"] < 2.0
+    assert history[-1]["change"] < 2.0  # kelvin per step
     assert s["current_anode"] == pytest.approx(200.0, rel=1e-4)
     assert abs(s["power_residual"]) < 0.05 * s["power_joule"]  # what the slowly warming outer gas still stores
     assert 8000.0 < s["t_max"] < 30000.0 and s["w_min"] < -20.0  # a hot column and a cathode jet toward the anode

@@ -1,7 +1,7 @@
 """Run a named arc case: results/arc/<case>_<spacing>um.json (scalars, history), .npz (anode maps, top view, two
 temperature planes) and full/<same>.npz (all fields).
 
-Usage: python scripts/run_arc.py CASE [fine_spacing_um=200] [max_field_updates=3000] [key=value ...]
+Usage: python scripts/run_arc.py CASE [fine_spacing_um=200] [max_field_updates=3000] [key=value ...] [start=FULL.npz]
 """
 import json, sys, time
 from pathlib import Path
@@ -11,25 +11,28 @@ import jax
 jax.config.update("jax_enable_x64", True)
 import numpy as np
 
-from alloybot.arc import Arc, diagnostics, graded, solve
+from scipy.interpolate import RegularGridInterpolator
+
+from alloybot.arc import Arc, State, diagnostics, graded, initial, setup, solve
 
 
-def grid(fine, half, core, height, gap):
-    """Edges refined to `fine` within `core` of the axis and around the cathode tips, growing to 2.5 fine elsewhere."""
-    xy = graded(-half, half, fine, -core, core, 2.5 * fine)
-    return (xy, xy, graded(0.0, height, fine, gap - 1.5e-3, gap + 0.8e-3, 2.5 * fine))
+def grid(fine, half, core, height, gap, coarse=None, below=1.5e-3, above=0.8e-3):
+    """Edges refined to `fine` within `core` of the axis and from `below` to `above` the tips, growing to `coarse` (2.5 fine)."""
+    coarse = coarse or 2.5 * fine
+    xy = graded(-half, half, fine, -core, core, coarse)
+    return (xy, xy, graded(0.0, height, fine, gap - below, gap + above, coarse))
 
 
-def alloybot(currents, tilt=35.0, gap=5e-3, ring=6e-3, fine=2e-4, top=0.011, **kw):
+def alloybot(currents, tilt=35.0, gap=5e-3, ring=6e-3, fine=2e-4, top=0.011, coarse=None, **kw):
     """Four cathodes at azimuths 45, 135, 225, 315 degrees, tilted outward by `tilt` degrees; the domain ends `top` above the tips."""
     th, az = np.deg2rad(tilt), np.deg2rad(45.0 + 90.0 * np.arange(4))
     tips = tuple((ring * np.cos(a), ring * np.sin(a), gap) for a in az)
     axes = tuple((np.sin(th) * np.cos(a), np.sin(th) * np.sin(a), np.cos(th)) for a in az)
-    return Arc(edges=grid(fine, 0.018, ring + 1e-3, gap + top, gap), tips=tips, axes=axes, currents=tuple(currents), **kw)
+    return Arc(edges=grid(fine, 0.018, ring + 1e-3, gap + top, gap, coarse), tips=tips, axes=axes, currents=tuple(currents), **kw)
 
 
-def single(current, gap=10e-3, fine=2e-4, **kw):
-    return Arc(edges=grid(fine, 0.012, 1.5e-3, gap + 0.008, gap), tips=((0.0, 0.0, gap),), currents=(current,), **kw)
+def single(current, gap=10e-3, fine=2e-4, core=1.5e-3, coarse=None, below=1.5e-3, above=0.8e-3, **kw):
+    return Arc(edges=grid(fine, 0.012, core, gap + 0.008, gap, coarse, below, above), tips=((0.0, 0.0, gap),), currents=(current,), **kw)
 
 
 def pair(spacing, gap=5e-3, fine=2e-4, **kw):  # two vertical 100 A cathodes
@@ -37,8 +40,19 @@ def pair(spacing, gap=5e-3, fine=2e-4, **kw):  # two vertical 100 A cathodes
     return Arc(edges=grid(fine, 0.014, spacing / 2 + 1.5e-3, gap + 0.008, gap), tips=tips, axes=((0, 0, 1.0),) * 2, currents=(100.0, 100.0), **kw)
 
 
+def resume(cfg, path):
+    """Initial state for `cfg` interpolated from the full fields of an earlier run of the same case."""
+    d, geo = np.load(path), setup(cfg)
+    pts = np.stack(np.meshgrid(geo["x"], geo["y"], geo["z"], indexing="ij"), -1)
+    put = lambda f: RegularGridInterpolator((d["x"], d["y"], d["z"]), f, bounds_error=False, fill_value=None)(pts)
+    g, s = np.asarray(geo["gasmask"]), initial(geo)
+    T = np.where(g > 0, np.clip(put(d["T"]), 300.0, 30000.0), cfg.t_cathode)
+    return State(jax.numpy.asarray(T), jax.numpy.asarray(np.stack([g * put(d["u"][i]) for i in range(3)])), s.F, jax.numpy.asarray(put(d["p"])), jax.numpy.asarray(put(d["phi"])))
+
+
 CASES = {
     "hsu200": lambda **k: single(200.0, **k), "hsu100": lambda **k: single(100.0, **k),
+    "hsu200tip": lambda **k: single(200.0, **{"core": 0.8e-3, "coarse": 3.5e-4, "below": 1.0e-3, "above": 0.5e-3, **k}),  # refinement study
     "single460": lambda **k: single(460.0, **{"gap": 5e-3, **k}), "single140": lambda **k: single(140.0, **{"gap": 5e-3, **k}),
     "pair4": lambda **k: pair(4e-3, **k), "pair6": lambda **k: pair(6e-3, **k), "pair9": lambda **k: pair(9e-3, **k),
     "alloybot_4x115": lambda **k: alloybot((115.0,) * 4, **k),
@@ -48,14 +62,15 @@ CASES = {
 if __name__ == "__main__":
     case, um = sys.argv[1], int(sys.argv[2]) if len(sys.argv) > 2 else 200
     steps = int(sys.argv[3]) if len(sys.argv) > 3 else 3000
-    extra = {k: float(v) for k, v in (a.split("=") for a in sys.argv[4:])}
+    extra = {k: v if k == "start" else float(v) for k, v in (a.split("=") for a in sys.argv[4:])}
+    start = extra.pop("start", None)  # full-field file of an earlier run to start from
     tag = "".join(f"_{k}{v:g}" for k, v in extra.items())
     cfg = CASES[case](fine=um * 1e-6, **extra)
     out = Path("results/arc")
     out.mkdir(parents=True, exist_ok=True)
     print(case, "cells", cfg.shape, flush=True)
     t0 = time.perf_counter()
-    state, geo, history = solve(cfg, steps=steps)
+    state, geo, history = solve(cfg, steps=steps, state=resume(cfg, start) if start else None)
     fields, scalars = diagnostics(cfg, geo, state)
     scalars.update(case=case, cells=cfg.shape, fine_spacing_um=um, wall_seconds=time.perf_counter() - t0,
                    flow_steps=len(history) * 50 * cfg.em_every, last_change_K=history[-1]["change"], device=str(jax.devices()[0]),
