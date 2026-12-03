@@ -412,16 +412,22 @@ def diagnostics(cfg: Arc, geo, s: State):
     return {k: np.asarray(v) for k, v in out.items()}, scal
 
 
-def solve(cfg: Arc, steps=20000, chunk=50, tol=5e6, state=None, log=print):
-    """March up to `steps` field updates in chunks; stop when T changes by less than `tol` kelvin per second of pseudo-time."""
+def solve(cfg: Arc, steps=20000, chunk=50, tol=5e6, drift=20.0, min_time=5e-4, state=None, log=print):
+    """March up to `steps` field updates in chunks of `chunk`, to a steady state.
+
+    Stops once `min_time` seconds of pseudo-time have passed, T changes by less than `tol` kelvin per second and
+    the peak temperature, peak speed and voltage each drift by less than the fraction `drift` per second."""
     geo = setup(cfg)
     s = initial(geo) if state is None else state
-    history = []
+    history, elapsed = [], 0.0
     for done in range(chunk, steps + 1, chunk):
         s, mon = advance(cfg, geo, s, chunk)
         history.append({k: float(v) for k, v in mon.items()})
+        h, span = history[-1], float(mon["dt"]) * chunk * cfg.em_every
+        elapsed += span
         if log:
-            log(f"{done:7d} " + " ".join(f"{k}={v:.4g}" for k, v in history[-1].items()))
-        if not np.isfinite(history[-1]["t_max"]) or history[-1]["change"] < tol * history[-1]["dt"]:
+            log(f"{done:7d} " + " ".join(f"{k}={v:.4g}" for k, v in h.items()), flush=True)
+        steady = len(history) > 1 and all(abs(h[k] - history[-2][k]) < drift * span * abs(h[k]) for k in ("t_max", "u_max", "volts"))
+        if not np.isfinite(h["t_max"]) or (elapsed >= min_time and steady and h["change"] < tol * h["dt"]):
             break
     return s, geo, history

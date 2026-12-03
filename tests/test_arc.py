@@ -86,7 +86,7 @@ def test_rods_and_their_images_make_an_infinite_wire():
 @pytest.mark.slow
 def test_coarse_arc_reaches_a_steady_state_whose_energy_balance_closes():
     cfg = Arc(edges=uniform((24, 24, 18), (0.024, 0.024, 0.018)))
-    state, geo, history = solve(cfg, steps=400, chunk=50, tol=1e5, log=None)
+    state, geo, history = solve(cfg, steps=400, chunk=50, tol=1e6, log=None)
     _, s = diagnostics(cfg, geo, state)
     assert history[-1]["change"] < 2.0  # kelvin per step
     assert s["current_anode"] == pytest.approx(200.0, rel=1e-4)
