@@ -9,9 +9,9 @@ import numpy as np
 
 P = {
     "T_sol": (1878.0, 1873.0, 1926.5, "Mills 2002 as tabulated in arXiv:2206.04799 Table 4 [read, secondary]"),
-    "T_liq": (1928.0, 1923.0, 1946.5, "same; Mohr et al. 2020 use 1933 K [summary]"),
-    "rho": (4120.0, 4007.0, 4123.0, "Li et al. ESL 4123-0.254(T-1943) [summary]; 4110 in Materials 15, 820 Table 1 [read, secondary]"),
-    "beta": (6.2e-5, 6.2e-5, 1.4e-4, "0.254/4123 from Li et al. [summary]; upper from the -0.565 kg/m3/K fit [summary]"),
+    "T_liq": (1928.0, 1923.0, 1946.5, "Mills as tabulated in arXiv:2206.04799 [read, secondary]; 1923 K (Boivineau 2006 as adopted by Schmon 2016 [read]); 1943 K (Li et al. 2006 [read])"),
+    "rho": (4127.0, 4084.0, 4127.0, "Li, Johnson & Rhim 2006, APL 89, 111913: 4123-0.254(T-1943), +-1% [read]; Schmon 2016 thesis (TU Graz) eq. 5.8: 4955-0.452 T, +-3%, 2046-2592 K, extrapolated to 1928 K [read]"),
+    "beta": (6.05e-5, 6.05e-5, 1.11e-4, "Li et al. 2006 near the melting point [read]; 0.452/4084 from Schmon 2016 [read]"),
     "mu": (4.0e-3, 3.2e-3, 5.7e-3, "Mohr et al. 2020, about 4 mPa s at T_liq [summary]; Wunderlich 2008 4.76 mPa s +-20% [summary]"),
     "k_liq": (30.0, 29.0, 37.0, "29 arXiv:2206.04799 [read, secondary]; 33.4-34.6 Materials 12, 2052 Table 2 [read, secondary]"),
     "k_sol": (24.6, 21.0, 28.0, "1.57+1.6e-2 T-1e-6 T^2 (T in C) at 1600 C, Materials 12, 2052 Table 2 [read, secondary]"),

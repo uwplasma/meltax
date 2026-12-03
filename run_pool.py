@@ -1,4 +1,4 @@
-"""Melt-pool results for results/pool/: python run_pool.py {balance,verify,case NAME [n]}."""
+"""Melt-pool results for results/pool/: python run_pool.py {balance,verify,case NAME [n],scaling NAME n,list}."""
 import json
 import sys
 import time
@@ -64,7 +64,7 @@ def verify():
         pool = P.Pool(4 * H / nz, H, P.electrodes(H, n=1), lambda t: jnp.zeros(1), n=4, margin=0.5, flow=False, T_sol=Tm, T_liq=Tm + 1, k_300=k, k_sol=k,
                       k_liq=k, cp_sol=cp, cp_liq=cp, latent=L, emissivity=0.0, h_contact=1e12, T_water=Th)
         s = pool.run(pool.init(Tm - 1e-3), 2.0)
-        out[f"stefan_nz{nz}"] = float(pool.thermo(s["h"])[1][0, 0].sum()) * pool.d[2] / exact - 1
+        out[f"stefan_nz{nz}"] = float((pool.thermo(s["h"])[1][0, 0] * pool.d[2]).sum()) / exact - 1
     for n in (32, 64, 128):
         d, xf, xc = (1.0 / n, 1.0 / n, 1.0), np.arange(n + 1) / n - 0.5, (np.arange(n) + 0.5) / n - 0.5
         mask = (np.abs(xf)[:, None] < 0.5) * 1.0
@@ -93,18 +93,30 @@ def verify():
     print(json.dumps(out, indent=1))
 
 
-def case(name, n=32, t_melt=20.0, t_mix=10.0):
-    """Melt for t_melt seconds, then follow a tracer that starts in the lower half of the liquid."""
-    button, nel, cur, over = CASES[name]
+def profile(pool, s):
+    """Velocities, surface temperature drop, melt depths and skull of a state, for the scaling tables."""
+    T, f = (np.asarray(a) for a in pool.thermo(s["h"]))
+    g, dz, liq = pool.g, np.asarray(pool.d[2]), np.asarray(pool.thermo(s["h"])[1]) > 0.99
+    r, speed = np.hypot(g["X"], g["Y"])[..., 0], np.sqrt((np.asarray(s["U"]) ** 2).sum(0))
+    ring = lambda lo, hi: (r >= lo * g["R"]) & (r < hi * g["R"])
+    depth, Ts = (f * dz).sum(-1), T[..., -1]
+    return dict(u_peak=float((speed * liq).max()), u_rms=float(np.sqrt((speed**2)[liq].mean())) if liq.any() else 0.0,
+                u_surface=float((speed[..., -1] * liq[..., -1]).max()), T_centre=float(Ts[ring(0, 0.15)].mean()), T_edge=float(Ts[ring(0.8, 0.95)].mean()),
+                T_surface_max=float(Ts[r < g["R"]].max()), depth_centre_mm=float(depth[ring(0, 0.15)].mean() * 1e3),
+                depth_midradius_mm=float(depth[ring(0.45, 0.55)].mean() * 1e3), skull_mean_mm=float(((1 - f) * np.asarray(pool.metal) * dz).sum() / np.asarray(pool.metal)[..., 0].sum() * 1e3),
+                melt_fraction=float((f * dz).sum() / (np.asarray(pool.metal) * dz).sum()), q_peak=float(np.asarray(pool.fluxes(pool.thermo(s["h"])[0], pool.conductivity(*pool.thermo(s["h"])), s["t"])[0]).max()))
+
+
+def simulate(name, button, nel, cur, n=32, t_melt=20.0, t_mix=10.0, T0=300.0, save=True, **kw):
+    """Run for t_melt seconds, then follow a tracer that starts in the lower half of the liquid for t_mix."""
     R, H = BUTTONS[button]
     t0 = time.time()
-    pool = P.Pool(R, H, P.electrodes(H, n=nel), cur, n=n, **over)
-    s, log = pool.init(), []
-    s = pool.run(s, t_melt, log=log)
-    T, f = pool.thermo(s["h"])
-    zc = (np.asarray(f) > 0.99) * pool.g["Z"]
-    zmid = float(np.median(pool.g["Z"][np.asarray(f) > 0.99])) if (np.asarray(f) > 0.99).any() else 0.0
-    s["c"] = jnp.asarray(((pool.g["Z"] < zmid) & (np.asarray(f) > 0.99)) * 1.0)
+    pool = P.Pool(R, H, P.electrodes(H, n=nel), cur, n=n, **kw)
+    log = []
+    s = pool.run(pool.init(T0), t_melt, log=log)
+    f = np.asarray(pool.thermo(s["h"])[1])
+    zmid = float(np.median(pool.g["Z"][f > 0.99])) if (f > 0.99).any() else 0.0
+    s["c"] = jnp.asarray(((pool.g["Z"] < zmid) & (f > 0.99)) * 1.0)
     mix = [pool.diagnose(s)]
     s = pool.run(s, t_mix, chunk=50, log=mix)
     T, f = pool.thermo(s["h"])
@@ -114,20 +126,49 @@ def case(name, n=32, t_melt=20.0, t_mix=10.0):
     cov = np.array([m["cov"] for m in mix]) / max(mix[0]["cov"], 1e-30)
     tm = np.array([m["t"] for m in mix]) - mix[0]["t"]
     below = np.nonzero(cov < 0.05)[0]
-    res = dict(case=name, n=n, grid=pool.g["n"], dx_mm=pool.d[0] * 1e3, wall_s=time.time() - t0, final=mix[-1],
+    tail = [m for m in mix if m["t"] > mix[-1]["t"] - 0.5 * t_mix]
+    res = dict(case=name, n=n, grid=pool.g["n"], dx_mm=pool.d[0] * 1e3, dz_top_mm=float(pool.d[2][-1]) * 1e3, wall_s=time.time() - t0, final=mix[-1], profile=profile(pool, s),
+               time_mean={k: float(np.mean([m[k] for m in tail])) for k in ("u_max", "u_rms", "u_surface", "melt_fraction")},
                melt_history=[(m["t"], m["melt_fraction"], m["T_max"], m["u_max"], m["u_rms"]) for m in log],
                mixing_time_s=float(tm[below[0]]) if len(below) else None, cov_end=float(cov[-1]), cov_history=list(zip(tm.tolist(), cov.tolist())),
                force_max=dict(lorentz=float(jnp.sqrt((lor**2).sum(0)).max()), buoyancy=float(jnp.abs(buo).max()), marangoni_top_cell=float(jnp.sqrt((mar**2).sum(0)).max())),
                force_rms_liquid=dict(lorentz=float(np.sqrt((np.asarray(lor) ** 2).sum(0)[liq].mean())) if liq.any() else 0.0,
                                      buoyancy=float(np.sqrt((np.asarray(buo) ** 2)[liq].mean())) if liq.any() else 0.0),
                T_surface=dict(max=float(Ts[top].max()) if top.any() else None, min=float(Ts[top].min()) if top.any() else None),
-               skull_mm=dict(mean=mix[-1]["skull_mean"] * 1e3, centre=float(((1 - f) * pool.metal).sum(-1)[n // 2, n // 2] * pool.d[2] * 1e3)),
                al_loss_g_per_s=dict(vacuum=float((M.al_flux_vacuum(Ts) * top).sum() * dA * 1e3),
                                     argon_film_1mm=float((M.al_flux_diffusion(Ts, 1e-3) * top).sum() * dA * 1e3)))
-    (OUT / f"case_{name}_n{n}.json").write_text(json.dumps(res, indent=1))
-    np.savez_compressed(OUT / f"case_{name}_n{n}.npz", T=np.asarray(T, np.float32), f=np.asarray(f, np.float32), U=np.asarray(s["U"], np.float32),
-                        c=np.asarray(s["c"], np.float32), x=pool.g["x"], z=pool.g["z"])
-    print(name, n, {k: res[k] for k in ("wall_s", "mixing_time_s", "cov_end", "force_max", "T_surface", "skull_mm", "al_loss_g_per_s")}, res["final"])
+    (OUT / f"{name}_n{n}.json").write_text(json.dumps(res, indent=1))
+    if save:
+        np.savez_compressed(OUT / f"{name}_n{n}.npz", T=np.asarray(T, np.float32), f=np.asarray(f, np.float32), U=np.asarray(s["U"], np.float32),
+                            c=np.asarray(s["c"], np.float32), x=pool.g["x"], z=pool.g["z"])
+    print(name, n, "wall %.0fs" % res["wall_s"], "tmix", res["mixing_time_s"], res["profile"], flush=True)
+
+
+def case(name, n=32):
+    button, nel, cur, over = CASES[name]
+    simulate("case_" + name, button, nel, cur, n, **over)
+
+
+def scaling():
+    """Named runs of the scaling study: name -> keyword arguments of ``simulate``."""
+    even = lambda nel, total: (lambda t: jnp.full(nel, total / nel))
+    hot = dict(button="3.4cm3", h_contact=1e4, t_melt=12.0, t_mix=5.0, save=False)
+    iso = dict(button="3.4cm3", T0=2300.0, frozen=True, forces=("lorentz",), t_melt=3.0, t_mix=3.0, save=False)
+    runs = {}
+    for label, forces in dict(all=("lorentz", "marangoni", "buoyancy"), lorentz=("lorentz",), marangoni=("marangoni",), buoyancy=("buoyancy",),
+                              no_lorentz=("marangoni", "buoyancy"), no_marangoni=("lorentz", "buoyancy"), no_buoyancy=("lorentz", "marangoni")).items():
+        runs[f"force_{label}"] = dict(hot, nel=4, cur=even(4, 460.0), forces=forces)
+    for top in (2, 4, 8):
+        runs[f"top{top}"] = dict(hot, nel=4, cur=even(4, 460.0), top=float(top))
+    for nel in (4, 1):
+        for total in (140.0, 230.0, 460.0):
+            runs[f"iso_{nel}x{total:.0f}"] = dict(iso, nel=nel, cur=even(nel, total))
+            runs[f"hot_{nel}x{total:.0f}"] = dict(hot, nel=nel, cur=even(nel, total), t_melt=12.0 if total > 400 else 25.0)
+        for a in (1.5, 3.5):
+            runs[f"iso_{nel}x460_a{a}"] = dict(iso, nel=nel, cur=even(nel, 460.0), sigma_j=a * 1e-3)
+    for a in (1.5, 2.5, 3.5):
+        runs[f"spot_q{a}"] = dict(hot, nel=1, cur=even(1, 230.0), forces=("marangoni",), sigma_q=a * 1e-3, t_melt=20.0)
+    return runs
 
 
 if __name__ == "__main__":
@@ -135,5 +176,12 @@ if __name__ == "__main__":
     cmd = sys.argv[1]
     if cmd == "case":
         case(sys.argv[2], *(int(a) for a in sys.argv[3:4]))
+    elif cmd == "scaling":  # python run_pool.py scaling NAME n [extra top factor]
+        kw = scaling()[sys.argv[2]]
+        if len(sys.argv) > 4:
+            kw = dict(kw, top=float(sys.argv[4]))
+        simulate("scaling_" + sys.argv[2] + (f"_top{sys.argv[4]}" if len(sys.argv) > 4 else ""), n=int(sys.argv[3]), **kw)
+    elif cmd == "list":
+        print("\n".join(scaling()))
     else:
         {"balance": balance, "verify": verify}[cmd]()

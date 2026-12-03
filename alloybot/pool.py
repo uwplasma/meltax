@@ -13,6 +13,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 from scipy import ndimage
+from scipy.interpolate import interp1d
 from solvax import fast_diagonal, flux_form_operator
 
 from . import metal as M
@@ -61,17 +62,22 @@ def heat_balance(R, H, current, nusselt=np.inf, r_foot=2.5e-3, **over):
 
 
 # ---------------------------------------------------------------- geometry and fields
-def grid(R, H, n=40, margin=1.1):
+def grid(R, H, n=40, margin=1.1, top=1.0, growth=1.3):
     """Box of half-width margin*R and height H with n cells across and cells as cubic as H allows.
 
     ``margin`` below 0.7 puts the whole box inside the cylinder (all cells metal), for slab tests.
+    ``top`` > 1 makes the top cell that many times thinner than dx, widths growing downward by ``growth``.
     """
     L = margin * R
     dx = 2 * L / n
-    nz = max(4, round(H / dx))
-    x, z = -L + (np.arange(n) + 0.5) * dx, (np.arange(nz) + 0.5) * H / nz
+    w = [dx / top]
+    while w[-1] * growth < dx and sum(w) < H:
+        w.append(w[-1] * growth)
+    w = w + [dx] * max(0, round((H - sum(w)) / dx)) if top > 1 else [dx] * max(4, round(H / dx))
+    dz = np.array(w[::-1]) * H / sum(w)
+    x, z = -L + (np.arange(n) + 0.5) * dx, np.cumsum(dz) - 0.5 * dz
     X, Y, Z = np.meshgrid(x, x, z, indexing="ij")
-    return dict(n=(n, n, nz), d=(dx, dx, H / nz), x=x, z=z, X=X, Y=Y, Z=Z, R=R, H=H, metal=X**2 + Y**2 <= R**2)
+    return dict(n=(n, n, len(dz)), d=(dx, dx, dz), df=(dx, dx, np.diff(z)), x=x, z=z, X=X, Y=Y, Z=Z, R=R, H=H, metal=X**2 + Y**2 <= R**2)
 
 
 def electrodes(H, n=4, r_tip=6e-3, tilt=35.0, gap=5e-3, rod=0.1):
@@ -111,8 +117,9 @@ def em_basis(g, el, sigma_j, sigma_e, ret=0.1):
     spot continues as a column along the rod axis up to the tip and then as the rod; below the base
     the current continues straight down through 2R of copper and then as a line on the axis.
     """
-    (nx, ny, nz), (dx, dy, dz), metal = g["n"], g["d"], g["metal"]
-    widths = tuple(np.full(k, h) for k, h in zip(g["n"], g["d"]))
+    (nx, ny, nz), d, metal = g["n"], (g["d"][0], g["d"][1], float(g["d"][2][0])), g["metal"]
+    dx, dy, dz = d
+    widths = tuple(np.full(k, h) for k, h in zip(g["n"], d))
     cond = np.where(metal, sigma_e, 1e-6 * sigma_e)
     op = flux_form_operator(widths, ("neumann", "neumann", ("dirichlet", "neumann")), jnp.asarray(cond), 0.0, 1.0)
     hm = lambda a, b: 2 * a * b / (a + b)
@@ -139,7 +146,7 @@ def em_basis(g, el, sigma_j, sigma_e, ret=0.1):
             Je[:, ..., nb + nz + m] = slope[:, None, None] * col
         end = foot + slope * nt * dz
         B = segment_B(P, top, end) + segment_B(P, np.array([0, 0, -nb * dz]), np.array([0, 0, -nb * dz - ret]))
-        Js.append(J); Bs.append(np.moveaxis(B, -1, 0) + biot_savart(Je, g["d"])[..., nb : nb + nz])
+        Js.append(J); Bs.append(np.moveaxis(B, -1, 0) + biot_savart(Je, d)[..., nb : nb + nz])
     return np.stack(Js), np.stack(Bs)
 
 
@@ -185,24 +192,26 @@ def advect(q, uf, d):
     return out
 
 
-def diffuse(q, k, d):
+def diffuse(q, k, d, df):
     """Divergence of k grad q with harmonic face coefficients and no flux through the box."""
     out = 0.0
     for ax in range(3):
         lo, hi = (lambda a: jnp.take(a, jnp.arange(a.shape[ax] - 1), axis=ax)), (lambda a: jnp.take(a, jnp.arange(1, a.shape[ax]), axis=ax))
         kf = 2 * lo(k) * hi(k) / (lo(k) + hi(k) + 1e-300)
-        F = kf * (hi(q) - lo(q)) / d[ax]
+        F = kf * (hi(q) - lo(q)) / df[ax]
         z = 0 * _take(F, 0, ax)
         out = out + jnp.diff(jnp.concatenate([z, F, z], ax), axis=ax) / d[ax]
     return out
 
 
-def laplacian(q, bc, d):
+def laplacian(q, bc, d, df):
     """Laplacian with ghost = bc*edge value per side: -1 a wall where q vanishes, +1 zero gradient."""
     out = 0.0
     for ax in range(3):
-        qp = jnp.concatenate([bc[ax][0] * _take(q, 0, ax), q, bc[ax][1] * _take(q, -1, ax)], ax)
-        out = out + jnp.diff(qp, 2, axis=ax) / d[ax] ** 2
+        lo, hi = _take(q, 0, ax), _take(q, -1, ax)
+        w = (d[ax], d[ax]) if np.ndim(d[ax]) == 0 else (d[ax][:1], d[ax][-1:])
+        F = jnp.concatenate([(1 - bc[ax][0]) * lo / w[0], jnp.diff(q, axis=ax) / df[ax], (bc[ax][1] - 1) * hi / w[1]], ax)
+        out = out + jnp.diff(F, axis=ax) / d[ax]
     return out
 
 
@@ -222,13 +231,16 @@ class Pool:
     solves conduction and melting only; ``frozen=True`` holds the temperature field. Properties default to :mod:`alloybot.metal`.
     """
 
-    def __init__(self, R, H, el, currents, n=40, tau=None, flow=True, D=5e-9, margin=1.1, frozen=False, sweeps=2, **over):
+    def __init__(self, R, H, el, currents, n=40, tau=None, flow=True, D=5e-9, margin=1.1, frozen=False, sweeps=2, top=1.0,
+                 forces=("lorentz", "marangoni", "buoyancy"), **over):
         v = self.v = {**M.V, **over}
-        g = self.g = grid(R, H, n, margin)
-        self.d, self.metal, self.flow, self.frozen = g["d"], jnp.asarray(g["metal"], float), flow, frozen
+        g, gu = grid(R, H, n, margin, top), grid(R, H, n, margin)
+        self.g = g
+        self.d, self.df = (g["d"][0], g["d"][1], jnp.asarray(g["d"][2])), (g["df"][0], g["df"][1], jnp.asarray(g["df"][2]))
+        self.metal, self.flow, self.frozen, self.on = jnp.asarray(g["metal"], float), flow, frozen, {k: float(k in forces) for k in ("lorentz", "marangoni", "buoyancy")}
         self.currents, self.tau, self.D, self.sweeps = currents, tau, D, sweeps
-        self.pois = fast_diagonal(tuple(np.full(k, h) for k, h in zip(g["n"], g["d"])), ("neumann",) * 3)
-        Jb, Bb = em_basis(g, el, v["sigma_j"], v["sigma_e"])
+        self.pois = fast_diagonal((np.full(n, g["d"][0]), np.full(n, g["d"][1]), g["d"][2]), ("neumann",) * 3)
+        Jb, Bb = (interp1d(gu["z"], a, axis=-1, fill_value="extrapolate")(g["z"]) for a in em_basis(gu, el, v["sigma_j"], v["sigma_e"]))
         self.Jb, self.Bb = jnp.asarray(Jb), jnp.asarray(Bb)
         X2, Y2 = g["X"][..., 0], g["Y"][..., 0]
         self.qb = jnp.asarray(np.stack([
@@ -256,12 +268,12 @@ class Pool:
 
     def force(self, T, f, t):
         """Lorentz, buoyancy and surface-stress force density, N/m^3, and its three parts' maxima."""
-        v, (dx, dy, dz) = self.v, self.d
+        v, (dx, dy, dz), on = self.v, (self.d[0], self.d[1], self.d[2][-1]), self.on
         I = self.currents(t)
-        lor = jnp.cross(jnp.tensordot(I, self.Jb, 1), jnp.tensordot(I, self.Bb, 1), axis=0)
-        buo = v["rho"] * M.G * v["beta"] * (T - v["T_liq"]) * f
-        Ts = T[..., -1]
-        sx, sy = v["dgamma_dT"] * jnp.gradient(Ts, dx, axis=0), v["dgamma_dT"] * jnp.gradient(Ts, dy, axis=1)
+        lor = on["lorentz"] * jnp.cross(jnp.tensordot(I, self.Jb, 1), jnp.tensordot(I, self.Bb, 1), axis=0)
+        buo = on["buoyancy"] * v["rho"] * M.G * v["beta"] * (T - v["T_liq"]) * f
+        Ts, gT = T[..., -1], on["marangoni"] * v["dgamma_dT"]
+        sx, sy = gT * jnp.gradient(Ts, dx, axis=0), gT * jnp.gradient(Ts, dy, axis=1)
         if self.tau is not None:
             sx, sy = sx + self.tau(t)[0], sy + self.tau(t)[1]
         fl = f[..., -1] * jnp.roll(f[..., -1], 1, 0) * jnp.roll(f[..., -1], -1, 0) * jnp.roll(f[..., -1], 1, 1) * jnp.roll(f[..., -1], -1, 1)
@@ -282,21 +294,21 @@ class Pool:
         v = self.v
         arc = jnp.tensordot(self.currents(t), self.qb, 1)
         rad = v["emissivity"] * M.SB * (T[..., -1] ** 4 - v["T_water"] ** 4) * self.metal[..., -1]
-        base = (T[..., 0] - v["T_water"]) / (1 / v["h_contact"] + 0.5 * self.d[2] / jnp.maximum(k[..., 0], 1e-9)) * self.metal[..., 0]
+        base = (T[..., 0] - v["T_water"]) / (1 / v["h_contact"] + 0.5 * self.d[2][0] / jnp.maximum(k[..., 0], 1e-9)) * self.metal[..., 0]
         return arc, rad, base
 
     def euler(self, s, dt):
-        v, d, (dx, dy, dz) = self.v, self.d, self.d
+        v, d, df = self.v, self.d, self.df
         rho, nu = v["rho"], v["mu"] / v["rho"]
         T, f = self.thermo(s["h"])
         k = self.conductivity(T, f)
         arc, rad, base = self.fluxes(T, k, s["t"])
-        q = diffuse(T, k, d).at[..., -1].add((arc - rad) / dz).at[..., 0].add(-base / dz)
+        q = diffuse(T, k, d, df).at[..., -1].add((arc - rad) / d[2][-1]).at[..., 0].add(-base / d[2][0])
         U, uf, p = s["U"], s["uf"], s["p"]
         if self.flow:
             F, _ = self.force(T, f, s["t"])
             bcs = [((-1.0, -1.0),) * 2 + ((-1.0, 1.0),)] * 2 + [((-1.0, -1.0),) * 3]
-            Us = jnp.stack([U[i] + dt * (-advect(U[i], uf, d) + nu * laplacian(U[i], bcs[i], d) + (F[i] - _cavg(_fgrad(p, i, d[i]), i)) / rho) for i in range(3)])
+            Us = jnp.stack([U[i] + dt * (-advect(U[i], uf, d) + nu * laplacian(U[i], bcs[i], d, df) + (F[i] - _cavg(_fgrad(p, i, df[i]), i)) / rho) for i in range(3)])
             damp = self.damping(f, dt)
             gate = [_fmin(damp, i) for i in range(3)]
             Us = Us * damp
@@ -304,14 +316,14 @@ class Pool:
             for _ in range(self.sweeps):  # alternate: close the faces of the solid, then remove the divergence
                 uf2 = [uf2[i] * gate[i] for i in range(3)]
                 dp = self.pois.solve(-(rho / dt) * sum(jnp.diff(uf2[i], axis=i) / d[i] for i in range(3)))
-                gp = [_fgrad(dp, i, d[i]) for i in range(3)]
+                gp = [_fgrad(dp, i, df[i]) for i in range(3)]
                 Us, p = (Us - dt / rho * jnp.stack([_cavg(gp[i], i) for i in range(3)])) * damp, p + dp
                 uf2 = [uf2[i] - dt / rho * gp[i] for i in range(3)]
             U, uf2 = Us, tuple(uf2)
         else:
             uf2 = uf
         h = s["h"] if self.frozen else s["h"] + dt * (-advect(s["h"], uf, d) + q / rho)
-        c = s["c"] + dt * (-advect(s["c"], uf, d) + diffuse(s["c"], self.D * f, d))
+        c = s["c"] + dt * (-advect(s["c"], uf, d) + diffuse(s["c"], self.D * f, d, df))
         return dict(U=U, uf=uf2, p=p, h=h, c=c, t=s["t"] + dt)
 
     @partial(jax.jit, static_argnums=(0, 3))
@@ -320,11 +332,11 @@ class Pool:
 
     def timestep(self, s, cfl=0.3):
         """Step allowed by advection, by the acceleration from rest, and by explicit diffusion."""
-        v, dm = self.v, min(self.d)
+        v, dm = self.v, [float(jnp.min(jnp.asarray(x))) for x in self.d]
         T, f = self.thermo(s["h"])
-        a = float(jnp.max(jnp.abs(self.force(T, f, s["t"])[0]) * (f > 0))) / v["rho"] + 1e-9
-        u = float(jnp.max(jnp.abs(s["U"]))) + 1e-6
-        return min(cfl * dm / u, np.sqrt(cfl * dm / a), 0.1 * dm**2 * v["rho"] * v["cp_liq"] / v["k_liq"], 0.1 * dm**2 * v["rho"] / v["mu"])
+        a = float(jnp.max(jnp.abs(self.force(T, f, s["t"])[0]) * (f > 0) / jnp.stack([jnp.asarray(x) + 0 * T for x in self.d]))) / v["rho"] + 1e-9
+        rate = sum(float(jnp.max(jnp.abs(s["U"][i]) / self.d[i])) for i in range(3)) + 1e-6
+        return min(cfl / rate, np.sqrt(cfl / a), 0.1 * min(dm) ** 2 * v["rho"] * v["cp_liq"] / v["k_liq"], 0.1 * min(dm) ** 2 * v["rho"] / v["mu"])
 
     def run(self, s, time, chunk=200, log=None):
         """Advance by ``time`` seconds in chunks of fixed step, re-evaluating the step between chunks."""
@@ -343,9 +355,11 @@ class Pool:
         cm = jnp.sum(s["c"] * liq) / jnp.maximum(jnp.sum(liq), 1)
         leak = max(float(jnp.max(jnp.abs(s["uf"][i]) * (_fmin(f, i) < 1e-6))) for i in range(3))
         P = [float(x.sum() * self.d[0] * self.d[1]) for x in self.fluxes(T, self.conductivity(T, f), s["t"])]
-        return dict(t=float(s["t"]), P_arc=P[0], P_rad=P[1], P_hearth=P[2], H_total=float((s["h"] * self.metal).sum() * self.v["rho"] * np.prod(self.d)), melt_fraction=float(f.sum() / self.metal.sum()), T_max=float(jnp.max(jnp.where(m, T, 0))),
+        dV = self.d[0] * self.d[1] * self.d[2]
+        return dict(t=float(s["t"]), P_arc=P[0], P_rad=P[1], P_hearth=P[2], H_total=float((s["h"] * self.metal * dV).sum() * self.v["rho"]),
+                    melt_fraction=float((f * dV).sum() / (self.metal * dV).sum()), u_surface=float(jnp.max(speed[..., -1] * liq[..., -1])), T_max=float(jnp.max(jnp.where(m, T, 0))),
                     T_surf_mean=float((T[..., -1] * self.metal[..., -1]).sum() / self.metal[..., -1].sum()),
                     u_max=float(jnp.max(speed * liq)), u_rms=float(jnp.sqrt(jnp.sum(speed**2 * liq) / jnp.maximum(jnp.sum(liq), 1))),
                     cov=float(jnp.sqrt(jnp.sum((s["c"] - cm) ** 2 * liq) / jnp.maximum(jnp.sum(liq), 1)) / jnp.maximum(cm, 1e-30)),
-                    skull_mean=float(((1 - f) * self.metal).sum(-1).sum() * self.d[2] / self.metal[..., 0].sum()), leak=leak,
+                    skull_mean=float(((1 - f) * self.metal * self.d[2]).sum() / self.metal[..., 0].sum()), leak=leak,
                     div=float(max(jnp.max(jnp.abs(sum(jnp.diff(s["uf"][i], axis=i) / self.d[i] for i in range(3)))), 0.0)))

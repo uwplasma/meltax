@@ -69,7 +69,7 @@ def test_melting_front_follows_the_neumann_solution():
                   k_liq=k, cp_sol=cp, cp_liq=cp, latent=L, emissivity=0.0, h_contact=1e12, T_water=Th)
     s = pool.run(pool.init(Tm - 1e-3), 2.0)
     lam = brentq(lambda x: x * np.exp(x**2) * erf(x) - cp * (Th - Tm) / L / np.sqrt(np.pi), 1e-3, 5)
-    front = float(pool.thermo(s["h"])[1][0, 0].sum()) * pool.d[2]
+    front = float((pool.thermo(s["h"])[1][0, 0] * pool.d[2]).sum())
     assert front == pytest.approx(2 * lam * np.sqrt(k / (M.V["rho"] * cp) * 2.0), rel=0.03)
 
 
@@ -84,11 +84,19 @@ def test_thermocapillary_return_flow_matches_birikh():
     assert np.abs(u - (-(3 * z**2 - 2 * z) / 4)).max() < 0.012
 
 
-def test_enthalpy_change_equals_net_heat_input():
+@pytest.mark.parametrize("top", [1.0, 4.0])
+def test_enthalpy_change_equals_net_heat_input(top):
     H = 0.012
-    pool = P.Pool(9.5e-3, H, P.electrodes(H), lambda t: jnp.full(4, 115.0), n=16, flow=False)
+    pool = P.Pool(9.5e-3, H, P.electrodes(H), lambda t: jnp.full(4, 115.0), n=16, flow=False, top=top)
     s, log = pool.init(), []
     log.append(pool.diagnose(s))
     s = pool.run(s, 0.5, chunk=20, log=log)
     t, net = np.array([d["t"] for d in log]), np.array([d["P_arc"] - d["P_rad"] - d["P_hearth"] for d in log])
     assert log[-1]["H_total"] - log[0]["H_total"] == pytest.approx(np.trapezoid(net, t), rel=5e-3)
+
+
+def test_graded_grid_stays_divergence_free_with_flow():
+    H = 0.012
+    pool = P.Pool(9.5e-3, H, P.electrodes(H), lambda t: jnp.full(4, 115.0), n=16, top=4.0)
+    d = pool.diagnose(pool.run(pool.init(2300.0), 0.2))
+    assert d["u_max"] > 0.01 and d["div"] < 1e-9 * d["u_max"] / float(pool.d[2][-1])
