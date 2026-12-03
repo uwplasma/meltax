@@ -130,3 +130,42 @@ def test_thermionic_surface_splits_the_current_and_balances_its_energy():
         assert float(jnp.sum(jnp.abs(source) * ~solid)) == 0.0  # nothing is taken from the gas
     j_r = cfg.richardson * 4200.0**2 * np.exp(-QE * cfg.cathode_work_function / (KB * 4200.0))
     assert tot["ions"] < 1.0 and j_r > 2e8  # at 4200 K the surface can emit the whole current
+
+
+@pytest.mark.parametrize("cathode", ["cone", "surface"])
+def test_cone_options_put_the_current_on_the_cone_faces_only(cathode):
+    xy = graded(-0.012, 0.012, 2.5e-4, -3e-3, 3e-3, 1e-3)
+    cfg = Arc(edges=(xy, xy, graded(0.0, 0.016, 2.5e-4, 8e-3, 13e-3, 1e-3)), cathode=cathode)
+    geo, w = setup(cfg), widths(cfg)
+    amps, solid = np.asarray(geo["sink"]) * _volume(w), np.asarray(geo["gasmask"]) == 0
+    X, Y, Z = np.meshgrid(geo["x"], geo["y"], geo["z"], indexing="ij")
+    used = amps > 0
+    assert amps.sum() == pytest.approx(200.0, rel=1e-12) and not np.any(used & solid)
+    touching = np.zeros_like(solid)
+    for ax in range(3):
+        touching |= np.roll(solid, 1, ax) | np.roll(solid, -1, ax)
+    assert np.all(touching[used])  # every sink cell is a face neighbour of the cathode
+    cone_top = 0.010 + cfg.rod_radius / np.tan(np.deg2rad(cfg.cone_half_angle))
+    assert Z[used].max() < cone_top and Z[used].min() > 0.010 - 3e-4  # on the cone, not on the shaft
+    r = np.hypot(X, Y)
+    assert amps[used & (r < 3e-4)].mean() > 3 * amps[used & (r > 1e-3)].mean()  # density falls away from the tip
+
+
+def test_electron_enthalpy_term_scales_with_its_multiplier_and_the_anode_profile_is_imposed():
+    from alloybot.arc import energy_terms
+    xy = graded(-0.012, 0.012, 5e-4, -2e-3, 2e-3, 2e-3)
+    edges = (xy, xy, graded(0.0, 0.013, 5e-4, 8e-3, 11e-3, 1.5e-3))
+    terms = {}
+    for m in (1.0, 0.0, -1.0):
+        cfg = Arc(edges=edges, electron_enthalpy=m)
+        geo = setup(cfg)
+        T = geo["T0"]
+        em = fields(cfg, geo, T, jnp.zeros(cfg.shape))
+        F = tuple(jnp.zeros(cfg.shape[:ax] + (cfg.shape[ax] + 1,) + cfg.shape[ax + 1:]) for ax in range(3))
+        terms[m] = np.asarray(energy_terms(cfg, geo, T, F, em, geo["gas"](T))["electron"])
+    assert np.abs(terms[1.0]).max() > 0 and np.all(terms[0.0] == 0) and np.allclose(terms[-1.0], -terms[1.0])
+    profile = ((0.0, 14000.0), (3e-3, 11000.0), (0.012, 1000.0), (1.0, 1000.0))
+    geo = setup(Arc(edges=edges, anode_profile=profile))
+    X, Y = np.meshgrid(geo["x"], geo["y"], indexing="ij")
+    assert np.allclose(np.asarray(geo["anode_T"])[:, :, 0], np.interp(np.hypot(X, Y), *np.array(profile).T))
+    assert np.all(np.asarray(setup(Arc(edges=edges))["anode_T"]) == 1000.0)
