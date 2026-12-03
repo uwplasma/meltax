@@ -24,17 +24,20 @@ def grid(fine, half, core, height, gap, coarse=None, below=1.5e-3, above=0.8e-3)
     return (xy, xy, graded(0.0, height, fine, gap - below, gap + above, coarse))
 
 
-def alloybot(currents, tilt=35.0, gap=5e-3, ring=6e-3, fine=2e-4, top=0.011, coarse=None, **kw):
-    """Four cathodes at azimuths 45, 135, 225, 315 degrees, tilted outward by `tilt` degrees; the domain ends `top` above the tips."""
-    th, az = np.deg2rad(tilt), np.deg2rad(45.0 + 90.0 * np.arange(4))
+def alloybot(currents, tilt=35.0, gap=5e-3, ring=6e-3, fine=2e-4, top=0.011, coarse=None, phase=45.0, half=0.018, **kw):
+    """Four cathodes at azimuths phase + 0, 90, 180, 270 degrees (counter-clockwise seen from above, x to the right), tilted
+    outward by `tilt` degrees; the domain ends `top` above the tips and `half` from the axis."""
+    th, az = np.deg2rad(tilt), np.deg2rad(phase + 90.0 * np.arange(4))
     tips = tuple((ring * np.cos(a), ring * np.sin(a), gap) for a in az)
     axes = tuple((np.sin(th) * np.cos(a), np.sin(th) * np.sin(a), np.cos(th)) for a in az)
-    return Arc(edges=grid(fine, 0.018, ring + 3e-3, gap + top, gap, coarse or 3.5e-4), tips=tips, axes=axes, currents=tuple(currents), **kw)
+    return Arc(edges=grid(fine, half, ring + 3e-3, gap + top, gap, coarse or 3.5e-4), tips=tips, axes=axes, currents=tuple(currents), **kw)
 
 
-def single(current, gap=10e-3, fine=2e-4, core=3e-3, coarse=3.5e-4, below=1.5e-3, above=0.8e-3, half=0.015, top=3e-3, **kw):
-    """One vertical cathode. Defaults follow Hsu et al. (1983), Fig. 1: outer boundary 15 mm from the axis, inflow 3 mm above the tip."""
-    return Arc(edges=grid(fine, half, core, gap + top, gap, coarse, below, above), tips=((0.0, 0.0, gap),), currents=(current,), **kw)
+def single(current, gap=10e-3, fine=2e-4, core=3e-3, coarse=3.5e-4, below=1.5e-3, above=0.8e-3, half=0.015, top=3e-3, tilt=0.0, **kw):
+    """One cathode, tilted by `tilt` degrees in the x-z plane. Defaults follow Hsu et al. (1983), Fig. 1: outer boundary 15 mm
+    from the axis, inflow 3 mm above the tip."""
+    axis = (np.sin(np.deg2rad(tilt)), 0.0, np.cos(np.deg2rad(tilt)))
+    return Arc(edges=grid(fine, half, core, gap + top, gap, coarse, below, above), tips=((0.0, 0.0, gap),), axes=(axis,), currents=(current,), **kw)
 
 
 def pair(spacing, current=100.0, gap=5e-3, fine=2e-4, **kw):  # two vertical cathodes, `current` each
@@ -55,16 +58,19 @@ def resume(cfg, path):
 CASES = {
     "hsu200": lambda **k: single(200.0, **k), "hsu100": lambda **k: single(100.0, **k), "hsu300": lambda **k: single(300.0, **k),
     "haddad200": lambda **k: single(200.0, **{"gap": 5e-3, **k}),  # Haddad and Farmer (1984): 200 A, 5 mm
-    # Lowke, Morrow and Haidar (1997), Sec. 3 and 4.1: the same arc with a thermionic cathode, flat tip of 0.2 mm radius,
-    # a 30 mm rod ending at 300 K, 300 K surroundings and the radiation of Evans and Tankin
+    # Lowke, Morrow and Haidar (1997), Secs. 2.5, 3 and 4.1 (pp. 2036-2037): the same arc with a thermionic cathode, flat tip
+    # of 0.2 mm radius, a 30 mm rod ending at 300 K, all boundaries at 300 K (the water-cooled anode surface taken at 300 K),
+    # the radiation of Evans and Tankin, and no electron enthalpy term (their Eq. 2 has none)
     "lowke200": lambda **k: single(200.0, **{"gap": 5e-3, "top": 0.03, "tip_radius": 2e-4, "cathode": "thermionic", "t_rod": 300.0,
-                                             "t_ambient": 300.0, "gas": "argon_lte_1atm_evans_tankin", **k}),
+                                             "t_ambient": 300.0, "t_anode": 300.0, "electron_enthalpy": 0.0,
+                                             "gas": "argon_lte_1atm_evans_tankin", **k}),
     "hsu200tip": lambda **k: single(200.0, **{"core": 0.8e-3, "below": 1.0e-3, "above": 0.5e-3, "half": 0.012, "top": 8e-3, **k}),  # tip refinement study
     "hsu100tip": lambda **k: single(100.0, **{"core": 0.8e-3, "below": 1.0e-3, "above": 0.5e-3, "half": 0.012, "top": 8e-3, **k}),
     "single460": lambda **k: single(460.0, **{"gap": 5e-3, **k}), "single140": lambda **k: single(140.0, **{"gap": 5e-3, **k}),
     "pair4": lambda **k: pair(4e-3, **k), "pair6": lambda **k: pair(6e-3, **k), "pair9": lambda **k: pair(9e-3, **k),
     "alloybot_4x115": lambda **k: alloybot((115.0,) * 4, **k),
     "alloybot_stir": lambda **k: alloybot((20.0, 50.0, 40.0, 30.0), **k),  # 50 A top left, then 20, 30, 40 clockwise, seen from above
+    "alloybot_3x115": lambda **k: alloybot((115.0, 115.0, 115.0, 0.0), **k),  # one electrode without current
 }
 
 if __name__ == "__main__":
