@@ -39,7 +39,7 @@ def pair(spacing, gap=5e-3, fine=2e-4, **kw):  # two vertical 100 A cathodes
 
 CASES = {
     "hsu200": lambda **k: single(200.0, **k), "hsu100": lambda **k: single(100.0, **k),
-    "single460": lambda **k: single(460.0, gap=5e-3, **k), "single140": lambda **k: single(140.0, gap=5e-3, **k),
+    "single460": lambda **k: single(460.0, **{"gap": 5e-3, **k}), "single140": lambda **k: single(140.0, **{"gap": 5e-3, **k}),
     "pair4": lambda **k: pair(4e-3, **k), "pair6": lambda **k: pair(6e-3, **k), "pair9": lambda **k: pair(9e-3, **k),
     "alloybot_4x115": lambda **k: alloybot((115.0,) * 4, **k),
     "alloybot_stir": lambda **k: alloybot((20.0, 50.0, 40.0, 30.0), **k),  # 50 A top left, then 20, 30, 40 clockwise, seen from above
