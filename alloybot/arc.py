@@ -93,6 +93,7 @@ class Arc:
     rtol: float = 1e-6  # of the pressure and potential solves
     pcg_steps: int = 2000  # iteration cap of those solves
     radiation_scale: float = 1.0  # multiplies the net emission; other than 1 only in sensitivity studies
+    electron_enthalpy: float = 1.0  # multiplies the electron enthalpy term; other than 1 only in sensitivity studies
     gas: str = "argon_lte_1atm"
 
     @property
@@ -388,7 +389,7 @@ def energy_terms(cfg, geo, T, F, em, pr):
     electron = sum((jnp.diff(em["Jf"][ax] * _upwind(T, -em["Jf"][ax], w, ax), axis=ax)  # electrons drift against J
                     - T * jnp.diff(em["Jf"][ax], axis=ax)) / _r(w[ax], ax) for ax in range(3))
     wall = geo["sink"] * (cfg.t_cathode - T) * (cfg.cathode != "plane")  # electrons emitted by a surface arrive at its temperature
-    electron = g * (electron + wall) * 2.5 * KB / QE
+    electron = g * (electron + wall) * 2.5 * KB / QE * cfg.electron_enthalpy
     h_in = geo["gas"](jnp.asarray(cfg.t_ambient))["h"]
     k = jnp.where(g > 0, pr["k"], 174.0 * (T / 300.0) ** -0.28 if cfg.cathode == "thermionic" else BIG)  # tungsten, W/(m K)
     surface = cathode_surface(cfg, geo, T, em["Jf"])[0] if cfg.cathode == "thermionic" else 0.0 * T
