@@ -13,7 +13,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 from scipy import ndimage
-from scipy.interpolate import interp1d
+from scipy.interpolate import RegularGridInterpolator, interp1d
 from solvax import fast_diagonal, flux_form_operator
 
 from . import metal as M
@@ -30,21 +30,27 @@ def captured_fraction(R, r_foot, sigma, n=400):
     return float(w[X**2 + Y**2 <= R**2].sum() * (2 * R / n) ** 2)
 
 
-def heat_balance(R, H, current, nusselt=np.inf, r_foot=2.5e-3, **over):
+def heat_balance(R, H, current, nusselt=np.inf, r_foot=2.5e-3, power=None, film=1e-3, side=True, **over):
     """Steady 1-D balance of a button of radius R and height H under total ``current``.
 
     Arc power eta*V*I, less the part missing the button and surface radiation, crosses a liquid layer
     of conductivity ``nusselt``*k_liq (inf: well mixed), a solid skull and the contact conductance.
+    ``power`` replaces eta*V*I by the heat that lands on the button. The side wall radiates at the mean of the
+    surface and base temperatures (``side``); evaporation cools the top through an argon film of thickness
+    ``film`` (None: no evaporation; 0: the vacuum bound).
     Returns the skull thickness, melt fraction, surface and base temperatures and powers. ``boils`` marks
     a surface temperature above the boiling point, where the balance needs evaporation and is not valid.
     """
     v = {**M.V, **over}
     A, Tm = np.pi * R**2, 0.5 * (v["T_sol"] + v["T_liq"])
-    P_in = v["arc_efficiency"] * v["arc_voltage"] * current * captured_fraction(R, r_foot, v["sigma_q"])
+    P_in = v["arc_efficiency"] * v["arc_voltage"] * current * captured_fraction(R, r_foot, v["sigma_q"]) if power is None else power
+    evap = (lambda T: 0.0) if film is None else (lambda T: M.evaporation(T, film or None)[1])
+    Tside = lambda Ts, q: 0.5 * (Ts + min(Ts, v["T_water"] + max(q, 0.0) / v["h_contact"]))
     ks = 0.5 * (v["k_300"] + v["k_sol"])
 
     def solve(Ts):
-        q = (P_in - v["emissivity"] * M.SB * (Ts**4 - v["T_water"] ** 4) * A) / A
+        q = (P_in - (v["emissivity"] * M.SB * (Ts**4 - v["T_water"] ** 4) + evap(Ts)) * A) / A
+        q -= side * v["emissivity"] * M.SB * (Tside(Ts, q) ** 4 - v["T_water"] ** 4) * 2 * np.pi * R * H / A
         s = ks * ((Tm - v["T_water"]) / max(q, 1e-9) - 1.0 / v["h_contact"])
         if s >= H:  # no melt: conduction through the whole solid
             return q, H, v["T_water"] + q * (H / ks + 1.0 / v["h_contact"])
@@ -58,7 +64,7 @@ def heat_balance(R, H, current, nusselt=np.inf, r_foot=2.5e-3, **over):
         lo, hi = (mid, hi) if solve(mid)[2] > mid else (lo, mid)
     q, s, _ = solve(lo)
     return dict(skull=s, melt_fraction=1 - s / H, T_surface=lo, T_base=v["T_water"] + q / v["h_contact"], P_in=P_in,
-                P_rad=P_in - q * A, P_hearth=q * A, q=q, boils=bool(lo > M.T_BOIL))
+                P_rad=P_in - q * A - evap(lo) * A, P_evap=evap(lo) * A, P_hearth=q * A, q=q, boils=bool(lo > M.T_BOIL))
 
 
 # ---------------------------------------------------------------- geometry and fields
@@ -109,10 +115,30 @@ def biot_savart(J, d):
     return 1e-7 * np.prod(d) * np.fft.irfftn(Bh, s=[2 * k for k in n], axes=(1, 2, 3))[:, : n[0], : n[1], : n[2]]
 
 
-def em_basis(g, el, sigma_j, sigma_e, ret=0.1):
+def anode_maps(path, g, el):
+    """Arc-model anode maps (x, y, anode_jz, anode_q_*, anode_shear) on the pool top, and what lands on the button.
+
+    Returns the heat flux, the current density split among the electrodes by nearest foot, the shear stress,
+    and the fractions of the arc's anode current and heat that fall inside the button radius.
+    """
+    d = np.load(path)
+    xy = np.stack([g["X"][..., 0], g["Y"][..., 0]], -1)
+    on = lambda a: RegularGridInterpolator((d["x"], d["y"]), a, bounds_error=False, fill_value=0.0)(xy) * g["metal"][..., 0]
+    q = sum(d[k] for k in d.files if k.startswith("anode_q_"))
+    dA = np.gradient(d["x"])[:, None] * np.gradient(d["y"])[None, :]
+    inside = np.hypot(*np.meshgrid(d["x"], d["y"], indexing="ij")) <= g["R"]
+    near = np.argmax(xy @ el["foot"][:, :2].T, -1) if len(el["foot"]) > 1 else np.zeros(xy.shape[:2], int)
+    jz = on(d["anode_jz"])
+    return dict(q=on(q), spots=[jz * (near == k) for k in range(len(el["foot"]))], shear=np.stack([on(d["anode_shear"][i]) for i in (0, 1)]),
+                current_fraction=float((d["anode_jz"] * dA)[inside].sum() / (d["anode_jz"] * dA).sum()), heat_fraction=float((q * dA)[inside].sum() / (q * dA).sum()),
+                current_total=float((d["anode_jz"] * dA).sum()), heat_total=float((q * dA).sum()))
+
+
+def em_basis(g, el, sigma_j, sigma_e, ret=0.1, spots=None):
     """Current density and magnetic field in the button per ampere in each electrode.
 
-    Each anode spot is a Gaussian of radius sigma_j on the metal surface; the base is an equipotential
+    Each anode spot is a Gaussian of radius sigma_j on the metal surface carrying one ampere, or the given
+    ``spots`` (A/m^2 on the top, one per electrode, then the fields are for those currents); the base is an equipotential
     (copper is 100 times more conducting). The circuit is closed without sources: above the surface the
     spot continues as a column along the rod axis up to the tip and then as the rod; below the base
     the current continues straight down through 2R of copper and then as a line on the axis.
@@ -126,9 +152,9 @@ def em_basis(g, el, sigma_j, sigma_e, ret=0.1):
     P = np.stack([g["X"], g["Y"], g["Z"]], -1)
     nb = round(2 * g["R"] / dz)
     Js, Bs = [], []
-    for tip, foot, top in zip(el["tip"], el["foot"], el["top"]):
+    for k, (tip, foot, top) in enumerate(zip(el["tip"], el["foot"], el["top"])):
         w = np.exp(-((g["X"][..., 0] - foot[0]) ** 2 + (g["Y"][..., 0] - foot[1]) ** 2) / (2 * sigma_j**2)) * metal[..., 0]
-        w /= max(w.sum(), 1e-300) * dx * dy
+        w = w / (max(w.sum(), 1e-300) * dx * dy) if spots is None else spots[k]
         rhs = np.zeros(g["n"])
         rhs[..., -1] = w * dx * dy
         phi = np.asarray(op.solve(jnp.asarray(rhs), rtol=1e-11, max_steps=5000)[0])
@@ -228,11 +254,14 @@ class Pool:
     """Button of radius R and height H under ``currents(t)`` amperes in the electrodes ``el``.
 
     ``tau(t)`` optionally returns the gas shear stress (2, nx, ny) on the surface. ``flow=False``
-    solves conduction and melting only; ``frozen=True`` holds the temperature field. Properties default to :mod:`alloybot.metal`.
+    solves conduction and melting only; ``frozen=True`` holds the temperature field. ``maps`` is an arc-model
+    file of anode maps that replaces the Gaussian spots and supplies the gas shear. The top and the side wall
+    radiate; the top also loses heat by evaporation through an argon film ``film`` thick (None: off, 0: vacuum).
+    Properties default to :mod:`alloybot.metal`.
     """
 
     def __init__(self, R, H, el, currents, n=40, tau=None, flow=True, D=5e-9, margin=1.1, frozen=False, sweeps=2, top=1.0,
-                 forces=("lorentz", "marangoni", "buoyancy"), **over):
+                 forces=("lorentz", "marangoni", "buoyancy"), maps=None, film=1e-3, **over):
         v = self.v = {**M.V, **over}
         g, gu = grid(R, H, n, margin, top), grid(R, H, n, margin)
         self.g = g
@@ -240,12 +269,21 @@ class Pool:
         self.metal, self.flow, self.frozen, self.on = jnp.asarray(g["metal"], float), flow, frozen, {k: float(k in forces) for k in ("lorentz", "marangoni", "buoyancy")}
         self.currents, self.tau, self.D, self.sweeps = currents, tau, D, sweeps
         self.pois = fast_diagonal((np.full(n, g["d"][0]), np.full(n, g["d"][1]), g["d"][2]), ("neumann",) * 3)
-        Jb, Bb = (interp1d(gu["z"], a, axis=-1, fill_value="extrapolate")(g["z"]) for a in em_basis(gu, el, v["sigma_j"], v["sigma_e"]))
+        self.maps = anode_maps(maps, gu, el) if maps else None
+        if maps:  # the arc model's maps carry the amperes and watts: unit "currents"
+            self.currents, self.tau = (lambda t: jnp.ones(len(el["foot"]))), (lambda t, a=jnp.asarray(self.maps["shear"]): a)
+        Jb, Bb = (interp1d(gu["z"], a, axis=-1, fill_value="extrapolate")(g["z"])
+                  for a in em_basis(gu, el, v["sigma_j"], v["sigma_e"], spots=self.maps and self.maps["spots"]))
         self.Jb, self.Bb = jnp.asarray(Jb), jnp.asarray(Bb)
         X2, Y2 = g["X"][..., 0], g["Y"][..., 0]
         self.qb = jnp.asarray(np.stack([
             v["arc_efficiency"] * v["arc_voltage"] / (2 * np.pi * v["sigma_q"] ** 2)
             * np.exp(-((X2 - f[0]) ** 2 + (Y2 - f[1]) ** 2) / (2 * v["sigma_q"] ** 2)) * g["metal"][..., 0] for f in el["foot"]]))
+        if maps:
+            self.qb = jnp.asarray(np.stack([self.maps["q"]] + [0 * self.maps["q"]] * (len(el["foot"]) - 1)))
+        m, self.film = g["metal"], film
+        edge = sum(m & ~np.roll(m, sh, ax) for ax in (0, 1) for sh in (1, -1))  # exposed side faces per cell
+        self.side = jnp.asarray(edge * (np.pi / 4) / g["d"][0])  # area per volume; pi/4 undoes the staircase
         self.hs = v["cp_sol"] * v["T_sol"]
         self.hl = self.hs + v["latent"] + 0.5 * (v["cp_sol"] + v["cp_liq"]) * (v["T_liq"] - v["T_sol"])
 
@@ -290,10 +328,12 @@ class Pool:
         return jnp.where(self.metal > 0, ks + f * (v["k_liq"] - ks), 0.0)
 
     def fluxes(self, T, k, t):
-        """Arc heating, radiation and hearth loss, W/m^2, on the top and base faces."""
+        """Arc heating, radiation plus evaporation, and hearth loss, W/m^2, on the top and base faces."""
         v = self.v
         arc = jnp.tensordot(self.currents(t), self.qb, 1)
         rad = v["emissivity"] * M.SB * (T[..., -1] ** 4 - v["T_water"] ** 4) * self.metal[..., -1]
+        if self.film is not None:
+            rad = rad + M.evaporation(T[..., -1], self.film or None)[1] * self.metal[..., -1]
         base = (T[..., 0] - v["T_water"]) / (1 / v["h_contact"] + 0.5 * self.d[2][0] / jnp.maximum(k[..., 0], 1e-9)) * self.metal[..., 0]
         return arc, rad, base
 
@@ -304,6 +344,7 @@ class Pool:
         k = self.conductivity(T, f)
         arc, rad, base = self.fluxes(T, k, s["t"])
         q = diffuse(T, k, d, df).at[..., -1].add((arc - rad) / d[2][-1]).at[..., 0].add(-base / d[2][0])
+        q = q - self.side * v["emissivity"] * M.SB * (T**4 - v["T_water"] ** 4)
         U, uf, p = s["U"], s["uf"], s["p"]
         if self.flow:
             F, _ = self.force(T, f, s["t"])
@@ -356,7 +397,8 @@ class Pool:
         leak = max(float(jnp.max(jnp.abs(s["uf"][i]) * (_fmin(f, i) < 1e-6))) for i in range(3))
         P = [float(x.sum() * self.d[0] * self.d[1]) for x in self.fluxes(T, self.conductivity(T, f), s["t"])]
         dV = self.d[0] * self.d[1] * self.d[2]
-        return dict(t=float(s["t"]), P_arc=P[0], P_rad=P[1], P_hearth=P[2], H_total=float((s["h"] * self.metal * dV).sum() * self.v["rho"]),
+        P_side = float((self.side * self.v["emissivity"] * M.SB * (T**4 - self.v["T_water"] ** 4) * dV).sum())
+        return dict(t=float(s["t"]), P_arc=P[0], P_rad=P[1], P_hearth=P[2], P_side=P_side, H_total=float((s["h"] * self.metal * dV).sum() * self.v["rho"]),
                     melt_fraction=float((f * dV).sum() / (self.metal * dV).sum()), u_surface=float(jnp.max(speed[..., -1] * liq[..., -1])), T_max=float(jnp.max(jnp.where(m, T, 0))),
                     T_surf_mean=float((T[..., -1] * self.metal[..., -1]).sum() / self.metal[..., -1].sum()),
                     u_max=float(jnp.max(speed * liq)), u_rms=float(jnp.sqrt(jnp.sum(speed**2 * liq) / jnp.maximum(jnp.sum(liq), 1))),

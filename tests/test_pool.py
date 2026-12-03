@@ -91,7 +91,7 @@ def test_enthalpy_change_equals_net_heat_input(top):
     s, log = pool.init(), []
     log.append(pool.diagnose(s))
     s = pool.run(s, 0.5, chunk=20, log=log)
-    t, net = np.array([d["t"] for d in log]), np.array([d["P_arc"] - d["P_rad"] - d["P_hearth"] for d in log])
+    t, net = np.array([d["t"] for d in log]), np.array([d["P_arc"] - d["P_rad"] - d["P_hearth"] - d["P_side"] for d in log])
     assert log[-1]["H_total"] - log[0]["H_total"] == pytest.approx(np.trapezoid(net, t), rel=5e-3)
 
 

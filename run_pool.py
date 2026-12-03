@@ -171,6 +171,33 @@ def scaling():
     return runs
 
 
+def arc(path, n=32, h_contact=None, button="3.4cm3"):
+    """Pool driven by an arc-model file of anode maps (heat flux, current density, shear)."""
+    over = {} if h_contact is None else {"h_contact": float(h_contact)}
+    name = "arc_" + Path(path).stem + ("" if h_contact is None else f"_h{float(h_contact):.0f}")
+    simulate(name, button, 4, lambda t: jnp.ones(4), int(n), maps=path, **over)
+    R, H = BUTTONS[button]
+    m = P.anode_maps(path, P.grid(R, H, int(n)), P.electrodes(H))
+    f = OUT / f"{name}_n{int(n)}.json"
+    f.write_text(json.dumps(dict(json.loads(f.read_text()), landed={k: m[k] for k in ("current_fraction", "heat_fraction", "current_total", "heat_total")}), indent=1))
+
+
+def balance_arc(*paths):
+    """The 1-D balance with the heat that lands on the button, with and without side radiation and evaporation."""
+    R, H = BUTTONS["3.4cm3"]
+    g, el, rows = P.grid(R, H, 32), P.electrodes(H), []
+    powers = {"gaussian": P.heat_balance(R, H, 460.0)["P_in"]}
+    powers.update({Path(p).stem: (lambda m: m["heat_total"] * m["heat_fraction"])(P.anode_maps(p, g, el)) for p in paths})
+    for src, power in powers.items():
+        for hc in (375.0, 1e3, 3e3, 1e4, 3e4):
+            for label, kw in dict(top_radiation_only=dict(film=None, side=False), side_radiation=dict(film=None), film_1mm=dict(film=1e-3), vacuum=dict(film=0.0)).items():
+                b = P.heat_balance(R, H, 460.0, power=power, h_contact=hc, **kw)
+                rows.append(dict(source=src, h_contact=hc, losses=label, **{k: x if isinstance(x, bool) else float(x) for k, x in b.items()}))
+                print("%-42s h=%6.0f %-18s P=%4.0f W melt=%.2f skull=%4.2f mm Ts=%s Prad=%4.0f Pevap=%4.0f Phearth=%4.0f" % (
+                    src, hc, label, power, b["melt_fraction"], b["skull"] * 1e3, "boils" if b["boils"] else "%4.0f K" % b["T_surface"], b["P_rad"], b["P_evap"], b["P_hearth"]))
+    (OUT / "balance_arc.json").write_text(json.dumps(rows, indent=1))
+
+
 if __name__ == "__main__":
     OUT.mkdir(parents=True, exist_ok=True)
     cmd = sys.argv[1]
@@ -181,6 +208,10 @@ if __name__ == "__main__":
         if len(sys.argv) > 4:
             kw = dict(kw, top=float(sys.argv[4]))
         simulate("scaling_" + sys.argv[2] + (f"_top{sys.argv[4]}" if len(sys.argv) > 4 else ""), n=int(sys.argv[3]), **kw)
+    elif cmd == "arc":  # python run_pool.py arc FILE.npz [n] [h_contact]
+        arc(*sys.argv[2:5])
+    elif cmd == "balance_arc":
+        balance_arc(*sys.argv[2:])
     elif cmd == "list":
         print("\n".join(scaling()))
     else:

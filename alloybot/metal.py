@@ -38,9 +38,34 @@ T_BOIL = 3533.0  # K, arXiv:2206.04799 Table 4 [read, secondary]
 G, SB, MU0, R_GAS, M_AL = 9.81, 5.670374419e-8, 4e-7 * np.pi, 8.314462618, 26.9815e-3
 
 
+# log10(p/atm) = A + B/T for the liquid, Alcock, Itkin & Horrigan, Can. Metall. Q. 23, 309 (1984), fitted for
+# 1e-15 to 1e-3 atm (so to about 1800 K for Al, 2500 K for Ti) and extrapolated above; coefficients as reproduced
+# in the Caltech MMRC table "Vapor pressure of the metallic elements" [read, secondary]. Molar mass kg/mol,
+# activity = mole fraction x activity coefficient in Ti-6Al-4V (Ti taken as ideal).
+VAPOUR = {"Al": (5.911, -16211.0, M_AL, V["gamma_Al"] * V["x_Al"]), "Ti": (6.358, -22747.0, 47.867e-3, 0.862)}
+
+
 def al_vapour_pressure(T):
-    """Pure liquid Al, Pa. Alcock, Itkin & Horrigan 1984: log10(p/atm) = 5.911 - 16211/T, fitted to 2500 K."""
-    return 101325.0 * 10.0 ** (5.911 - 16211.0 / T)
+    """Pure liquid Al, Pa."""
+    return 101325.0 * 10.0 ** (VAPOUR["Al"][0] + VAPOUR["Al"][1] / T)
+
+
+def evaporation(T, film=None, p=101325.0, T_gas=3000.0, D0=1.0e-4):
+    """Mass flux (kg m^-2 s^-1) per species and total heat flux (W m^-2) leaving a surface at T.
+
+    ``film=None``: Hertz-Knudsen, the vacuum bound. ``film`` in metres: diffusion through an argon film of that
+    thickness, D = D0 (T_gas/1000 K)^1.75 (1 atm/p) [assumed], capped by the vacuum bound. The latent heat is the
+    Clausius-Clapeyron value ln(10) R |B| / M of the same fit. Works on numpy and jax arrays.
+    """
+    flux, heat = {}, 0.0
+    for name, (A, B, mm, act) in VAPOUR.items():
+        pv = act * 101325.0 * 10.0 ** (A + B / T)
+        hk = pv * (mm / (2 * np.pi * R_GAS * T)) ** 0.5
+        if film is not None:
+            lim = D0 * (T_gas / 1000.0) ** 1.75 * 101325.0 / p * mm * pv / (R_GAS * T_gas * film)
+            hk = hk * lim / (hk + lim)
+        flux[name], heat = hk, heat + hk * np.log(10.0) * R_GAS * abs(B) / mm
+    return flux, heat
 
 
 def al_flux_vacuum(T, gamma_al=V["gamma_Al"], x_al=V["x_Al"]):
