@@ -2,9 +2,13 @@
 
 Thermodynamic and transport properties: Mutation++ (Scoggins et al., SoftwareX 12, 100575, 2020),
 species e-, Ar, Ar+ with the RRHO thermodynamic database, run through its `mppequil` tool.
-Net emission coefficient: optically thin sum over the NIST Atomic Spectra Database lines of Ar I and
-Ar II whose lower level is not the ground state (resonance lines are taken as fully self-absorbed),
-plus the Kramers-Unsold free-bound and free-free continuum below the 4s recombination edge.
+Net emission coefficient: the total radiative loss of Cram (J. Phys. D 18, 401, 1985), Fig. 1(a), computed for the
+axis of an isothermal cylinder of 1 mm radius at 1 atm, read from the figure (about 0.1 in log10). Menart and Malik
+(J. Phys. D 35, 867, 2002), Fig. 2, give the same within that accuracy for a 1 mm path. A second file, suffix
+_evans_tankin, holds the measurement of Evans and Tankin (Phys. Fluids 10, 1137, 1967), curve A of the same figure,
+which Hsu, Etemadi and Pfender (1983) used. Below 10 kK, where neither curve is drawn, both follow an optically
+thin sum over the NIST lines of Ar I and Ar II with a non-ground lower level plus the Kramers-Unsold continuum,
+scaled to join at 10 kK; that sum is also saved as nec_lines.
 
 Usage: python make_argon_table.py MPPEQUIL NIST_ArI.tsv NIST_ArII.tsv SPECIES_XML OUT.npz [pressure_Pa]
 Second ionisation is not included, so values above about 20 kK at 1 atm are approximate.
@@ -54,7 +58,14 @@ for n_s, sp, fn in ((x_ar * nd, "Ar", f_ar1), (x_ion * nd, "Ar+", f_ar2)):
 c1 = 16 * np.pi * QE**6 / (3 * C**3 * (4 * np.pi * EPS0) ** 3 * np.sqrt(6 * np.pi * ME**3 * KB))
 nu_g = (15.7596 * QE - 93144.1 * CM) / H  # ionisation energy of Ar minus the lowest 4s level
 eps += c1 * (x_e * nd) * (x_ion * nd) / np.sqrt(T) * (nu_g + KB * T / H)
-np.savez_compressed(out, T=T, rho=rho, cp=cp, h=h, mu=mu, k=k, sigma=sigma, nec=eps, pressure=p)
+# log10 of the radiative loss in W/m^3 (4 pi times the net emission coefficient) against T in kK, read from Cram's Fig. 1(a)
+CRAM = ((10, 8.15), (11, 8.75), (12, 9.4), (13, 9.82), (14, 10.04), (15, 10.13), (17.5, 10.17), (20, 10.25), (22.5, 10.4), (25, 10.75), (27.5, 11.1), (30, 11.35))
+EVANS_TANKIN = ((10, 8.0), (11, 8.6), (12, 9.1), (13, 9.4), (14, 9.55), (15, 9.62), (17.5, 9.65), (20, 9.78), (22.5, 9.9), (25, 10.0), (30, 10.0))
+for curve, name in ((CRAM, out), (EVANS_TANKIN, out.replace(".npz", "_evans_tankin.npz"))):
+    tk, lg = np.array(curve).T
+    nec = 10 ** np.interp(T / 1e3, tk, lg) / (4 * np.pi)
+    nec = np.where(T < 1e4, eps * nec[T == 1e4] / eps[T == 1e4], nec)
+    np.savez_compressed(name, T=T, rho=rho, cp=cp, h=h, mu=mu, k=k, sigma=sigma, nec=nec, nec_lines=eps, pressure=p)
 for t in (5e3, 1e4, 1.5e4, 2e4, 2.5e4):
     i = int(round((t - 300) / 100))
-    print(f"T={t:7.0f} rho={rho[i]:.4e} cp={cp[i]:.4e} h={h[i]:.4e} mu={mu[i]:.3e} k={k[i]:.3f} sigma={sigma[i]:.4e} nec={eps[i]:.3e} xe={x_e[i]:.3f}")
+    print(f"T={t:7.0f} rho={rho[i]:.4e} cp={cp[i]:.4e} h={h[i]:.4e} mu={mu[i]:.3e} k={k[i]:.3f} sigma={sigma[i]:.4e} nec_lines={eps[i]:.3e}")

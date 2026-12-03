@@ -5,7 +5,7 @@ from typing import NamedTuple
 import jax.numpy as jnp
 import numpy as np
 
-KEYS = ("rho", "cp", "h", "mu", "k", "sigma", "nec")  # SI; nec in W m^-3 sr^-1
+KEYS = ("rho", "cp", "h", "mu", "k", "sigma", "nec", "kint")  # SI; nec in W m^-3 sr^-1; kint is the integral of k over T
 LOG = ("sigma", "nec")  # interpolated in the logarithm
 
 
@@ -27,5 +27,6 @@ def load(name="argon_lte_1atm"):
     """Read `alloybot/data/<name>.npz` (or a path) into a :class:`Gas`."""
     path = Path(name) if str(name).endswith(".npz") else Path(__file__).parent / "data" / f"{name}.npz"
     d = np.load(path)
+    d = dict(d, kint=np.concatenate([[0.0], np.cumsum(0.5 * (d["k"][1:] + d["k"][:-1]) * np.diff(d["T"]))]))
     cols = [np.log(np.maximum(d[k], 1e-300)) if k in LOG else d[k] for k in KEYS]
     return Gas(float(d["T"][0]), float(d["T"][1] - d["T"][0]), jnp.asarray(np.stack(cols, -1)), float(d["pressure"]))

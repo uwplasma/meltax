@@ -92,3 +92,41 @@ def test_coarse_arc_reaches_a_steady_state_whose_energy_balance_closes():
     assert s["current_anode"] == pytest.approx(200.0, rel=1e-4)
     assert abs(s["power_residual"]) < 0.05 * s["power_joule"]  # what the slowly warming outer gas still stores
     assert 8000.0 < s["t_max"] < 30000.0 and s["w_min"] < -20.0  # a hot column and a cathode jet toward the anode
+
+
+def test_tip_plane_current_follows_hsu_and_nothing_flows_above_the_plane():
+    xy = graded(-0.012, 0.012, 2.5e-4, -3e-3, 3e-3, 1e-3)
+    cfg = Arc(edges=(xy, xy, graded(0.0, 0.013, 2.5e-4, 8e-3, 11e-3, 1e-3)), cathode="plane")
+    geo, w = setup(cfg), widths(cfg)
+    amps = np.asarray(geo["sink"]) * _volume(w)
+    X, Y, Z = np.meshgrid(geo["x"], geo["y"], geo["z"], indexing="ij")
+    r, used = np.hypot(X, Y), amps > 0
+    assert amps.sum() == pytest.approx(200.0, rel=1e-12)
+    assert Z[used].max() < 0.010 and Z[used].min() > 0.010 - 4e-4 and r[used].max() < 3e-3  # one layer under the tip, inside the cutoff
+    b = 1920.88  # root of I = 2 pi j_max (1 - (1 + b R) exp(-b R)) / b^2 for 200 A, 1.2e8 A/m^2, R = 3 mm
+    assert 2 * np.pi * 1.2e8 * (1 - (1 + b * 3e-3) * np.exp(-b * 3e-3)) / b**2 == pytest.approx(200.0, rel=1e-4)
+    inner = amps[used & (r < 1 / b)].sum() / 200.0  # share of the current inside r = 1/b
+    assert inner == pytest.approx((1 - 2 * np.exp(-1)) / (1 - (1 + b * 3e-3) * np.exp(-b * 3e-3)), abs=0.03)
+    em = fields(cfg, geo, jnp.full(cfg.shape, 12000.0), jnp.zeros(cfg.shape))  # hot everywhere: only the rule keeps the upper gas dead
+    j = np.linalg.norm(np.asarray(em["J"]), axis=0)
+    assert j[(Z > 0.0105) & (np.asarray(geo["gasmask"]) > 0)].max() < 1e-3 * j.max()
+
+
+def test_thermionic_surface_splits_the_current_and_balances_its_energy():
+    from alloybot.arc import KB, QE, cathode_surface
+    cfg = Arc(edges=uniform((24, 24, 18), (0.024, 0.024, 0.018)), cathode="thermionic")
+    geo, w = setup(cfg), widths(cfg)
+    solid = np.asarray(geo["gasmask"]) == 0
+    for t_s in (3000.0, 4200.0):  # emission-limited, then not
+        T = jnp.where(jnp.asarray(solid), t_s, 12000.0)
+        em = fields(cfg, geo, T, jnp.zeros(cfg.shape))
+        source, tot = cathode_surface(cfg, geo, T, em["Jf"])
+        tot = {k: float(v) for k, v in tot.items()}
+        assert tot["current"] == pytest.approx(200.0, rel=1e-4)  # all of it crosses the cathode surface
+        assert tot["emission_cooling"] / cfg.cathode_work_function + tot["ions"] == pytest.approx(tot["current"], rel=1e-9)
+        assert tot["ion_heating"] == pytest.approx(tot["ions"] * cfg.ionisation_potential, rel=1e-9)
+        heat = float(jnp.sum(source * _volume(w) * solid))
+        assert heat == pytest.approx(tot["ion_heating"] - tot["emission_cooling"] - tot["radiation"], rel=1e-9)
+        assert float(jnp.sum(jnp.abs(source) * ~solid)) == 0.0  # nothing is taken from the gas
+    j_r = cfg.richardson * 4200.0**2 * np.exp(-QE * cfg.cathode_work_function / (KB * 4200.0))
+    assert tot["ions"] < 1.0 and j_r > 2e8  # at 4200 K the surface can emit the whole current

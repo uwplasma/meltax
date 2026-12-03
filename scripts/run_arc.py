@@ -19,6 +19,7 @@ from alloybot.arc import Arc, State, diagnostics, graded, initial, setup, solve
 def grid(fine, half, core, height, gap, coarse=None, below=1.5e-3, above=0.8e-3):
     """Edges refined to `fine` within `core` of the axis and from `below` to `above` the tips, growing to `coarse` (2.5 fine)."""
     coarse = coarse or 2.5 * fine
+    below, above = (fine * max(1, round(v / fine)) for v in (below, above))  # a cell face lies on the tip plane
     xy = graded(-half, half, fine, -core, core, coarse)
     return (xy, xy, graded(0.0, height, fine, gap - below, gap + above, coarse))
 
@@ -28,16 +29,17 @@ def alloybot(currents, tilt=35.0, gap=5e-3, ring=6e-3, fine=2e-4, top=0.011, coa
     th, az = np.deg2rad(tilt), np.deg2rad(45.0 + 90.0 * np.arange(4))
     tips = tuple((ring * np.cos(a), ring * np.sin(a), gap) for a in az)
     axes = tuple((np.sin(th) * np.cos(a), np.sin(th) * np.sin(a), np.cos(th)) for a in az)
-    return Arc(edges=grid(fine, 0.018, ring + 1e-3, gap + top, gap, coarse), tips=tips, axes=axes, currents=tuple(currents), **kw)
+    return Arc(edges=grid(fine, 0.018, ring + 3e-3, gap + top, gap, coarse or 3.5e-4), tips=tips, axes=axes, currents=tuple(currents), **kw)
 
 
-def single(current, gap=10e-3, fine=2e-4, core=1.5e-3, coarse=None, below=1.5e-3, above=0.8e-3, **kw):
-    return Arc(edges=grid(fine, 0.012, core, gap + 0.008, gap, coarse, below, above), tips=((0.0, 0.0, gap),), currents=(current,), **kw)
+def single(current, gap=10e-3, fine=2e-4, core=3e-3, coarse=3.5e-4, below=1.5e-3, above=0.8e-3, half=0.015, top=3e-3, **kw):
+    """One vertical cathode. Defaults follow Hsu et al. (1983), Fig. 1: outer boundary 15 mm from the axis, inflow 3 mm above the tip."""
+    return Arc(edges=grid(fine, half, core, gap + top, gap, coarse, below, above), tips=((0.0, 0.0, gap),), currents=(current,), **kw)
 
 
-def pair(spacing, gap=5e-3, fine=2e-4, **kw):  # two vertical 100 A cathodes
+def pair(spacing, current=100.0, gap=5e-3, fine=2e-4, **kw):  # two vertical cathodes, `current` each
     tips = ((-spacing / 2, 0.0, gap), (spacing / 2, 0.0, gap))
-    return Arc(edges=grid(fine, 0.014, spacing / 2 + 1.5e-3, gap + 0.008, gap), tips=tips, axes=((0, 0, 1.0),) * 2, currents=(100.0, 100.0), **kw)
+    return Arc(edges=grid(fine, 0.016, spacing / 2 + 3e-3, gap + 0.004, gap, 3.5e-4), tips=tips, axes=((0, 0, 1.0),) * 2, currents=(current, current), **kw)
 
 
 def resume(cfg, path):
@@ -51,9 +53,10 @@ def resume(cfg, path):
 
 
 CASES = {
-    "hsu200": lambda **k: single(200.0, **k), "hsu100": lambda **k: single(100.0, **k),
-    "hsu200tip": lambda **k: single(200.0, **{"core": 0.8e-3, "coarse": 3.5e-4, "below": 1.0e-3, "above": 0.5e-3, **k}),  # refinement study
-    "hsu100tip": lambda **k: single(100.0, **{"core": 0.8e-3, "coarse": 3.5e-4, "below": 1.0e-3, "above": 0.5e-3, **k}),
+    "hsu200": lambda **k: single(200.0, **k), "hsu100": lambda **k: single(100.0, **k), "hsu300": lambda **k: single(300.0, **k),
+    "haddad200": lambda **k: single(200.0, **{"gap": 5e-3, **k}),  # Haddad and Farmer (1984): 200 A, 5 mm
+    "hsu200tip": lambda **k: single(200.0, **{"core": 0.8e-3, "below": 1.0e-3, "above": 0.5e-3, "half": 0.012, "top": 8e-3, **k}),  # tip refinement study
+    "hsu100tip": lambda **k: single(100.0, **{"core": 0.8e-3, "below": 1.0e-3, "above": 0.5e-3, "half": 0.012, "top": 8e-3, **k}),
     "single460": lambda **k: single(460.0, **{"gap": 5e-3, **k}), "single140": lambda **k: single(140.0, **{"gap": 5e-3, **k}),
     "pair4": lambda **k: pair(4e-3, **k), "pair6": lambda **k: pair(6e-3, **k), "pair9": lambda **k: pair(9e-3, **k),
     "alloybot_4x115": lambda **k: alloybot((115.0,) * 4, **k),
@@ -63,16 +66,16 @@ CASES = {
 if __name__ == "__main__":
     case, um = sys.argv[1], int(sys.argv[2]) if len(sys.argv) > 2 else 200
     steps = int(sys.argv[3]) if len(sys.argv) > 3 else 3000
-    extra = {k: v if k == "start" else float(v) for k, v in (a.split("=") for a in sys.argv[4:])}
+    extra = {k: v if k in ("start", "cathode", "gas") else float(v) for k, v in (a.split("=") for a in sys.argv[4:])}
     start = extra.pop("start", None)  # full-field file of an earlier run to start from
-    tag = "".join(f"_{k}{v:g}" for k, v in extra.items())
+    tag = "".join(f"_{v.replace('argon_lte_1atm_', '')}" if k in ("cathode", "gas") else f"_{k}{v:g}" for k, v in extra.items())
     cfg = CASES[case](fine=um * 1e-6, **extra)
     out = Path("results/arc")
     out.mkdir(parents=True, exist_ok=True)
     print(case, "cells", cfg.shape, flush=True)
     t0 = time.perf_counter()
     # With a thermionic cathode one cell at the emission limit keeps switching, so only the drift of the monitors is tested.
-    rule = dict(tol=np.inf, drift=2.0, min_time=2e-3) if cfg.conducting_cathode else {}
+    rule = dict(tol=np.inf if cfg.cathode == "thermionic" else 1e6, drift=5.0, min_time=4e-3)
     state, geo, history = solve(cfg, steps=steps, state=resume(cfg, start) if start else None, **rule)
     fields, scalars = diagnostics(cfg, geo, state)
     scalars.update(case=case, cells=cfg.shape, fine_spacing_um=um, wall_seconds=time.perf_counter() - t0,
