@@ -1,0 +1,91 @@
+"""Closed-form estimates for a multi-electrode arc furnace, in SI units.
+
+Each function is one line of algebra derived in the manuscript (section and equation named in its docstring)
+and is compared there with the numerical arc and pool models. None of them contains a fitted constant.
+"""
+import numpy as np
+
+MU0, KB, QE, ME, EPS0, SIGMA_SB = 4e-7 * np.pi, 1.380649e-23, 1.602176634e-19, 9.1093837015e-31, 8.8541878128e-12, 5.670374419e-8
+
+
+def hall_parameter(B, n_e, T, ln_lambda=4.0, n_n=0.0, q_en=1e-20):
+    """Electron Hall parameter omega_ce / (nu_ei + nu_en); T in kelvin, densities in m^-3 (Sec. II A).
+
+    nu_ei is the Spitzer momentum-transfer rate, nu_en = n_n q_en v_th with a constant cross section q_en."""
+    v_th = np.sqrt(8 * KB * T / (np.pi * ME))
+    nu_ei = 4 * np.sqrt(2 * np.pi) / 3 * n_e * QE**4 * ln_lambda / ((4 * np.pi * EPS0) ** 2 * np.sqrt(ME) * (KB * T) ** 1.5)
+    return QE * B / ME / (nu_ei + n_n * q_en * v_th)
+
+
+def column_field(sigma, emission):
+    """Electric field of a radiation-limited column, E = sqrt(4 pi eps_N / sigma) (Sec. III A)."""
+    return np.sqrt(4 * np.pi * emission / sigma)
+
+
+def column_radius(current, sigma, emission):
+    """Radius of the uniform channel that carries `current` at the field of column_field (Sec. III A)."""
+    return np.sqrt(current / (np.pi * sigma * column_field(sigma, emission)))
+
+
+def pinch_pressure(current, radius):
+    """Pressure on the axis of a uniform current channel above ambient, mu0 I^2 / (4 pi^2 a^2) (Sec. III B)."""
+    return MU0 * current**2 / (4 * np.pi**2 * radius**2)
+
+
+def jet_speed(current, radius_cathode, rho):
+    """Maecker jet speed from the pinch pressure at the cathode, v = I / (pi a_c) sqrt(mu0 / (2 rho)) (Sec. III B)."""
+    return np.sqrt(2 * pinch_pressure(current, radius_cathode) / rho)
+
+
+def jet_thrust(current, radius_cathode, radius_column):
+    """Axial force of the self-field on an expanding channel, mu0 I^2 / (4 pi) ln(a / a_c) (Sec. III B)."""
+    return MU0 * current**2 / (4 * np.pi) * np.log(radius_column / radius_cathode)
+
+
+def bending_radius(spacing, radius_cathode, radius_column):
+    """Radius of curvature of a jet attracted by a parallel equal current, d ln(a / a_c) / 2 (Sec. III C).
+
+    The current cancels: attraction mu0 I^2 / (2 pi d) per length over thrust mu0 I^2 ln(a / a_c) / (4 pi)."""
+    return 0.5 * spacing * np.log(radius_column / radius_cathode)
+
+
+def multipole_field(current, n, ring_radius, r):
+    """|B| near the axis of n equal parallel currents on a ring, mu0 n I r^(n-1) / (2 pi R^n) (Sec. III D)."""
+    return MU0 * n * current * r ** (n - 1) / (2 * np.pi * ring_radius**n)
+
+
+def lorentz_speed(current, spot_radius, rho):
+    """Speed driven in the melt by current entering through a spot, I / (2 pi a) sqrt(mu0 / rho) (Sec. IV B)."""
+    return current / (2 * np.pi * spot_radius) * np.sqrt(MU0 / rho)
+
+
+def marangoni_speed(dgamma_dT, heat_flux, mu, k, nu, alpha):
+    """Surface speed of thermocapillary flow under a heat flux at low Prandtl number (Sec. IV C).
+
+    u = sqrt(|gamma_T| q sqrt(alpha nu) / (mu k)), independent of the spot size."""
+    return np.sqrt(abs(dgamma_dT) * heat_flux * np.sqrt(alpha * nu) / (mu * k))
+
+
+def marangoni_superheat(heat_flux, spot_radius, speed, k, alpha):
+    """Surface temperature excess under the spot for that flow, q sqrt(alpha a / u) / k (Sec. IV C)."""
+    return heat_flux * np.sqrt(alpha * spot_radius / speed) / k
+
+
+def skull_thickness(heat_flux_base, T_melt, T_water, k_solid, h_contact):
+    """Solid layer between melt and hearth carrying `heat_flux_base`: k_s ((T_m - T_w) / q - 1 / h), >= 0 (Sec. IV A)."""
+    return np.maximum(k_solid * ((T_melt - T_water) / heat_flux_base - 1.0 / h_contact), 0.0)
+
+
+def mixing_time(length, speed, diffusivity):
+    """Time to homogenise by chaotic stirring, (L / u) ln(u L / D) (Sec. IV D)."""
+    return length / speed * np.log(speed * length / diffusivity)
+
+
+def knudsen_flux(p_vapour, molar_mass, T):
+    """Hertz-Knudsen evaporation flux into vacuum, kg m^-2 s^-1 (Sec. IV E)."""
+    return p_vapour * np.sqrt(molar_mass / (2 * np.pi * 8.314462618 * T))
+
+
+def diffusion_limited_flux(p_vapour, molar_mass, T_film, diffusivity, film):
+    """Evaporation flux limited by diffusion through a gas film of thickness `film`, kg m^-2 s^-1 (Sec. IV E)."""
+    return diffusivity * p_vapour * molar_mass / (8.314462618 * T_film * film)
