@@ -10,8 +10,11 @@ local thermodynamic equilibrium, with properties tabulated against T (alloybot.p
 
 The anode is the plane z = 0 (phi = 0, fixed temperature, no slip); the other faces are open. Cathodes are
 solid cones on rods of any tilt, held at a fixed temperature. The current leaves the gas through the cells
-that touch each cone with the surface density j_max exp(-b r) of Hsu, Etemadi and Pfender (J. Appl. Phys.
-54, 1293, 1983), r being the distance from the rod axis and b fixed by the electrode current. The rods and
+that touch each cone with the density j_max exp(-b r) of Hsu, Etemadi and Pfender (J. Appl. Phys. 54, 1293,
+1983) per unit area normal to the rod, r being the distance from the rod axis and b = sqrt(2 pi j_max / I),
+and the electrons enter the gas with the enthalpy of the cathode temperature; between the
+centre of such a cell and the cathode surface the current crosses half a cell at the cell's conductivity,
+which adds to the Joule heating and to the arc voltage. The rods and
 their mirror images below the anode plane are straight filaments; the gas current is mirrored the same way.
 The steady state is reached by pseudo-time marching: explicit second-order upwind fluxes, a pressure
 projection of the face mass fluxes, and a local time step for the temperature.
@@ -23,7 +26,7 @@ from typing import NamedTuple
 import jax
 import jax.numpy as jnp
 import numpy as np
-from solvax import fast_diagonal, flux_form_operator
+from solvax import fast_diagonal, flux_form_operator, pcg
 
 from .properties import load
 
@@ -75,6 +78,8 @@ class Arc:
     dT_max: float = 200.0  # K, largest temperature change per pseudo-time step
     em_every: int = 25  # flow steps between updates of the potential and the magnetic field
     rtol: float = 1e-6  # of the pressure and potential solves
+    pcg_steps: int = 2000  # iteration cap of those solves
+    radiation_scale: float = 1.0  # multiplies the net emission; other than 1 only in sensitivity studies
     gas: str = "argon_lte_1atm"
 
     @property
@@ -169,6 +174,16 @@ def _gradient_flux(op, ends, x):
     return tuple(out)
 
 
+def _elliptic(op, laplacian, coefficient, rhs, x0, cfg, volume, scaled):
+    """Solve -div(coefficient grad x) = rhs / volume by conjugate gradients, for the boundary kinds of `op`.
+
+    The preconditioner is the constant-coefficient inverse `laplacian`, for a smooth coefficient (`scaled`) between
+    two scalings by coefficient^(-1/2) (Concus and Golub, SIAM J. Numer. Anal. 10, 1103, 1973)."""
+    op, s = op.with_coefficients(conductivity=coefficient), coefficient**-0.5 if scaled else 1.0
+    sol = pcg(op.apply, rhs, x0=x0, precond=lambda r: s * laplacian.solve(s * r / volume), rtol=cfg.rtol, max_steps=cfg.pcg_steps)
+    return op, sol.x, sol.iterations
+
+
 def _centre(f, ax):
     return 0.5 * (_cut(f, ax, 0, -1) + _cut(f, ax, 1, 0))
 
@@ -203,6 +218,7 @@ def setup(cfg: Arc):
     x, y, z = (0.5 * (np.asarray(e)[1:] + np.asarray(e)[:-1]) for e in cfg.edges)
     pts, vol = np.stack(np.meshgrid(x, y, z, indexing="ij"), -1), _volume(w)
     solid, sink, b_ext, t0 = np.zeros(n, bool), np.zeros(n), np.zeros(n + (3,)), np.full(n, cfg.t_ambient)
+    path = np.zeros(n)  # per sink cell: mean half-width between its centre and the cathode faces, over their area
     alpha, mirror, core = np.deg2rad(cfg.cone_half_angle), np.array([1.0, 1.0, -1.0]), 0.25 * min(v.min() for v in w)
     bodies = []
     for tip, axis, current in zip(np.array(cfg.tips), np.array(cfg.axes), cfg.currents):
@@ -221,22 +237,27 @@ def setup(cfg: Arc):
         if current == 0.0:
             continue
         axis = axis / np.linalg.norm(axis)
-        wet = np.zeros(n)  # area of each gas cell's faces that lie on this cathode
+        wet, reach = np.zeros(n), np.zeros(n)  # per gas cell: cathode face area projected along the rod, and that area times half-width
         for ax in range(3):
-            for sh in (1, -1):
+            for sh in (1, -1):  # the cathode is the neighbour on the lower (sh = 1) or upper (sh = -1) side
                 nb = np.roll(body, sh, ax)
                 nb[tuple(slice(None) if i != ax else (0 if sh == 1 else -1) for i in range(3))] = False
-                wet += nb * vol / _r(w[ax], ax)
+                facing = max(0.0, -sh * axis[ax])  # only faces that look away from the rod, toward the anode
+                wet += nb * vol / _r(w[ax], ax) * facing
+                reach += nb * vol / 2 * facing
+        path += reach / np.where(wet > 0, wet, np.inf) ** 2 * ~solid
         s = (pts - tip) @ axis
         r = np.sqrt(np.maximum(np.sum((pts - tip) ** 2, -1) - s**2, 0.0))
-        b = np.sqrt(2 * np.pi * cfg.j_max / (abs(current) * np.sin(alpha)))  # I = 2 pi j_max / (b^2 sin(alpha)) on a cone
+        b = np.sqrt(2 * np.pi * cfg.j_max / abs(current))  # I = 2 pi j_max / b^2
         wet = wet * ~solid * np.exp(-b * r) * (s < cfg.rod_radius / np.tan(alpha))  # the cone only, not the shaft
         sink += current * wet / (wet.sum() * vol)
     t0[solid] = cfg.t_cathode
-    return dict(
+    return dict(path=jnp.asarray(path),
+        
         x=x, y=y, z=z, gasmask=jnp.asarray(~solid, jnp.float64), sink=jnp.asarray(sink), b_ext=jnp.asarray(np.moveaxis(b_ext, -1, 0)),
         T0=jnp.asarray(t0), gas=load(cfg.gas),
         op_phi=flux_form_operator(w, PHI_ENDS, 1.0, 0.0, 1.0), op_p=flux_form_operator(w, P_ENDS, 1.0, 0.0, 1.0),
+        fd_phi=fast_diagonal(w, PHI_ENDS), fd_p=fast_diagonal(w, P_ENDS),
         fd_axy=fast_diagonal(w, ("dirichlet", "dirichlet", "dirichlet")),
         fd_az=fast_diagonal(w, ("dirichlet", "dirichlet", ("neumann", "dirichlet"))),
     )
@@ -263,8 +284,7 @@ def _sigma(cfg, geo, pr):
 def fields(cfg, geo, T, phi0):
     """Potential, face and cell current density, Joule heating, magnetic field and Lorentz force for T."""
     w, sigma = widths(cfg), _sigma(cfg, geo, geo["gas"](T))
-    op = geo["op_phi"].with_coefficients(conductivity=sigma)
-    phi, info = op.solve(-_volume(w) * geo["sink"], rtol=cfg.rtol, max_steps=20000, x0=phi0)
+    op, phi, iterations = _elliptic(geo["op_phi"], geo["fd_phi"], sigma, -_volume(w) * geo["sink"], phi0, cfg, _volume(w), True)
     Jf = tuple(-f for f in _gradient_flux(op, PHI_ENDS, phi))
     J = jnp.stack([_centre(Jf[ax], ax) for ax in range(3)])
     joule = 0.0
@@ -272,21 +292,25 @@ def fields(cfg, geo, T, phi0):
         e = np.ones(T.shape[ax] + 1)
         e[[0, -1]] = 2.0
         joule = joule + _centre(-Jf[ax] * _jump(phi, ax) * _r(e, ax), ax) / _r(w[ax], ax)
+    amps = geo["sink"] * _volume(w)  # current entering the cathode from each cell
+    drop = amps * geo["path"] / sigma  # V across the half cell between the cell centre and the cathode surface
+    volts = jnp.sum(amps * (drop - phi)) / jnp.sum(amps)  # current-weighted cathode potential below the anode
     B = magnetic_field(cfg, geo, J)
-    return dict(phi=phi, Jf=Jf, J=J, joule=joule, sigma=sigma, B=B, force=jnp.cross(J, B, axis=0), pcg=info.iterations)
+    return dict(phi=phi, Jf=Jf, J=J, joule=joule + geo["sink"] * drop, sigma=sigma, volts=volts, B=B, force=jnp.cross(J, B, axis=0), pcg=iterations)
 
 
 def energy_terms(cfg, geo, T, F, em, pr):
     """Volumetric terms of the enthalpy equation, W/m^3, as a dict; pr are the gas properties at T.
 
     Between field updates the current is held, so the Joule heating J^2 / sigma follows the present sigma."""
-    w = widths(cfg)
+    w, g = widths(cfg), geo["gasmask"]
     electron = sum((jnp.diff(em["Jf"][ax] * _upwind(T, -em["Jf"][ax], w, ax), axis=ax)  # electrons drift against J
-                    - T * jnp.diff(em["Jf"][ax], axis=ax)) / _r(w[ax], ax) for ax in range(3)) * 2.5 * KB / QE
+                    - T * jnp.diff(em["Jf"][ax], axis=ax)) / _r(w[ax], ax) for ax in range(3))
+    electron = g * (electron + geo["sink"] * (cfg.t_cathode - T)) * 2.5 * KB / QE  # emitted electrons arrive at the cathode temperature
     h_in = geo["gas"](jnp.asarray(cfg.t_ambient))["h"]
-    return dict(joule=em["joule"] * em["sigma"] / _sigma(cfg, geo, pr), radiation=-4 * jnp.pi * pr["nec"], electron=electron,
-                conduction=_diffusion(T, jnp.where(geo["gasmask"] > 0, pr["k"], BIG), w, cfg.t_anode),
-                advection=-_advection(pr["h"], F, w, h_in))
+    k = jnp.where(g > 0, pr["k"], BIG)
+    return dict(joule=em["joule"] * em["sigma"] / _sigma(cfg, geo, pr), radiation=-4 * jnp.pi * cfg.radiation_scale * pr["nec"] * g,
+                electron=electron, conduction=_diffusion(T, k, w, cfg.t_anode), advection=-g * _advection(pr["h"], F, w, h_in))
 
 
 def step(cfg: Arc, geo, s: State, em):
@@ -312,8 +336,7 @@ def step(cfg: Arc, geo, s: State, em):
         rhs = rhs - (rho - rho_inf) * cfg.gravity * (i == 2)
         u_hat.append(g * (s.u[i] + dt * rhs / rho))
     F_hat = [_to_faces(rho * u_hat[ax], w, ax) * (_centre(_pad(g, ax, 0.0 if ax == 2 else None), ax) >= 1.0) for ax in range(3)]
-    op = geo["op_p"].with_coefficients(conductivity=jnp.maximum(g, 1e-8))
-    p, info = op.solve(-_volume(w) * _divergence(F_hat, w) / dt, rtol=cfg.rtol, max_steps=20000, x0=s.p)
+    op, p, iterations = _elliptic(geo["op_p"], geo["fd_p"], jnp.maximum(g, 1e-8), -_volume(w) * _divergence(F_hat, w) / dt, s.p, cfg, _volume(w), False)
     F = tuple(f_hat - dt * f for f_hat, f in zip(F_hat, _gradient_flux(op, P_ENDS, p)))
     u = []
     for ax in range(3):  # cell pressure gradient from face values: the gas-side value at a wall, p = 0 on open faces
@@ -322,8 +345,8 @@ def step(cfg: Arc, geo, s: State, em):
         pf = (_cut(pp, ax, 0, -1) * wl + _cut(pp, ax, 1, 0) * wr) / jnp.where(wl + wr > 0, wl + wr, 1.0)
         u.append(g * (u_hat[ax] - dt * jnp.diff(pf, axis=ax) / _r(w[ax], ax) / rho))
     u = jnp.stack(u)
-    mon = dict(dt=dt, t_max=jnp.max(g * T), u_max=jnp.max(jnp.abs(u)), volts=-jnp.sum(em["phi"] * geo["sink"] * _volume(w)) / jnp.sum(geo["sink"] * _volume(w)),
-               change=jnp.max(jnp.abs(T - s.T)), pcg_phi=em["pcg"], pcg_p=info.iterations)
+    mon = dict(dt=dt, t_max=jnp.max(g * T), u_max=jnp.max(jnp.abs(u)), volts=em["volts"],
+               change=jnp.max(jnp.abs(T - s.T)), pcg_phi=em["pcg"], pcg_p=iterations)
     return State(T, u, F, p, em["phi"]), mon
 
 
@@ -349,7 +372,7 @@ def diagnostics(cfg: Arc, geo, s: State):
     jz = np.asarray(em["Jf"][2][:, :, 0])  # A/m^2 leaving the anode into the gas: electrons enter the anode where it is positive
     q_cond = np.asarray(2 * pr["k"][:, :, 0] * (s.T[:, :, 0] - cfg.t_anode) / w[2][0])
     q_electron = np.abs(jz) * (cfg.work_function + 2.5 * KB * np.asarray(s.T[:, :, 0]) / QE)
-    power = np.asarray(4 * np.pi * pr["nec"] * g) * vol  # W per cell, optically thin
+    power = np.asarray(4 * np.pi * cfg.radiation_scale * pr["nec"] * g) * vol  # W per cell, optically thin
     hot = np.argwhere(power > 1e-6 * power.max())
     X, Y = np.meshgrid(geo["x"], geo["y"], indexing="ij")
     q_rad = np.zeros_like(X)
@@ -364,7 +387,7 @@ def diagnostics(cfg: Arc, geo, s: State):
     )
     watts = {k: float(jnp.sum(v * g * vol)) for k, v in terms.items()}
     scal = dict(
-        current_anode=float(np.sum(jz * area)), volts=float(-jnp.sum(em["phi"] * geo["sink"] * vol) / jnp.sum(geo["sink"] * vol)),
+        current_anode=float(np.sum(jz * area)), volts=float(em["volts"]),
         volts_max=float(-jnp.min(em["phi"])), t_max=float(jnp.max(g * s.T)), u_max=float(jnp.max(jnp.abs(s.u))),
         w_min=float(jnp.min(s.u[2])), p_max=float(jnp.max(g * s.p)), p_anode_max=float(jnp.max(s.p[:, :, 0])),
         jz_anode_max=float(np.max(np.abs(jz))), q_anode_max=float(np.max(q_electron + q_cond + q_rad)),

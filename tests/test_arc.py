@@ -35,7 +35,7 @@ def test_anode_collects_the_injected_current_and_joule_power_is_current_times_vo
     geo, w = setup(cfg), widths(cfg)
     em = fields(cfg, geo, geo["T0"], jnp.zeros(cfg.shape))
     assert float(jnp.sum(em["Jf"][2][:, :, 0] * np.outer(w[0], w[1]))) == pytest.approx(200.0, rel=1e-5)
-    volts = -float(jnp.sum(em["phi"] * geo["sink"] * _volume(w))) / 200.0  # current-weighted cathode potential
+    volts = float(em["volts"])  # current-weighted cathode potential
     assert float(jnp.sum(em["joule"] * _volume(w))) == pytest.approx(200.0 * volts, rel=1e-5)
 
 
