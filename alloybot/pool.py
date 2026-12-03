@@ -34,7 +34,8 @@ def heat_balance(R, H, current, nusselt=np.inf, r_foot=2.5e-3, **over):
 
     Arc power eta*V*I, less the part missing the button and surface radiation, crosses a liquid layer
     of conductivity ``nusselt``*k_liq (inf: well mixed), a solid skull and the contact conductance.
-    Returns the skull thickness, melt fraction, surface and base temperatures and powers.
+    Returns the skull thickness, melt fraction, surface and base temperatures and powers. ``boils`` marks
+    a surface temperature above the boiling point, where the balance needs evaporation and is not valid.
     """
     v = {**M.V, **over}
     A, Tm = np.pi * R**2, 0.5 * (v["T_sol"] + v["T_liq"])
@@ -50,13 +51,13 @@ def heat_balance(R, H, current, nusselt=np.inf, r_foot=2.5e-3, **over):
         Tb = max(Tm, v["T_water"] + q / v["h_contact"]) if s == 0 else Tm
         return q, s, Tb + q * (H - s) / (nusselt * v["k_liq"])
 
-    lo, hi = v["T_water"], 6000.0
-    for _ in range(80):  # bisection on the surface temperature
+    lo, hi = v["T_water"], 1e5
+    for _ in range(100):  # bisection on the surface temperature
         mid = 0.5 * (lo + hi)
         lo, hi = (mid, hi) if solve(mid)[2] > mid else (lo, mid)
-    q, s, Ts = solve(lo)
-    return dict(skull=s, melt_fraction=1 - s / H, T_surface=Ts, T_base=v["T_water"] + q / v["h_contact"],
-                P_in=P_in, P_rad=P_in - q * A, P_hearth=q * A, q=q)
+    q, s, _ = solve(lo)
+    return dict(skull=s, melt_fraction=1 - s / H, T_surface=lo, T_base=v["T_water"] + q / v["h_contact"], P_in=P_in,
+                P_rad=P_in - q * A, P_hearth=q * A, q=q, boils=bool(lo > M.T_BOIL))
 
 
 # ---------------------------------------------------------------- geometry and fields
@@ -157,6 +158,11 @@ def _favg(q, ax):  # cell to face, zero on the two walls
     return jnp.concatenate([0 * _take(a, 0, ax), a, 0 * _take(a, 0, ax)], ax)
 
 
+def _fmin(q, ax):  # smaller neighbour on faces, zero on the two walls
+    a = jnp.minimum(jnp.take(q, jnp.arange(1, q.shape[ax]), axis=ax), jnp.take(q, jnp.arange(q.shape[ax] - 1), axis=ax))
+    return jnp.concatenate([0 * _take(a, 0, ax), a, 0 * _take(a, 0, ax)], ax)
+
+
 def _cavg(f, ax):  # face to cell
     n = f.shape[ax]
     return 0.5 * (jnp.take(f, jnp.arange(1, n), axis=ax) + jnp.take(f, jnp.arange(n - 1), axis=ax))
@@ -216,11 +222,11 @@ class Pool:
     solves conduction and melting only; ``frozen=True`` holds the temperature field. Properties default to :mod:`alloybot.metal`.
     """
 
-    def __init__(self, R, H, el, currents, n=40, tau=None, flow=True, D=5e-9, margin=1.1, frozen=False, **over):
+    def __init__(self, R, H, el, currents, n=40, tau=None, flow=True, D=5e-9, margin=1.1, frozen=False, sweeps=2, **over):
         v = self.v = {**M.V, **over}
         g = self.g = grid(R, H, n, margin)
         self.d, self.metal, self.flow, self.frozen = g["d"], jnp.asarray(g["metal"], float), flow, frozen
-        self.currents, self.tau, self.D = currents, tau, D
+        self.currents, self.tau, self.D, self.sweeps = currents, tau, D, sweeps
         self.pois = fast_diagonal(tuple(np.full(k, h) for k, h in zip(g["n"], g["d"])), ("neumann",) * 3)
         Jb, Bb = em_basis(g, el, v["sigma_j"], v["sigma_e"])
         self.Jb, self.Bb = jnp.asarray(Jb), jnp.asarray(Bb)
@@ -262,6 +268,10 @@ class Pool:
         F = lor.at[2].add(buo).at[0, :, :, -1].add(sx * fl / dz).at[1, :, :, -1].add(sy * fl / dz)
         return F, (lor * f, buo, jnp.stack([sx, sy]) * fl / dz)
 
+    def damping(self, f, dt):
+        """Implicit Darcy factor: 1 in the liquid, 0 in the solid and outside the button."""
+        return 1 / (1 + dt * self.v["darcy"] * (1 - f) ** 2 / (f**3 + 1e-3) / self.v["rho"])
+
     def conductivity(self, T, f):
         v = self.v
         ks = v["k_300"] + (v["k_sol"] - v["k_300"]) * jnp.clip((T - 300) / (v["T_sol"] - 300), 0, 1)
@@ -287,12 +297,17 @@ class Pool:
             F, _ = self.force(T, f, s["t"])
             bcs = [((-1.0, -1.0),) * 2 + ((-1.0, 1.0),)] * 2 + [((-1.0, -1.0),) * 3]
             Us = jnp.stack([U[i] + dt * (-advect(U[i], uf, d) + nu * laplacian(U[i], bcs[i], d) + (F[i] - _cavg(_fgrad(p, i, d[i]), i)) / rho) for i in range(3)])
-            Us = Us / (1 + dt * v["darcy"] * (1 - f) ** 2 / (f**3 + 1e-3) / rho)
-            ufs = [_favg(Us[i], i) for i in range(3)]
-            dp = self.pois.solve(-(rho / dt) * sum(jnp.diff(ufs[i], axis=i) / d[i] for i in range(3)))
-            gp = [_fgrad(dp, i, d[i]) for i in range(3)]
-            uf2 = tuple(ufs[i] - dt / rho * gp[i] for i in range(3))
-            U, p = Us - dt / rho * jnp.stack([_cavg(gp[i], i) for i in range(3)]), p + dp
+            damp = self.damping(f, dt)
+            gate = [_fmin(damp, i) for i in range(3)]
+            Us = Us * damp
+            uf2 = [_favg(Us[i], i) for i in range(3)]
+            for _ in range(self.sweeps):  # alternate: close the faces of the solid, then remove the divergence
+                uf2 = [uf2[i] * gate[i] for i in range(3)]
+                dp = self.pois.solve(-(rho / dt) * sum(jnp.diff(uf2[i], axis=i) / d[i] for i in range(3)))
+                gp = [_fgrad(dp, i, d[i]) for i in range(3)]
+                Us, p = (Us - dt / rho * jnp.stack([_cavg(gp[i], i) for i in range(3)])) * damp, p + dp
+                uf2 = [uf2[i] - dt / rho * gp[i] for i in range(3)]
+            U, uf2 = Us, tuple(uf2)
         else:
             uf2 = uf
         h = s["h"] if self.frozen else s["h"] + dt * (-advect(s["h"], uf, d) + q / rho)
@@ -323,7 +338,7 @@ class Pool:
         liq, m = f > 0.99, self.metal > 0
         speed = jnp.sqrt((s["U"] ** 2).sum(0))
         cm = jnp.sum(s["c"] * liq) / jnp.maximum(jnp.sum(liq), 1)
-        leak = max(float(jnp.max(jnp.abs(_cavg(s["uf"][i], i)) * (f < 1e-6))) for i in range(3))
+        leak = max(float(jnp.max(jnp.abs(s["uf"][i]) * (_fmin(f, i) < 1e-6))) for i in range(3))
         P = [float(x.sum() * self.d[0] * self.d[1]) for x in self.fluxes(T, self.conductivity(T, f), s["t"])]
         return dict(t=float(s["t"]), P_arc=P[0], P_rad=P[1], P_hearth=P[2], H_total=float((s["h"] * self.metal).sum() * self.v["rho"] * np.prod(self.d)), melt_fraction=float(f.sum() / self.metal.sum()), T_max=float(jnp.max(jnp.where(m, T, 0))),
                     T_surf_mean=float((T[..., -1] * self.metal[..., -1]).sum() / self.metal[..., -1].sum()),

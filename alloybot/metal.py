@@ -34,6 +34,7 @@ P = {
     "T_water": (300.0, 290.0, 350.0, "cooling water [assumed]"),
 }
 V = {k: v[0] for k, v in P.items()}
+T_BOIL = 3533.0  # K, arXiv:2206.04799 Table 4 [read, secondary]
 G, SB, MU0, R_GAS, M_AL = 9.81, 5.670374419e-8, 4e-7 * np.pi, 8.314462618, 26.9815e-3
 
 
