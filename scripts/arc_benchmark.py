@@ -1,85 +1,177 @@
-"""Compare the free-burning arc runs in results/arc with the published benchmark (run from the repository root).
+"""Compare the free-burning arc runs in results/arc with the published benchmarks; writes results/arc/benchmark.md.
 
-References, with where each number was read:
-  Hsu, Etemadi and Pfender, J. Appl. Phys. 54, 1293 (1983): Table II (printed values); Figs. 6 and 7 (axial profiles,
-  200 A, 10 mm) and Fig. 12 (isotherms, 200 A, 10 mm), read from 300 dpi page images with the axis ticks as scale,
-  to about 0.1 mm and 2 % of full scale.
-  Haddad and Farmer, J. Phys. D 17, 1189 (1984): Fig. 4 (measured isotherms, 200 A, 5 mm), read from a 170 dpi page
-  image, to about 0.15 mm.
-  Lowke, Morrow and Haidar, J. Phys. D 30, 2033 (1997), Sec. 4.1 and 4.4 (printed values, 200 A, 5 mm).
+Run from the repository root where results/arc/full/*.npz exist (the office machine). References, with where each
+number was read (page images rendered with pdftoppm at 300-400 dpi, curves located by pixel scans against the axis ticks):
+  Hsu, Etemadi and Pfender, J. Appl. Phys. 54, 1293 (1983): Table II (p. 1297, printed); Fig. 6 (T, U, P on the axis) and
+  Fig. 7 (E, J_x, V on the axis), p. 1296, 200 A, 10 mm, +-0.03 mm and +-1 % of full scale; Fig. 12 (p. 1299, isotherms,
+  200 A, 10 mm), +-0.05 mm for the computed curves, +-0.15 mm for the measured markers.
+  Haddad and Farmer, J. Phys. D 17, 1189 (1984): Fig. 4 (p. 1195, measured isotherms, 200 A, 5 mm), +-0.03 mm.
+  Lowke, Morrow and Haidar, J. Phys. D 30, 2033 (1997): Sec. 3 and 4.1 (pp. 2036-2037, printed values, 200 A, 5 mm).
 """
 import json
+import sys
 from pathlib import Path
 
 import numpy as np
 
-TABLE_II = {  # d = 10 mm: T_max K, u_max m/s, phi_D V, j_anode A/m2, mass flow within 10 kK mg/s, p_cathode Pa, p_anode Pa
-    100: (18400, 173, 11.2, 1.96e6, 36.9, 410, 71.9), 200: (21200, 294, 13.3, 3.10e6, 68.8, 842, 394), 300: (23100, 395, 15.2, 4.71e6, 105, 1290, 869)}
-X = np.array([1, 2, 3, 4, 5, 6, 8, 10.0])  # mm below the cathode tip, 200 A, 10 mm (Figs. 6 and 7)
-AXIS = dict(T=(X, [21.0, 19.1, 17.9, 17.0, 16.4, 15.8, 15.3, 14.1], 1e3), u=(X[:-1], [268, 295, 292, 283, 271, 254, 210], 1.0),
-            E=(X, [2400, 1580, 1200, 970, 820, 700, 570, 460], 1.0), V=(X, [5.8, 7.4, 8.7, 9.8, 10.65, 11.4, 12.5, 13.3], 1.0),
-            J=(X, [2.3e7, 1.45e7, 1.05e7, 0.8e7, 0.65e7, 0.55e7, 0.4e7, 0.31e7], 1.0))
-FIG12 = {"computed, 5 mm above the anode": {15: 0.63, 14: 1.4, 13: 2.25, 12: 3.1, 11: 3.9},  # isotherm (kK): radius (mm)
-         "measured, 5 mm above the anode": {15: 0.8, 14: 1.56, 13: 2.2, 12: 3.0, 11: 3.76},
-         "measured, 9.5 mm above the anode": {21: 0.23, 19: 0.7, 17: 0.93, 15: 1.1, 14: 1.3, 13: 1.56, 12: 1.9, 11: 2.27}}
-HADDAD_AXIS = {0.9: 22, 1.25: 21, 1.5: 20, 1.85: 19, 2.35: 18, 2.9: 17, 3.6: 16, 4.2: 15}  # mm below the tip: kK (measured)
-HADDAD_MID = {16: 0.65, 14: 1.4, 12: 2.3, 10: 3.2}  # isotherm (kK): radius (mm) 2.5 mm below the tip (measured)
-LOWKE = dict(t_max=24000, t_cathode_max=3800, volts=12.7, u_max=440)  # computed; measured tip temperature 3700 K (Haidar and Farmer)
+RES = Path("results/arc")
+TABLE_II = {  # d = 10 mm, column (a) of Table II, p. 1297: T_max K, u_max m/s, phi_D V, j_anode A/m2, mdot(10 kK) mg/s, p_cathode Pa, p_anode Pa
+    100: (18400, 173, 11.2, 1.96e6, 36.9, 410, 71.9), 200: (21200, 294, 13.3, 3.10e6, 68.8, 842, 394),
+    300: (23100, 395, 15.2, 4.71e6, 105, 1290, 869)}  # 300 A mdot: printed one column to the left, on the (a) row
+NAMES = ("T_max (K)", "u_max on the axis (m/s)", "phi_D (V)", "j_anode on the axis (A/m2)", "mdot in 10 kK (mg/s)",
+         "p at the tip (Pa)", "p_anode on the axis (Pa)")
+FIG6 = {  # mm below the tip: T kK, U m/s, P Pa (Fig. 6, 200 A, 10 mm)
+    "T": {0.3: 20.31, 0.5: 21.06, 0.75: 21.15, 1: 20.83, 1.5: 19.94, 2: 18.93, 2.5: 18.18, 3: 17.59, 4: 16.80, 5: 16.19, 6: 15.73,
+          7: 15.49, 8: 15.24, 9: 14.85, 9.5: 14.55, 9.8: 14.31},
+    "U": {0.5: 206, 0.75: 252, 1: 272, 1.5: 290, 2: 295, 2.5: 295, 3: 291, 4: 282, 5: 270, 6: 256, 7: 239, 8: 211, 9: 157, 9.5: 93},
+    "P": {0.2: 779, 0.3: 732, 0.5: 622, 0.75: 483, 1: 377, 1.5: 271, 2: 216, 2.5: 182, 3: 157, 4: 125, 5: 107, 6: 83, 7: 89, 8: 134,
+          9: 220, 9.5: 295, 9.8: 355}}
+FIG7 = {  # mm below the tip: E V/m, J_x A/m2, V volts (Fig. 7)
+    "E": dict(zip((1, 1.5, 2, 3, 4, 5, 6, 7, 8, 9), (2350, 1820, 1550, 1180, 950, 840, 720, 630, 560, 500))),
+    "J": dict(zip((1, 1.5, 2, 3, 4, 5, 6, 7, 8, 9), (2.21e7, 1.67e7, 1.39e7, 1.02e7, 0.79e7, 0.69e7, 0.57e7, 0.48e7, 0.43e7, 0.40e7))),
+    "V": dict(zip((1, 1.5, 2, 3, 4, 5, 6, 7, 8, 9), (5.78, 6.67, 7.44, 8.60, 9.65, 10.5, 11.13, 11.77, 12.27, 12.75)))}
+FIG12 = {  # (height above the anode in mm, source): {isotherm kK: radius mm}
+    (5.0, "computed"): {15: 1.03, 14: 1.56, 13: 2.16, 12: 2.79, 11: 3.42},
+    (5.0, "measured"): {15: 0.80, 14: 1.43, 13: 2.20, 12: 2.97, 11: 3.75},
+    (2.0, "computed"): {14: 1.33, 13: 2.25, 12: 3.71, 11: 5.44},
+    (2.0, "measured"): {14: 1.05, 13: 2.08, 12: 3.46, 11: 4.96},
+    (9.5, "measured"): {21: 0.26, 19: 0.71, 17: 1.06, 15: 1.36, 14: 1.55, 13: 1.76, 12: 2.01, 11: 2.27}}
+FIG12_AXIS = {"computed": {19: 2.2, 17: 3.8, 15: 8.4}, "measured": {21: 1.0, 19: 2.2, 17: 2.9, 15: 7.4}}  # kK: mm below the tip
+HADDAD_AXIS = {22: 0.84, 21: 1.20, 20: 1.47, 19: 1.83, 18: 2.30, 17: 2.94, 16: 3.58, 15: 4.16}  # kK: mm below the tip (measured)
+HADDAD_MID = {17: 0.48, 16: 0.73, 15: 0.99, 14: 1.38, 13: 1.84, 12: 2.42, 11: 2.96, 10: 3.45}  # kK: radius mm, 2.5 mm below the tip
+LOWKE = dict(t_max=24000, t_cathode_max=3800, volts=12.7, u_max=440)  # computed; measured tip 3700 K (thoriated), Haidar and Farmer
 
 
 def load(stem):
-    return json.loads(Path(f"results/arc/{stem}.json").read_text())["scalars"], np.load(f"results/arc/full/{stem}.npz")
+    return json.loads((RES / f"{stem}.json").read_text())["scalars"], np.load(RES / "full" / f"{stem}.npz")
+
+
+def axis(d, tip):
+    """On-axis T (K), downward speed (m/s), pressure (Pa), |J_z|, |E_z|, potential above the tip value; and depth below the tip in mm."""
+    ix, iy = np.argmin(np.abs(d["x"])), np.argmin(np.abs(d["y"]))
+    gas = d["solid"][ix, iy] < 0.5
+    z, phi = d["z"], d["phi"][ix, iy]
+    return dict(depth=(tip - z) * 1e3, gas=gas, T=d["T"][ix, iy], U=-d["u"][2, ix, iy], P=d["p"][ix, iy], J=np.abs(d["J"][2, ix, iy]),
+                E=np.abs(np.gradient(phi, z)), V=phi - np.interp(tip, z, phi))
+
+
+def at(prof, key, mm):
+    order = np.argsort(prof["depth"])
+    return float(np.interp(mm, prof["depth"][order], prof[key][order]))
 
 
 def radius(d, z_mm, kK):
-    """Radius (mm) at which T falls to kK, at height z_mm above the anode, along +x from the axis."""
+    """Radius (mm) at which T falls to kK at z_mm above the anode, along +x from the axis (nan if the axis is below kK)."""
     ix, iy, iz = np.argmin(np.abs(d["x"])), np.argmin(np.abs(d["y"])), np.argmin(np.abs(d["z"] - z_mm * 1e-3))
     t, r = d["T"][ix:, iy, iz] / 1e3, (d["x"][ix:] - d["x"][ix]) * 1e3
     below = np.where(t < kK)[0]
     return float("nan") if len(below) == 0 or below[0] == 0 else float(np.interp(kK, [t[below[0]], t[below[0] - 1]], [r[below[0]], r[below[0] - 1]]))
 
 
-def table_ii(s):
-    e = s["electrodes"][0]
-    return s["t_max"], s["u_max"], s["volts"], s["jz_anode_max"], e["mass_flow_10kK"] * 1e6, s["p_tip"], s["p_anode_max"]
+def table_ii(s, d):
+    prof = axis(d, s["config"]["tips"][0][2])
+    gas_axis = prof["gas"] & (prof["depth"] > 0)
+    anode = int(np.argmin(np.abs(d["z"])))
+    ix, iy = np.argmin(np.abs(d["x"])), np.argmin(np.abs(d["y"]))
+    return (s["t_max"], float(np.max(prof["U"][gas_axis])), s["volts"], float(abs(d["anode_jz"][ix, iy])),
+            s["electrodes"][0]["mass_flow_10kK"] * 1e6, s["p_tip"], float(d["p"][ix, iy, anode]))
 
 
-names = ("T_max (K)", "u_max (m/s)", "phi_D (V)", "j_anode (A/m2)", "mass flow in 10 kK (mg/s)", "p at the tip (Pa)", "p_anode (Pa)")
-runs = {}
-for f in sorted(Path("results/arc").glob("hsu[123]00_*um.json")):
-    current, um = int(f.stem[3:6]), int(f.stem.split("_")[1][:-2])
-    runs.setdefault(current, {})[um] = f.stem
-for current, grids in runs.items():
-    ums = sorted(grids, reverse=True)
-    vals = {um: table_ii(load(grids[um])[0]) for um in ums}
-    print(f"\n### {current} A, 10 mm: Hsu et al. Table II against the model at tip spacings {', '.join(map(str, ums))} um\n")
-    print("| quantity | reference | " + " | ".join(f"{um} um" for um in ums) + " | finest against reference | change over the last refinement |\n|" + "---|" * (len(ums) + 4))
-    for i, n in enumerate(names):
-        ref, v = TABLE_II[current][i], [vals[um][i] for um in ums]
-        print(f"| {n} | {ref:.4g} | " + " | ".join(f"{x:.4g}" for x in v) + f" | {100 * (v[-1] / ref - 1):+.0f} % | {100 * (v[-1] / v[-2] - 1) if len(v) > 1 else float('nan'):+.1f} % |")
-if 200 in runs:
-    s, d = load(runs[200][min(runs[200])])
-    ix, iy, tip = np.argmin(np.abs(d["x"])), np.argmin(np.abs(d["y"])), s["config"]["tips"][0][2]
-    below = (tip - d["z"]) * 1e3  # mm below the tip, decreasing with index
-    prof = dict(T=d["T"][ix, iy], u=-d["u"][2, ix, iy], J=np.abs(d["J"][2, ix, iy]), V=d["phi"][ix, iy] - np.interp(tip, d["z"], d["phi"][ix, iy]),
-                E=np.abs(np.gradient(d["phi"][ix, iy], d["z"])))
-    print(f"\n### 200 A, 10 mm: on-axis profiles against Hsu et al. Figs. 6 and 7 (model at {min(runs[200])} um)\n")
-    print("| mm below the tip | " + " | ".join(f"{k} ref | {k} model" for k in AXIS) + " |\n|" + "---|" * (2 * len(AXIS) + 1))
-    for j, x in enumerate(X):
-        cells = [f"{np.array(AXIS[k][1])[j] * AXIS[k][2]:.4g} | {np.interp(-x, -below, prof[k]):.4g}" if j < len(AXIS[k][0]) else " | " for k in AXIS]
-        print(f"| {x:g} | " + " | ".join(cells) + " |")
-    print("\n### 200 A, 10 mm: isotherm radii (mm) against Hsu et al. Fig. 12\n\n| isotherm (kK) | " + " | ".join(FIG12) + " | model at 5 mm | model at 9.5 mm |\n|---|---|---|---|---|---|")
-    for kK in (21, 19, 17, 15, 14, 13, 12, 11):
-        print(f"| {kK} | " + " | ".join(f"{t.get(kK, float('nan')):.2f}" for t in FIG12.values()) + f" | {radius(d, 5.0, kK):.2f} | {radius(d, 9.5, kK):.2f} |")
-for f in sorted(Path("results/arc").glob("haddad200_*um*.json")) + sorted(Path("results/arc").glob("lowke200_*um*.json")):
-    s, d = load(f.stem)
-    ix, iy, tip = np.argmin(np.abs(d["x"])), np.argmin(np.abs(d["y"])), s["config"]["tips"][0][2]
-    print(f"\n### {f.stem}: 200 A, 5 mm against the measurements of Haddad and Farmer, Fig. 4\n")
-    print(f"T_max {s['t_max']:.0f} K, u_max {s['u_max']:.0f} m/s, voltage {s['volts']:.2f} V, hottest cathode cell {s['t_cathode_max']:.0f} K; "
-          f"Lowke et al. computed {LOWKE['t_max']} K, {LOWKE['u_max']} m/s, {LOWKE['volts']} V, {LOWKE['t_cathode_max']} K (tip measured at 3700 K)\n")
-    print("| mm below the tip | measured (kK) | model (kK) |\n|---|---|---|")
-    for x, t in HADDAD_AXIS.items():
-        print(f"| {x} | {t} | {np.interp(tip - x * 1e-3, d['z'], d['T'][ix, iy]) / 1e3:.1f} |")
-    print("\n| isotherm (kK) | measured radius 2.5 mm below the tip (mm) | model (mm) |\n|---|---|---|")
-    for kK, r in HADDAD_MID.items():
-        print(f"| {kK} | {r} | {radius(d, (tip - 2.5e-3) * 1e3, kK):.2f} |")
+def convergence(h, f):
+    """Three finest grids: observed order and Richardson value when the changes are monotone; else the spread."""
+    if len(f) < 3:
+        return f"{100 * (f[-1] / f[-2] - 1):+.1f} % last step" if len(f) == 2 else "one grid"
+    (h1, h2, h3), (f1, f2, f3) = h[-3:], f[-3:]
+    d1, d2 = f2 - f1, f3 - f2
+    if d1 * d2 > 0 and abs(d2) < abs(d1):
+        r = (h2 / h3 + h1 / h2) / 2
+        p = np.log(abs(d1 / d2)) / np.log(r)
+        ext = f3 + d2 / (r**p - 1)
+        return f"order {p:.1f}, limit {ext:.4g} ({100 * (ext / f3 - 1):+.0f} % from finest)"
+    return f"not monotone, spread {100 * (max(f[-3:]) - min(f[-3:])) / abs(f3):.0f} %"
+
+
+def runs_of(prefix):
+    out = {}
+    for f in sorted(RES.glob(f"{prefix}_*um.json")):
+        out[int(f.stem.split("_")[1][:-2])] = f.stem
+    return out
+
+
+def main(out):
+    w = out.append
+    w("# Arc benchmark (generated by scripts/arc_benchmark.py)\n")
+    for current in (100, 200, 300):
+        grids = runs_of(f"hsu{current}")
+        if not grids:
+            continue
+        hs = sorted(grids, reverse=True)
+        vals = {h: table_ii(*load(grids[h])) for h in hs}
+        w(f"\n## {current} A, 10 mm: Hsu et al. Table II (p. 1297) against the model, tip spacing in um\n")
+        w("| quantity | Table II | " + " | ".join(f"{h} um" for h in hs) + " | finest / reference | grid convergence |")
+        w("|" + "---|" * (len(hs) + 4))
+        for i, n in enumerate(NAMES):
+            ref, v = TABLE_II[current][i], [vals[h][i] for h in hs]
+            w(f"| {n} | {ref:.4g} | " + " | ".join(f"{x:.4g}" for x in v) + f" | {100 * (v[-1] / ref - 1):+.0f} % | {convergence(hs, v)} |")
+    grids = runs_of("hsu200")
+    if grids:
+        stem = grids[min(grids)]
+        s, d = load(stem)
+        prof = axis(d, s["config"]["tips"][0][2])
+        w(f"\n## 200 A, 10 mm: on the axis against Hsu et al. Figs. 6 and 7 (p. 1296), model {stem}\n")
+        keys = [("T", FIG6, 1e-3, "T (kK)"), ("U", FIG6, 1, "U (m/s)"), ("P", FIG6, 1, "P (Pa)"), ("E", FIG7, 1, "E (V/m)"),
+                ("J", FIG7, 1e-7, "J (1e7 A/m2)"), ("V", FIG7, 1, "V (V)")]
+        depths = sorted(set().union(*(src[k].keys() for k, src, _, _ in keys)))
+        w("| mm below the tip | " + " | ".join(f"{lab} ref | model" for _, _, _, lab in keys) + " |")
+        w("|" + "---|" * (2 * len(keys) + 1))
+        for x in depths:
+            cells = []
+            for k, src, sc, _ in keys:
+                ref = src[k].get(x)
+                cells.append(f"{ref * (1 if k != 'J' else 1e-7):.4g} | {at(prof, k, x) * sc:.4g}" if ref is not None else " | ")
+            w(f"| {x:g} | " + " | ".join(cells) + " |")
+        w(f"\n## 200 A, 10 mm: isotherm radii (mm) against Hsu et al. Fig. 12 (p. 1299), model {stem}\n")
+        w("| height above anode (mm) | isotherm (kK) | Hsu computed | measured | model |\n|---|---|---|---|---|")
+        for h in (9.5, 5.0, 2.0):
+            for kK in sorted(set(FIG12.get((h, "computed"), {})) | set(FIG12.get((h, "measured"), {})), reverse=True):
+                c, m = FIG12.get((h, "computed"), {}).get(kK, float("nan")), FIG12.get((h, "measured"), {}).get(kK, float("nan"))
+                w(f"| {h} | {kK} | {c:.2f} | {m:.2f} | {radius(d, h, kK):.2f} |")
+        w("\n| isotherm on the axis (kK) | Hsu computed (mm below tip) | measured | model |\n|---|---|---|---|")
+        order = np.argsort(prof["depth"])
+        dep, tt = prof["depth"][order], prof["T"][order] / 1e3
+        ok = dep > 0
+        dep, tt = dep[ok], tt[ok]
+        peak = int(np.argmax(tt))
+        for kK in (21, 19, 17, 15):
+            after = np.where(tt[peak:] < kK)[0]
+            i = peak + after[0] if len(after) and after[0] > 0 else None
+            model = float(np.interp(kK, [tt[i], tt[i - 1]], [dep[i], dep[i - 1]])) if i else float("nan")
+            w(f"| {kK} | {FIG12_AXIS['computed'].get(kK, float('nan'))} | {FIG12_AXIS['measured'].get(kK, float('nan'))} | {model:.2f} |")
+    for f in sorted(RES.glob("haddad200_*um*.json")) + sorted(RES.glob("lowke200_*um*.json")):
+        s, d = load(f.stem)
+        tip = s["config"]["tips"][0][2]
+        prof = axis(d, tip)
+        w(f"\n## {f.stem}: 200 A, 5 mm, against Haddad and Farmer Fig. 4 (p. 1195, measured) and Lowke et al. (p. 2037)\n")
+        w(f"T_max {s['t_max']:.0f} K, u_max {s['u_max']:.0f} m/s, voltage {s['volts']:.2f} V, hottest cathode cell {s['t_cathode_max']:.0f} K; "
+          f"Lowke et al. computed {LOWKE['t_max']} K, {LOWKE['u_max']} m/s, {LOWKE['volts']} V, cathode {LOWKE['t_cathode_max']} K (tip measured 3700 K)\n")
+        w("| isotherm (kK) | measured, mm below the tip on the axis | model T there (kK) |\n|---|---|---|")
+        for kK, x in HADDAD_AXIS.items():
+            w(f"| {kK} | {x} | {at(prof, 'T', x) / 1e3:.1f} |")
+        w("\n| isotherm (kK) | measured radius 2.5 mm below the tip (mm) | model (mm) |\n|---|---|---|")
+        for kK, r in HADDAD_MID.items():
+            w(f"| {kK} | {r} | {radius(d, (tip - 2.5e-3) * 1e3, kK):.2f} |")
+    singles = sorted(RES.glob("hsu200_200um*.json")) + sorted(RES.glob("hsu200_140um*.json"))
+    if singles:
+        w("\n## 200 A, 10 mm: single-change runs (same grid as their baseline)\n")
+        w("| run | " + " | ".join(NAMES) + " |\n|" + "---|" * (len(NAMES) + 1))
+        for f in singles:
+            v = table_ii(*load(f.stem))
+            w(f"| {f.stem} | " + " | ".join(f"{x:.4g}" for x in v) + " |")
+
+
+if __name__ == "__main__":
+    lines = []
+    main(lines)
+    text = "\n".join(lines) + "\n"
+    (RES / "benchmark.md").write_text(text)
+    sys.stdout.write(text)

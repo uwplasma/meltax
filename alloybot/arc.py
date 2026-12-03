@@ -81,6 +81,7 @@ class Arc:
     tip_radius: float = 0.0  # m, radius of the flat end of the cone
     t_cathode: float = 3000.0  # K
     t_anode: float = 1000.0  # K
+    anode_profile: tuple = ()  # ((r, T), ...) in m and K: anode temperature against distance from the z axis, instead of t_anode
     t_ambient: float = 1000.0  # K, gas entering through the open faces
     sigma_floor: float = 1.0  # S/m, lower bound of the gas conductivity
     work_function: float = 4.5  # V, anode
@@ -131,7 +132,7 @@ def _pad(q, ax, lo=None, hi=None, n=1):
     """Add n ghost cells at each end of axis ax: None copies the edge, "odd" negates it, a number is a value."""
     def ghost(v, i):
         e = jax.lax.slice_in_dim(q, i, i + 1, axis=ax) if i == 0 else jax.lax.slice_in_dim(q, q.shape[ax] - 1, q.shape[ax], axis=ax)
-        g = e if v is None else -e if isinstance(v, str) else jnp.full_like(e, v)
+        g = e if v is None else -e if isinstance(v, str) else jnp.broadcast_to(jnp.asarray(v, e.dtype), e.shape)
         return jnp.repeat(g, n, axis=ax)
     return jnp.concatenate([ghost(lo, 0), q, ghost(hi, -1)], axis=ax)
 
@@ -300,9 +301,13 @@ def setup(cfg: Arc):
                 b = np.sqrt(2 * np.pi * cfg.j_max / abs(current))  # I = 2 pi j_max / b^2
             wet = wet * ~solid * np.exp(-b * r) * (s < cfg.rod_radius / np.tan(alpha))  # the cone only, not the shaft
             sink += current * wet / (wet.sum() * vol)
+    anode = np.full(n[:2] + (1,), cfg.t_anode)
+    if cfg.anode_profile:  # e.g. a measured plasma temperature next to the anode, as Hsu et al. (1983) used
+        r_p, t_p = np.array(cfg.anode_profile).T
+        anode = np.interp(np.hypot(*np.meshgrid(x, y, indexing="ij")), r_p, t_p)[..., None]
     t0[solid] = cfg.t_cathode
     t0[held] = cfg.t_rod
-    return dict(path=jnp.asarray(path), held=jnp.asarray(held, jnp.float64), off_axis=jnp.asarray(off_axis),
+    return dict(path=jnp.asarray(path), anode_T=jnp.asarray(anode), held=jnp.asarray(held, jnp.float64), off_axis=jnp.asarray(off_axis),
         dead=jnp.asarray(above & ~solid, jnp.float64),
         x=x, y=y, z=z, gasmask=jnp.asarray(~solid, jnp.float64), sink=jnp.asarray(sink), b_ext=jnp.asarray(np.moveaxis(b_ext, -1, 0)),
         T0=jnp.asarray(t0), gas=load(cfg.gas),
@@ -394,7 +399,7 @@ def energy_terms(cfg, geo, T, F, em, pr):
     k = jnp.where(g > 0, pr["k"], 174.0 * (T / 300.0) ** -0.28 if cfg.cathode == "thermionic" else BIG)  # tungsten, W/(m K)
     surface = cathode_surface(cfg, geo, T, em["Jf"])[0] if cfg.cathode == "thermionic" else 0.0 * T
     return dict(cathode=surface, joule=em["joule"] * em["sigma"] / _sigma(cfg, geo, pr, T), radiation=-4 * jnp.pi * cfg.radiation_scale * pr["nec"] * g,
-                electron=electron, conduction=_diffusion(T, k, w, cfg.t_anode, *((g, pr["kint"]) if cfg.cathode == "thermionic" else ())), advection=-g * _advection(pr["h"], F, w, h_in))
+                electron=electron, conduction=_diffusion(T, k, w, geo["anode_T"], *((g, pr["kint"]) if cfg.cathode == "thermionic" else ())), advection=-g * _advection(pr["h"], F, w, h_in))
 
 
 def step(cfg: Arc, geo, s: State, em):
@@ -461,7 +466,7 @@ def diagnostics(cfg: Arc, geo, s: State):
     em, pr = fields(cfg, geo, s.T, s.phi), geo["gas"](s.T)
     terms = energy_terms(cfg, geo, s.T, s.F, em, pr)
     jz = np.asarray(em["Jf"][2][:, :, 0])  # A/m^2 leaving the anode into the gas: electrons enter the anode where it is positive
-    q_cond = np.asarray(2 * pr["k"][:, :, 0] * (s.T[:, :, 0] - cfg.t_anode) / w[2][0])
+    q_cond = np.asarray(2 * pr["k"][:, :, 0] * (s.T[:, :, 0] - geo["anode_T"][:, :, 0]) / w[2][0])
     q_electron = np.abs(jz) * (cfg.work_function + 2.5 * KB * np.asarray(s.T[:, :, 0]) / QE)
     power = np.asarray(4 * np.pi * cfg.radiation_scale * pr["nec"] * g) * vol  # W per cell, optically thin
     hot = np.argwhere(power > 1e-6 * power.max())
