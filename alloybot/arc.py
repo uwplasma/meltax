@@ -1,0 +1,570 @@
+"""Steady LTE magnetohydrodynamic model of one or several argon arcs on a graded Cartesian grid.
+
+Unknowns are the temperature T, the velocity u, the pressure p and the electric potential phi of a gas in
+local thermodynamic equilibrium, with properties tabulated against T (alloybot.properties):
+
+    div(rho u) = 0
+    div(rho u u) = -grad p + div(tau) + J x B + (rho - rho_ambient) g
+    div(rho u h) = div(k grad T) + J.E - 4 pi eps_N + (5 k_B / 2 e) J.grad T
+    div(sigma grad phi) = S,   J = -sigma grad phi,   B = curl A + B_rods,   -lap A = mu_0 J
+
+The anode is the plane z = 0 (phi = 0, fixed temperature, no slip); the other faces are open. Cathodes are
+solid cones on rods of any tilt, at a fixed temperature unless `cathode="thermionic"`. Where the current leaves
+the gas is set by `Arc.cathode`:
+
+"plane"       the boundary condition of Hsu, Etemadi and Pfender (J. Appl. Phys. 54, 1293, 1983): the axial density
+              j_max exp(-b r) on the plane through the tip normal to the rod, out to a cutoff radius; the gas above
+              that plane carries no current.
+"cone"        the same density per unit area normal to the rod, on the faces of the cone.
+"surface"     the same density per unit area of the cone.
+"thermionic"  the rods conduct current and heat and emit thermionically (see cathode_surface).
+
+For "cone" and "surface" the current also crosses the half cell next to the cathode at the cell's conductivity.
+The rods and
+their mirror images below the anode plane are straight filaments; the gas current is mirrored the same way.
+The steady state is reached by pseudo-time marching: explicit second-order upwind fluxes, a pressure
+projection of the face mass fluxes, and a local time step for the temperature.
+"""
+from dataclasses import dataclass
+from functools import lru_cache
+from typing import NamedTuple
+
+import jax
+import jax.numpy as jnp
+import numpy as np
+from solvax import fast_diagonal, flux_form_operator, pcg
+
+from .properties import load
+
+MU0, KB, QE, STEFAN = 4e-7 * np.pi, 1.380649e-23, 1.602176634e-19, 5.670374419e-8
+BIG = 1e12  # stands for the conductivity or viscosity of a wall
+PHI_ENDS = (("neumann", "neumann"), ("neumann", "neumann"), ("dirichlet", "neumann"))  # potential: grounded anode
+P_ENDS = (("dirichlet", "dirichlet"), ("dirichlet", "dirichlet"), ("neumann", "dirichlet"))  # pressure: open faces
+
+
+def graded(lo, hi, fine, core_lo, core_hi, coarse, ratio=1.15):
+    """Cell edges from lo to hi: width `fine` inside [core_lo, core_hi], growing by `ratio` up to `coarse` outside."""
+    def side(start, end):  # widths marching from the core to a boundary
+        out, w = [], fine
+        while abs(end - start) - sum(out) > 1e-12:
+            w = min(w * ratio, coarse)
+            out.append(min(w, abs(end - start) - sum(out)))
+        if len(out) > 1 and out[-1] < 0.5 * out[-2]:  # merge a sliver into its neighbour
+            out[-2:] = [out[-2] + out[-1]]
+        return out
+    n = max(1, round((core_hi - core_lo) / fine))
+    widths = side(core_lo, lo)[::-1] + [(core_hi - core_lo) / n] * n + side(core_hi, hi)
+    return tuple(float(v) for v in lo + np.concatenate([[0.0], np.cumsum(widths)]))
+
+
+def uniform(shape, size):
+    """Edges of a uniform grid of `shape` cells over `size` metres: x and y centred on 0, z from the anode."""
+    return tuple(tuple(float(v) for v in np.linspace(-0.5 * L * (ax < 2), L * (0.5 if ax < 2 else 1.0), m + 1)) for ax, (m, L) in enumerate(zip(shape, size)))
+
+
+@dataclass(frozen=True)
+class Arc:
+    edges: tuple = uniform((48, 48, 36), (0.024, 0.024, 0.018))  # cell edges along x, y, z in metres; see graded()
+    tips: tuple = ((0.0, 0.0, 0.010),)  # cathode tip positions, m; the anode is z = 0
+    axes: tuple = ((0.0, 0.0, 1.0),)  # unit vector from each tip along its rod
+    currents: tuple = (200.0,)  # A per electrode
+    rod_radius: float = 1.6e-3  # m
+    cone_half_angle: float = 30.0  # degrees
+    lead_length: float = 0.1  # m of rod carried as a filament
+    j_max: float = 1.2e8  # A/m^2, cathode current density on the rod axis
+    cathode: str = "plane"  # where the current leaves the gas: "plane", "cone", "surface" or "thermionic" (see setup)
+    cutoff_radius: float = 3.0e-3  # m, outer radius of the current density on the tip plane (Hsu et al., Eq. 10)
+    richardson: float = 5.0e4  # A m^-2 K^-2, emission constant of the cathode surface (thoriated tungsten, Lowke et al. 1997)
+    cathode_work_function: float = 2.6  # V, effective
+    ionisation_potential: float = 15.76  # V, energy an ion delivers to the cathode
+    t_rod: float = 1000.0  # K, held over the last millimetre of each rod inside the domain, where the current leaves
+    tip_radius: float = 0.0  # m, radius of the flat end of the cone
+    t_cathode: float = 3000.0  # K
+    t_anode: float = 1000.0  # K
+    t_ambient: float = 1000.0  # K, gas entering through the open faces
+    sigma_floor: float = 1.0  # S/m, lower bound of the gas conductivity
+    work_function: float = 4.5  # V, anode
+    gravity: float = 9.81  # m/s^2 along -z
+    t_init: float = 12000.0  # K on the axis of the initial hot channel
+    r_init: float = 1.0e-3  # m, radius of the initial hot channel
+    cfl: float = 0.4
+    dT_max: float = 200.0  # K, largest temperature change per pseudo-time step
+    em_every: int = 25  # flow steps between updates of the potential and the magnetic field
+    rtol: float = 1e-6  # of the pressure and potential solves
+    pcg_steps: int = 2000  # iteration cap of those solves
+    radiation_scale: float = 1.0  # multiplies the net emission; other than 1 only in sensitivity studies
+    gas: str = "argon_lte_1atm"
+
+    @property
+    def shape(self):
+        return tuple(len(e) - 1 for e in self.edges)
+
+
+class State(NamedTuple):
+    T: jax.Array
+    u: jax.Array  # (3, nx, ny, nz) cell velocities
+    F: tuple  # face mass fluxes rho u, one array per axis
+    p: jax.Array
+    phi: jax.Array
+
+
+@lru_cache(maxsize=8)
+def widths(cfg):
+    """Cell widths along each axis, as three NumPy vectors."""
+    return tuple(np.diff(np.asarray(e)) for e in cfg.edges)
+
+
+def _r(a, ax):
+    return np.asarray(a).reshape([-1 if i == ax else 1 for i in range(3)])
+
+
+def _wpad(w, ax, n=1):
+    return _r(np.concatenate([[w[0]] * n, w, [w[-1]] * n]), ax)
+
+
+def _volume(w):
+    return _r(w[0], 0) * _r(w[1], 1) * _r(w[2], 2)
+
+
+def _pad(q, ax, lo=None, hi=None, n=1):
+    """Add n ghost cells at each end of axis ax: None copies the edge, "odd" negates it, a number is a value."""
+    def ghost(v, i):
+        e = jax.lax.slice_in_dim(q, i, i + 1, axis=ax) if i == 0 else jax.lax.slice_in_dim(q, q.shape[ax] - 1, q.shape[ax], axis=ax)
+        g = e if v is None else -e if isinstance(v, str) else jnp.full_like(e, v)
+        return jnp.repeat(g, n, axis=ax)
+    return jnp.concatenate([ghost(lo, 0), q, ghost(hi, -1)], axis=ax)
+
+
+def _cut(q, ax, a, b):
+    return jax.lax.slice_in_dim(jnp.asarray(q), a, q.shape[ax] + b if b <= 0 else b, axis=ax)
+
+
+def _diffusion(q, k, w, z_wall, gas=None, potential=None):
+    """div(k grad q) with harmonic face coefficients; q = z_wall on the anode, zero gradient on open faces.
+
+    With `gas` (1 in gas, 0 in solid) and `potential` (the integral of the gas conductivity up to each cell's q), the
+    gas half cell of every solid face conducts with the mean conductivity between the two temperatures,
+    (S2 - S1) / (T2 - T1) (Lowke, Morrow and Haidar 1997, Sec. 2.4)."""
+    out = 0.0
+    for ax in range(3):
+        lo, klo = (z_wall, BIG) if ax == 2 else (None, None)
+        qp, kp, wp = _pad(q, ax, lo), _pad(k, ax, klo), _wpad(w[ax], ax)
+        res = wp / (2 * kp)  # half-cell resistances
+        rl, rr = _cut(res, ax, 0, -1), _cut(res, ax, 1, 0)
+        if gas is not None:
+            gp, sp = _pad(gas, ax), _pad(potential, ax)
+            gl, gr = _cut(gp, ax, 0, -1), _cut(gp, ax, 1, 0)
+            dq = jnp.diff(qp, axis=ax)
+            mean = jnp.diff(sp, axis=ax) / jnp.where(jnp.abs(dq) > 1.0, dq, 1.0)
+            mean = jnp.where(jnp.abs(dq) > 1.0, mean, jnp.where(gl > 0, _cut(kp, ax, 0, -1), _cut(kp, ax, 1, 0)))
+            face = gl + gr == 1.0
+            rl = jnp.where(face & (gl > 0), _cut(wp, ax, 0, -1) / (2 * mean), rl)
+            rr = jnp.where(face & (gr > 0), _cut(wp, ax, 1, 0) / (2 * mean), rr)
+        out = out + jnp.diff(jnp.diff(qp, axis=ax) / (rl + rr), axis=ax) / _r(w[ax], ax)
+    return out
+
+
+def _upwind(q, flux, w, ax, lo=None, hi=None):
+    """Second-order (van Leer limited) upwind value of q on the n + 1 faces of axis ax."""
+    qp, wp, n = _pad(q, ax, lo, hi, 2), _wpad(w[ax], ax, 2), q.shape[ax]
+    grad = jnp.diff(qp, axis=ax) / (0.5 * (_cut(wp, ax, 0, -1) + _cut(wp, ax, 1, 0)))
+    gm, g0, gp = (_cut(grad, ax, i, i + n + 1) for i in range(3))
+
+    def slope(a, b):
+        return jnp.where(a * b > 0, 2 * a * b / jnp.where(a * b > 0, a + b, 1.0), 0.0)
+    left = _cut(qp, ax, 1, n + 2) + 0.5 * _cut(wp, ax, 1, n + 2) * slope(gm, g0)
+    right = _cut(qp, ax, 2, n + 3) - 0.5 * _cut(wp, ax, 2, n + 3) * slope(gp, g0)
+    return jnp.where(flux > 0, left, right)
+
+
+def _advection(q, F, w, ghost=None):
+    """div(F q) - q div(F): rho u.grad(q) for a solenoidal mass flux F."""
+    return sum((jnp.diff(F[ax] * _upwind(q, F[ax], w, ax, None if ax == 2 else ghost, ghost), axis=ax)
+                - q * jnp.diff(F[ax], axis=ax)) / _r(w[ax], ax) for ax in range(3))
+
+
+def _divergence(F, w):
+    return sum(jnp.diff(F[ax], axis=ax) / _r(w[ax], ax) for ax in range(3))
+
+
+def _jump(x, ax):
+    """Difference across the n + 1 faces of axis ax, with x = 0 outside."""
+    return jnp.diff(_pad(x, ax, 0.0, 0.0), axis=ax)
+
+
+def _gradient_flux(op, ends, x):
+    """Conductance times the jump of x on every face of each axis (zero on Neumann ends, x = 0 on Dirichlet ends)."""
+    out = []
+    for ax, c in enumerate(op.conductances()):
+        e = np.ones(c.shape[ax])
+        e[0], e[-1] = (2.0 * (kind == "dirichlet") for kind in ends[ax])  # the wall is half a cell away
+        out.append(c * _jump(x, ax) * _r(e, ax))
+    return tuple(out)
+
+
+def _elliptic(op, laplacian, coefficient, rhs, x0, cfg, volume, scaled):
+    """Solve -div(coefficient grad x) = rhs / volume by conjugate gradients, for the boundary kinds of `op`.
+
+    The preconditioner is the constant-coefficient inverse `laplacian`, for a smooth coefficient (`scaled`) between
+    two scalings by coefficient^(-1/2) (Concus and Golub, SIAM J. Numer. Anal. 10, 1103, 1973)."""
+    op, s = op.with_coefficients(conductivity=coefficient), coefficient**-0.5 if scaled else 1.0
+    sol = pcg(op.apply, rhs, x0=x0, precond=lambda r: s * laplacian.solve(s * r / volume), rtol=cfg.rtol, max_steps=cfg.pcg_steps)
+    return op, sol.x, sol.iterations
+
+
+def _centre(f, ax):
+    return 0.5 * (_cut(f, ax, 0, -1) + _cut(f, ax, 1, 0))
+
+
+def _to_faces(q, w, ax, lo=None, hi=None):
+    """Linear interpolation of cell values to the n + 1 faces of axis ax."""
+    qp, wp = _pad(q, ax, lo, hi), _wpad(w[ax], ax)
+    wl, wr = _cut(wp, ax, 0, -1), _cut(wp, ax, 1, 0)
+    return (_cut(qp, ax, 0, -1) * wr + _cut(qp, ax, 1, 0) * wl) / (wl + wr)
+
+
+def _ddx(q, ax, w, lo, hi):
+    qp, wp = _pad(q, ax, lo, hi), _wpad(w[ax], ax)
+    return (_cut(qp, ax, 2, 0) - _cut(qp, ax, 0, -2)) / (0.5 * _cut(wp, ax, 0, -2) + _cut(wp, ax, 1, -1) + 0.5 * _cut(wp, ax, 2, 0))
+
+
+def _segment_field(points, a, b, core):
+    """B per ampere of a straight filament from a to b; `core` only removes the singularity on the filament.
+
+    Outside an axisymmetric conductor this is exact, and the gas is always outside the rods."""
+    t = (b - a) / np.linalg.norm(b - a)
+    ra, rb = points - a, points - b
+    pa, pb = ra @ t, rb @ t
+    rho2 = np.sum(ra**2, -1) - pa**2 + core**2
+    term = pa / np.sqrt(np.sum(ra**2, -1) + core**2) - pb / np.sqrt(np.sum(rb**2, -1) + core**2)
+    return 1e-7 * np.cross(t, ra) * (term / rho2)[..., None]
+
+
+def setup(cfg: Arc):
+    """Grid, cathode geometry, current sinks, rod fields and elliptic operators for `cfg`."""
+    n, w = cfg.shape, widths(cfg)
+    x, y, z = (0.5 * (np.asarray(e)[1:] + np.asarray(e)[:-1]) for e in cfg.edges)
+    pts, vol = np.stack(np.meshgrid(x, y, z, indexing="ij"), -1), _volume(w)
+    solid, sink, b_ext, t0 = np.zeros(n, bool), np.zeros(n), np.zeros(n + (3,)), np.full(n, cfg.t_ambient)
+    off_axis = np.full(n, np.inf)  # distance from the nearest rod axis
+    path = np.zeros(n)  # per sink cell: mean half-width between its centre and the cathode faces, over their area
+    alpha, mirror, core = np.deg2rad(cfg.cone_half_angle), np.array([1.0, 1.0, -1.0]), 0.25 * min(v.min() for v in w)
+    bodies = []
+    for tip, axis, current in zip(np.array(cfg.tips), np.array(cfg.axes), cfg.currents):
+        axis = axis / np.linalg.norm(axis)
+        s = (pts - tip) @ axis
+        r = np.sqrt(np.maximum(np.sum((pts - tip) ** 2, -1) - s**2, 0.0))
+        bodies.append((s >= 0) & (r <= np.minimum(cfg.rod_radius, cfg.tip_radius + s * np.tan(alpha))))
+        off_axis = np.minimum(off_axis, r)
+        solid |= bodies[-1]
+        top = tip + cfg.lead_length * axis
+        b_ext += current * (_segment_field(pts, tip, top, core) + _segment_field(pts, top * mirror, tip * mirror, core))
+        root = tip - axis * tip[2] / axis[2]  # where the rod axis meets the anode
+        f = np.clip((pts - root) @ (tip - root) / np.sum((tip - root) ** 2), 0.0, 1.0)
+        dist = np.linalg.norm(pts - root - f[..., None] * (tip - root), axis=-1)
+        t0 = np.maximum(t0, cfg.t_ambient + (cfg.t_init - cfg.t_ambient) * np.exp(-((dist / cfg.r_init) ** 2)))
+    held, above = np.zeros(n, bool), np.zeros(n, bool)  # rod cells at the prescribed temperature; gas that carries no current
+    for body, tip, axis, current in zip(bodies, np.array(cfg.tips), np.array(cfg.axes), cfg.currents):
+        if current == 0.0:
+            continue
+        axis = axis / np.linalg.norm(axis)
+        s = (pts - tip) @ axis
+        r = np.sqrt(np.maximum(np.sum((pts - tip) ** 2, -1) - s**2, 0.0))
+        if cfg.cathode == "thermionic":  # the current leaves through the last millimetre of the rod
+            end = np.where(body, s, -np.inf) > s[body].max() - 1e-3
+            sink += current * end / np.sum(end * vol)
+            held |= end
+        elif cfg.cathode == "plane":
+            # Hsu, Etemadi and Pfender (1983), Sec. II C: the axial density j_max exp(-b r) on the plane through the tip
+            # normal to the rod, out to the cutoff radius, with b from the current (their Eq. 10); nothing flows above it.
+            b, rc = 1.0 / cfg.cutoff_radius, cfg.cutoff_radius
+            for _ in range(200):  # I = 2 pi j_max (1 - (1 + b rc) exp(-b rc)) / b^2
+                b = np.sqrt(2 * np.pi * cfg.j_max * (1 - (1 + b * rc) * np.exp(-b * rc)) / abs(current))
+            layer = (s <= 0) & (s > -1.5 * min(v.min() for v in w)) & (r < rc) & ~solid
+            sink += current * layer * np.exp(-b * r) / np.sum(layer * np.exp(-b * r) * vol)
+            above |= s > 0
+        else:  # on the faces of the cone: "cone" per area normal to the rod, "surface" per area of the cone
+            wet, reach = np.zeros(n), np.zeros(n)  # per gas cell: weighted cathode face area, and that area times half-width
+            for ax in range(3):
+                for sh in (1, -1):  # the cathode is the neighbour on the lower (sh = 1) or upper (sh = -1) side
+                    nb = np.roll(body, sh, ax)
+                    nb[tuple(slice(None) if i != ax else (0 if sh == 1 else -1) for i in range(3))] = False
+                    facing = 1.0 if cfg.cathode == "surface" else max(0.0, -sh * axis[ax])
+                    wet += nb * vol / _r(w[ax], ax) * facing
+                    reach += nb * vol / 2 * facing
+            path += reach / np.where(wet > 0, wet, np.inf) ** 2 * ~solid
+            if cfg.cathode == "surface":  # I = 2 pi sin(alpha) j_max / b^2 with the distance r / sin(alpha) along the cone
+                b, r = np.sqrt(2 * np.pi * np.sin(alpha) * cfg.j_max / abs(current)), r / np.sin(alpha)
+            else:
+                b = np.sqrt(2 * np.pi * cfg.j_max / abs(current))  # I = 2 pi j_max / b^2
+            wet = wet * ~solid * np.exp(-b * r) * (s < cfg.rod_radius / np.tan(alpha))  # the cone only, not the shaft
+            sink += current * wet / (wet.sum() * vol)
+    t0[solid] = cfg.t_cathode
+    t0[held] = cfg.t_rod
+    return dict(path=jnp.asarray(path), held=jnp.asarray(held, jnp.float64), off_axis=jnp.asarray(off_axis),
+        dead=jnp.asarray(above & ~solid, jnp.float64),
+        x=x, y=y, z=z, gasmask=jnp.asarray(~solid, jnp.float64), sink=jnp.asarray(sink), b_ext=jnp.asarray(np.moveaxis(b_ext, -1, 0)),
+        T0=jnp.asarray(t0), gas=load(cfg.gas),
+        op_phi=flux_form_operator(w, PHI_ENDS, 1.0, 0.0, 1.0), op_p=flux_form_operator(w, P_ENDS, 1.0, 0.0, 1.0),
+        fd_phi=fast_diagonal(w, PHI_ENDS), fd_p=fast_diagonal(w, P_ENDS),
+        fd_axy=fast_diagonal(w, ("dirichlet", "dirichlet", "dirichlet")),
+        fd_az=fast_diagonal(w, ("dirichlet", "dirichlet", ("neumann", "dirichlet"))),
+    )
+
+
+def initial(geo):
+    n = geo["T0"].shape
+    return State(geo["T0"], jnp.zeros((3,) + n), tuple(jnp.zeros(n[:ax] + (n[ax] + 1,) + n[ax + 1:]) for ax in range(3)), jnp.zeros(n), jnp.zeros(n))
+
+
+def magnetic_field(cfg, geo, J):
+    """B of the gas current J (3, nx, ny, nz), mirrored in the anode plane, plus the field of the rods."""
+    A = [geo["fd_axy"].solve(MU0 * J[0]), geo["fd_axy"].solve(MU0 * J[1]), geo["fd_az"].solve(MU0 * J[2])]
+
+    def dA(i, ax):  # A_x and A_y are odd in z about the anode, A_z is even; A = 0 on the other faces
+        return _ddx(A[i], ax, widths(cfg), ("odd" if i < 2 else None) if ax == 2 else "odd", "odd")
+    return jnp.stack([dA(2, 1) - dA(1, 2), dA(0, 2) - dA(2, 0), dA(1, 0) - dA(0, 1)]) + geo["b_ext"]
+
+
+def _sigma(cfg, geo, pr, T):
+    """Conductivity: the gas value above the floor; in a conducting cathode, tungsten, 1 / (5.3e-8 + 3.0e-10 (T - 300)) S/m."""
+    rod = 1.0 / (5.3e-8 + 3.0e-10 * (T - 300.0)) if cfg.cathode == "thermionic" else cfg.sigma_floor
+    gas = jnp.where(geo["dead"] > 0, cfg.sigma_floor, jnp.maximum(pr["sigma"], cfg.sigma_floor))  # no current above the tip plane
+    return jnp.where(geo["gasmask"] > 0, gas, rod)
+
+
+def cathode_surface(cfg, geo, T, Jf):
+    """Heat sources of a thermionic cathode surface, W/m^3 in the cells on either side of it, and surface totals.
+
+    On every face between tungsten at T_s and gas the current density j splits into electrons, at most the
+    Richardson value A T_s^2 exp(-e phi / k_B T_s), and ions for the rest; the tungsten gains j_i V_i and loses
+    j_e phi and the grey-body radiation eps(T_s) sigma_SB T_s^4 (Lowke, Morrow and Haidar, J. Phys. D 30, 2033,
+    1997, Eqs. 8 and 9). Nothing is taken from the gas, as in that paper."""
+    w, g = widths(cfg), geo["gasmask"]
+    source, totals = 0.0, dict(current=0.0, ions=0.0, ion_heating=0.0, emission_cooling=0.0, radiation=0.0, radius2=0.0)
+    for ax in range(3):
+        gl, gr, tl, tr = (_cut(q, ax, a, b) for q in (g, T) for a, b in ((0, -1), (1, 0)))
+        j, ts = jnp.abs(_cut(Jf[ax], ax, 1, -1)), jnp.where(gl > 0, tr, tl)  # interior faces; T_s on the tungsten side
+        face = (gl + gr == 1.0) * 1.0
+        j_e = jnp.minimum(j, cfg.richardson * ts**2 * jnp.exp(-QE * cfg.cathode_work_function / (KB * ts)))
+        ions = (j - j_e) * cfg.ionisation_potential
+        eps = jnp.clip(-0.0266 + 1.8197e-4 * ts - 2.1946e-8 * ts**2, 0.0, 1.0)  # tungsten, 400 to 3600 K
+        solid, gas = face * (ions - j_e * cfg.cathode_work_function - eps * STEFAN * ts**4), 0.0 * face
+        pad = [(0, 0)] * 3
+        pad[ax] = (0, 1)
+        left = jnp.pad(jnp.where(gl > 0, gas, solid), pad) / _r(w[ax], ax)  # the cell below each face
+        pad[ax] = (1, 0)
+        source = source + left + jnp.pad(jnp.where(gr > 0, gas, solid), pad) / _r(w[ax], ax)
+        area = _cut(_volume(w) / _r(w[ax], ax) * jnp.ones_like(g), ax, 1, 0) * face
+        for k, v in dict(current=j, ions=j - j_e, ion_heating=ions, emission_cooling=j_e * cfg.cathode_work_function, radiation=eps * STEFAN * ts**4,
+                         radius2=j * _cut(geo["off_axis"], ax, 0, -1) ** 2).items():
+            totals[k] = totals[k] + jnp.sum(v * area)
+    return source, totals
+
+
+def fields(cfg, geo, T, phi0):
+    """Potential, face and cell current density, Joule heating, magnetic field and Lorentz force for T."""
+    w, sigma = widths(cfg), _sigma(cfg, geo, geo["gas"](T), T)
+    op, phi, iterations = _elliptic(geo["op_phi"], geo["fd_phi"], sigma, -_volume(w) * geo["sink"], phi0, cfg, _volume(w), True)
+    Jf = tuple(-f for f in _gradient_flux(op, PHI_ENDS, phi))
+    J = jnp.stack([_centre(Jf[ax], ax) for ax in range(3)])
+    joule = 0.0
+    for ax in range(3):  # each face dissipates J times the potential jump, shared by its two cells (a boundary face: one cell)
+        e = np.ones(T.shape[ax] + 1)
+        e[[0, -1]] = 2.0
+        joule = joule + _centre(-Jf[ax] * _jump(phi, ax) * _r(e, ax), ax) / _r(w[ax], ax)
+    amps = geo["sink"] * _volume(w)  # current entering the cathode from each cell
+    drop = amps * geo["path"] / sigma  # V across the half cell between the cell centre and the cathode surface
+    volts = jnp.sum(amps * (drop - phi)) / jnp.sum(amps)  # current-weighted cathode potential below the anode
+    B = magnetic_field(cfg, geo, J)
+    return dict(phi=phi, Jf=Jf, J=J, joule=joule + geo["sink"] * drop, sigma=sigma, volts=volts, B=B, force=jnp.cross(J, B, axis=0), pcg=iterations)
+
+
+def energy_terms(cfg, geo, T, F, em, pr):
+    """Volumetric terms of the enthalpy equation, W/m^3, as a dict; pr are the gas properties at T.
+
+    Between field updates the current is held, so the Joule heating J^2 / sigma follows the present sigma."""
+    w, g = widths(cfg), geo["gasmask"]
+    electron = sum((jnp.diff(em["Jf"][ax] * _upwind(T, -em["Jf"][ax], w, ax), axis=ax)  # electrons drift against J
+                    - T * jnp.diff(em["Jf"][ax], axis=ax)) / _r(w[ax], ax) for ax in range(3))
+    wall = geo["sink"] * (cfg.t_cathode - T) * (cfg.cathode != "plane")  # electrons emitted by a surface arrive at its temperature
+    electron = g * (electron + wall) * 2.5 * KB / QE
+    h_in = geo["gas"](jnp.asarray(cfg.t_ambient))["h"]
+    k = jnp.where(g > 0, pr["k"], 174.0 * (T / 300.0) ** -0.28 if cfg.cathode == "thermionic" else BIG)  # tungsten, W/(m K)
+    surface = cathode_surface(cfg, geo, T, em["Jf"])[0] if cfg.cathode == "thermionic" else 0.0 * T
+    return dict(cathode=surface, joule=em["joule"] * em["sigma"] / _sigma(cfg, geo, pr, T), radiation=-4 * jnp.pi * cfg.radiation_scale * pr["nec"] * g,
+                electron=electron, conduction=_diffusion(T, k, w, cfg.t_anode, *((g, pr["kint"]) if cfg.cathode == "thermionic" else ())), advection=-g * _advection(pr["h"], F, w, h_in))
+
+
+def step(cfg: Arc, geo, s: State, em):
+    """One pseudo-time step at fixed electromagnetic fields `em`; returns the new state and monitoring scalars."""
+    w, g, gas = widths(cfg), geo["gasmask"], geo["gas"]
+    pr = gas(s.T)
+    rho, speed = pr["rho"], sum(jnp.abs(s.u[ax]) / _r(w[ax], ax) for ax in range(3))
+    inv_d2 = sum(2.0 / _r(w[ax], ax) ** 2 for ax in range(3))
+    drift = 2.5 * KB / QE * sum(jnp.abs(em["J"][ax]) / _r(w[ax], ax) for ax in range(3)) / (rho * pr["cp"])
+    dt = cfg.cfl / jnp.max(g * (speed + inv_d2 * pr["mu"] / rho))
+    terms = energy_terms(cfg, geo, s.T, s.F, em, pr)
+    rate = sum(terms.values()) / (rho * pr["cp"])
+    dt_T = jnp.minimum(cfg.cfl / (speed + drift + inv_d2 * pr["k"] / (rho * pr["cp"])), dt)
+    # At a held current the Joule heating falls as sigma rises with T; that feedback is taken implicitly.
+    stiff = terms["joule"] * jnp.log(_sigma(cfg, geo, gas(s.T + 50.0), s.T + 50.0) / _sigma(cfg, geo, pr, s.T)) / 50.0 / (rho * pr["cp"])
+    rate = rate / (1.0 + dt_T * jnp.maximum(stiff, 0.0))
+    dt_T = jnp.minimum(dt_T, cfg.dT_max / jnp.maximum(jnp.abs(rate), 1e-30))
+    T = jnp.where(g > 0, jnp.clip(s.T + dt_T * rate, gas.t0, gas.t0 + gas.dt * (gas.table.shape[0] - 1)), cfg.t_cathode)
+    if cfg.cathode == "thermionic":  # tungsten: explicit conduction at its own stability limit (any heat capacity gives the same steady state)
+        heat = sum(terms.values()) * cfg.cfl / (inv_d2 * 174.0 * (s.T / 300.0) ** -0.28)
+        T = jnp.where(g > 0, T, jnp.where(geo["held"] > 0, cfg.t_rod, s.T + jnp.clip(heat, -cfg.dT_max / 4, cfg.dT_max / 4)))
+    rho = gas(T)["rho"]
+    mu, rho_inf = jnp.where(g > 0, pr["mu"], BIG), gas(jnp.asarray(cfg.t_ambient))["rho"]
+    div_u = sum(_ddx(s.u[ax], ax, w, "odd" if ax == 2 else None, None) for ax in range(3))
+    u_hat = []
+    for i in range(3):  # predictor without the pressure gradient
+        extra = sum(_ddx(pr["mu"] * _ddx(s.u[j], i, w, "odd" if i == 2 else None, None), j, w, None, None) for j in range(3))
+        extra = extra - _ddx(2.0 / 3.0 * pr["mu"] * div_u, i, w, None, None)
+        rhs = -_advection(s.u[i], s.F, w) + _diffusion(s.u[i], mu, w, 0.0) + extra + em["force"][i]
+        rhs = rhs - (rho - rho_inf) * cfg.gravity * (i == 2)
+        u_hat.append(g * (s.u[i] + dt * rhs / rho))
+    F_hat = [_to_faces(rho * u_hat[ax], w, ax) * (_centre(_pad(g, ax, 0.0 if ax == 2 else None), ax) >= 1.0) for ax in range(3)]
+    op, p, iterations = _elliptic(geo["op_p"], geo["fd_p"], jnp.maximum(g, 1e-8), -_volume(w) * _divergence(F_hat, w) / dt, s.p, cfg, _volume(w), False)
+    F = tuple(f_hat - dt * f for f_hat, f in zip(F_hat, _gradient_flux(op, P_ENDS, p)))
+    u = []
+    for ax in range(3):  # cell pressure gradient from face values: the gas-side value at a wall, p = 0 on open faces
+        pp, gp, wp = _pad(p * g, ax, None if ax == 2 else "odd", "odd"), _pad(g, ax, 0.0 if ax == 2 else None), _wpad(w[ax], ax)
+        wl, wr = _cut(gp, ax, 0, -1) * _cut(wp, ax, 1, 0), _cut(gp, ax, 1, 0) * _cut(wp, ax, 0, -1)
+        pf = (_cut(pp, ax, 0, -1) * wl + _cut(pp, ax, 1, 0) * wr) / jnp.where(wl + wr > 0, wl + wr, 1.0)
+        u.append(g * (u_hat[ax] - dt * jnp.diff(pf, axis=ax) / _r(w[ax], ax) / rho))
+    u = jnp.stack(u)
+    mon = dict(dt=dt, t_max=jnp.max(g * T), t_rod=jnp.max((1 - g) * T), u_max=jnp.max(jnp.abs(u)), volts=em["volts"],
+               change=jnp.max(jnp.abs(T - s.T)), pcg_phi=em["pcg"], pcg_p=iterations)
+    return State(T, u, F, p, em["phi"]), mon
+
+
+def advance(cfg: Arc, geo, s: State, n: int):
+    """n field updates, each followed by cfg.em_every flow steps, in one compiled loop; monitors of the last step."""
+    def block(s, _):
+        em = fields(cfg, geo, s.T, s.phi)
+        s, mon = jax.lax.scan(lambda s, _: step(cfg, geo, s, em), s, None, length=cfg.em_every)
+        return s, {k: v[-1] for k, v in mon.items()}
+    s, mon = jax.lax.scan(block, s, None, length=n)
+    return s, {k: v[-1] for k, v in mon.items()}
+
+
+advance = jax.jit(advance, static_argnums=(0, 3))
+
+
+def diagnostics(cfg: Arc, geo, s: State):
+    """Fields, anode-plane maps and integral balances of a state, as NumPy arrays and floats."""
+    w, g = widths(cfg), geo["gasmask"]
+    vol, area = _volume(w), np.outer(w[0], w[1])
+    em, pr = fields(cfg, geo, s.T, s.phi), geo["gas"](s.T)
+    terms = energy_terms(cfg, geo, s.T, s.F, em, pr)
+    jz = np.asarray(em["Jf"][2][:, :, 0])  # A/m^2 leaving the anode into the gas: electrons enter the anode where it is positive
+    q_cond = np.asarray(2 * pr["k"][:, :, 0] * (s.T[:, :, 0] - cfg.t_anode) / w[2][0])
+    q_electron = np.abs(jz) * (cfg.work_function + 2.5 * KB * np.asarray(s.T[:, :, 0]) / QE)
+    power = np.asarray(4 * np.pi * cfg.radiation_scale * pr["nec"] * g) * vol  # W per cell, optically thin
+    hot = np.argwhere(power > 1e-6 * power.max())
+    X, Y = np.meshgrid(geo["x"], geo["y"], indexing="ij")
+    q_rad = np.zeros_like(X)
+    for c in np.array_split(hot, max(1, len(hot) // 2000)):  # view factor of each emitting cell onto the anode plane
+        dist3 = ((X[..., None] - geo["x"][c[:, 0]]) ** 2 + (Y[..., None] - geo["y"][c[:, 1]]) ** 2 + geo["z"][c[:, 2]] ** 2) ** 1.5
+        q_rad += np.sum(power[c[:, 0], c[:, 1], c[:, 2]] * geo["z"][c[:, 2]] / (4 * np.pi * dist3), -1)
+    out = dict(
+        T=s.T, u=s.u, p=s.p, phi=em["phi"], J=em["J"], B=em["B"], x=geo["x"], y=geo["y"], z=geo["z"], solid=1 - g,
+        anode_jz=jz, anode_q_electron=q_electron, anode_q_conduction=q_cond, anode_q_radiation=q_rad,
+        anode_shear=jnp.stack([2 * pr["mu"][:, :, 0] * s.u[i][:, :, 0] / w[2][0] for i in range(2)]), anode_pressure=s.p[:, :, 0],
+        emission_top_view=jnp.sum(pr["nec"] * g * _r(w[2], 2), axis=2),
+    )
+    watts = {k: float(jnp.sum(v * g * vol)) for k, v in terms.items()}
+    pts = np.stack(np.meshgrid(geo["x"], geo["y"], geo["z"], indexing="ij"), -1)
+    gas_cells, tips = np.asarray(g) > 0, np.array(cfg.tips)
+    dist = np.where(gas_cells, np.min([np.linalg.norm(pts - t, axis=-1) for t in tips], axis=0), np.inf)
+    near_tip = dist <= max(5e-4, dist.min())  # gas within 0.5 mm of a tip, or the nearest gas cell on a coarse grid
+    hottest = np.unravel_index(np.argmax(np.asarray(g * s.T)), g.shape)
+    cathode = {f"cathode_{k}": float(v) for k, v in cathode_surface(cfg, geo, s.T, em["Jf"])[1].items()} if cfg.cathode == "thermionic" else {}
+    if cathode:  # rms distance from the rod axis of the current crossing the cathode surface, m
+        cathode["cathode_attachment_radius"] = float(np.sqrt(cathode.pop("cathode_radius2") / cathode["cathode_current"]))
+    scal = dict(
+        current_anode=float(np.sum(jz * area)), volts=float(em["volts"]),
+        volts_max=float(-jnp.min(em["phi"])), t_max=float(jnp.max(g * s.T)), u_max=float(jnp.max(jnp.abs(s.u))),
+        w_min=float(jnp.min(s.u[2])), p_max=float(jnp.max(g * s.p)), p_anode_max=float(jnp.max(s.p[:, :, 0])),
+        p_tip=float(np.max(np.asarray(s.p)[near_tip])), t_max_from_tip=float(np.min(np.linalg.norm(pts[hottest] - tips, axis=-1))),
+        jz_anode_max=float(np.max(np.abs(jz))), q_anode_max=float(np.max(q_electron + q_cond + q_rad)),
+        anode_power_electron=float(np.sum(q_electron * area)), anode_power_conduction=float(np.sum(q_cond * area)),
+        anode_power_radiation=float(np.sum(q_rad * area)), joule_total=float(jnp.sum(em["joule"] * vol)),
+        mass_residual=float(jnp.max(jnp.abs(_divergence(s.F, w)))), t_cathode_max=float(jnp.max((1 - g) * s.T)), **cathode,
+        **{f"power_{k}": v for k, v in watts.items()}, power_residual=float(sum(watts.values())),
+        electrodes=scalings(cfg, geo, s, em, pr),
+    )
+    return {k: np.asarray(v) for k, v in out.items()}, scal
+
+
+def scalings(cfg: Arc, geo, s: State, em, pr):
+    """Per electrode, the integral measures that simple scalings predict; a list of dicts in SI units.
+
+    The column of an electrode is the set of cells nearest its tip in plan view. Heights are fractions of the tip
+    height; "axis" is the straight continuation of the rod. Listed: jet momentum flux through the plane, current
+    density and temperature on the axis, at 25, 50 and 75 %; at mid-height the radius of the 10 kK isotherm (from its
+    area) and the electric field on the axis; the largest downward mass flow inside the 10 kK isotherm; the net
+    Lorentz force on the column below the tip, lateral components; the centroid of the axial current just below the
+    tip and on the anode, and its displacement."""
+    w, x, y, z = widths(cfg), geo["x"], geo["y"], geo["z"]
+    X, Y = np.meshgrid(x, y, indexing="ij")
+    area, vol, gas = np.outer(w[0], w[1]), _volume(w), np.asarray(geo["gasmask"])
+    T, u, J, phi, rho = np.asarray(s.T), np.asarray(s.u), np.asarray(em["J"]), np.asarray(em["phi"]), np.asarray(pr["rho"])
+    force = np.cross(J, np.asarray(em["B"]), axis=0)
+    tips = np.array(cfg.tips)
+    owner = np.argmin([(X - t[0]) ** 2 + (Y - t[1]) ** 2 for t in tips], axis=0)
+    rows = []
+    for k, (tip, axis, current) in enumerate(zip(tips, np.array(cfg.axes), cfg.currents)):
+        axis, sector = axis / np.linalg.norm(axis), owner == k
+        row = dict(current=current)
+
+        def on_axis(iz):
+            p = tip - axis * (tip[2] - z[iz]) / axis[2]
+            return np.argmin(np.abs(x - p[0])), np.argmin(np.abs(y - p[1]))
+        for f in (0.25, 0.5, 0.75):
+            iz = np.argmin(np.abs(z - f * tip[2]))
+            ix, iy = on_axis(iz)
+            row[f"momentum_flux_{f}"] = float(np.sum(rho[:, :, iz] * u[2, :, :, iz] ** 2 * area * sector))
+            row[f"j_axis_{f}"], row[f"t_axis_{f}"] = float(np.linalg.norm(J[:, ix, iy, iz])), float(T[ix, iy, iz])
+        iz = np.argmin(np.abs(z - 0.5 * tip[2]))
+        ix, iy = on_axis(iz)
+        row["radius_10kK_mid"] = float(np.sqrt(np.sum(area * sector * (T[:, :, iz] > 1e4)) / np.pi))
+        row["e_field_mid"] = float(np.hypot(np.hypot((phi[ix + 1, iy, iz] - phi[ix - 1, iy, iz]) / (x[ix + 1] - x[ix - 1]),
+                                                     (phi[ix, iy + 1, iz] - phi[ix, iy - 1, iz]) / (y[iy + 1] - y[iy - 1])),
+                                            (phi[ix, iy, iz + 1] - phi[ix, iy, iz - 1]) / (z[iz + 1] - z[iz - 1])))
+        below = z < tip[2]
+        hot = (T > 1e4) * sector[:, :, None] * gas
+        row["mass_flow_10kK"] = float(np.max(np.sum(rho * np.maximum(-u[2], 0.0) * hot * area[:, :, None], axis=(0, 1))[below]))
+        row["lorentz_lateral"] = [float(np.sum((force[i] * vol * sector[:, :, None])[:, :, below])) for i in range(2)]
+        top = np.where(below)[0][-1]
+        centroids = []
+        for jz in (J[2, :, :, top], np.asarray(em["Jf"][2][:, :, 0])):
+            wgt = jz * area * sector
+            centroids.append([float(np.sum(wgt * X) / np.sum(wgt)), float(np.sum(wgt * Y) / np.sum(wgt))])
+        row["centroid_tip"], row["centroid_anode"] = centroids
+        row["displacement"] = [centroids[1][i] - centroids[0][i] for i in range(2)]
+        rows.append(row)
+    return rows
+
+
+def solve(cfg: Arc, steps=20000, chunk=50, tol=5e6, drift=20.0, min_time=5e-4, state=None, log=print):
+    """March up to `steps` field updates in chunks of `chunk`, to a steady state.
+
+    Stops once `min_time` seconds of pseudo-time have passed, T changes by less than `tol` kelvin per second and
+    the peak gas and cathode temperatures, peak speed and voltage each drift by less than the fraction `drift` per second."""
+    geo = setup(cfg)
+    s = initial(geo) if state is None else state
+    history, elapsed = [], 0.0
+    for done in range(chunk, steps + 1, chunk):
+        s, mon = advance(cfg, geo, s, chunk)
+        history.append({k: float(v) for k, v in mon.items()})
+        h, span = history[-1], float(mon["dt"]) * chunk * cfg.em_every
+        elapsed += span
+        if log:
+            log(f"{done:7d} " + " ".join(f"{k}={v:.4g}" for k, v in h.items()), flush=True)
+        steady = len(history) > 1 and all(abs(h[k] - history[-2][k]) < drift * span * abs(h[k]) for k in ("t_max", "u_max", "volts", "t_rod"))
+        if not np.isfinite(h["t_max"]) or (elapsed >= min_time and steady and h["change"] < tol * h["dt"]):
+            break
+    return s, geo, history

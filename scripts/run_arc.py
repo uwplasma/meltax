@@ -1,0 +1,94 @@
+"""Run a named arc case: results/arc/<case>_<spacing>um.json (scalars, history), .npz (anode maps, top view, two
+temperature planes) and full/<same>.npz (all fields).
+
+Usage: python scripts/run_arc.py CASE [fine_spacing_um=200] [max_field_updates=3000] [key=value ...] [start=FULL.npz]
+"""
+import json, sys, time
+from pathlib import Path
+
+import jax
+
+jax.config.update("jax_enable_x64", True)
+import numpy as np
+
+from scipy.interpolate import RegularGridInterpolator
+
+from alloybot.arc import Arc, State, diagnostics, graded, initial, setup, solve
+
+
+def grid(fine, half, core, height, gap, coarse=None, below=1.5e-3, above=0.8e-3):
+    """Edges refined to `fine` within `core` of the axis and from `below` to `above` the tips, growing to `coarse` (2.5 fine)."""
+    coarse = coarse or 2.5 * fine
+    below, above = (fine * max(1, round(v / fine)) for v in (below, above))  # a cell face lies on the tip plane
+    xy = graded(-half, half, fine, -core, core, coarse)
+    return (xy, xy, graded(0.0, height, fine, gap - below, gap + above, coarse))
+
+
+def alloybot(currents, tilt=35.0, gap=5e-3, ring=6e-3, fine=2e-4, top=0.011, coarse=None, **kw):
+    """Four cathodes at azimuths 45, 135, 225, 315 degrees, tilted outward by `tilt` degrees; the domain ends `top` above the tips."""
+    th, az = np.deg2rad(tilt), np.deg2rad(45.0 + 90.0 * np.arange(4))
+    tips = tuple((ring * np.cos(a), ring * np.sin(a), gap) for a in az)
+    axes = tuple((np.sin(th) * np.cos(a), np.sin(th) * np.sin(a), np.cos(th)) for a in az)
+    return Arc(edges=grid(fine, 0.018, ring + 3e-3, gap + top, gap, coarse or 3.5e-4), tips=tips, axes=axes, currents=tuple(currents), **kw)
+
+
+def single(current, gap=10e-3, fine=2e-4, core=3e-3, coarse=3.5e-4, below=1.5e-3, above=0.8e-3, half=0.015, top=3e-3, **kw):
+    """One vertical cathode. Defaults follow Hsu et al. (1983), Fig. 1: outer boundary 15 mm from the axis, inflow 3 mm above the tip."""
+    return Arc(edges=grid(fine, half, core, gap + top, gap, coarse, below, above), tips=((0.0, 0.0, gap),), currents=(current,), **kw)
+
+
+def pair(spacing, current=100.0, gap=5e-3, fine=2e-4, **kw):  # two vertical cathodes, `current` each
+    tips = ((-spacing / 2, 0.0, gap), (spacing / 2, 0.0, gap))
+    return Arc(edges=grid(fine, 0.016, spacing / 2 + 3e-3, gap + 0.004, gap, 3.5e-4), tips=tips, axes=((0, 0, 1.0),) * 2, currents=(current, current), **kw)
+
+
+def resume(cfg, path):
+    """Initial state for `cfg` interpolated from the full fields of an earlier run of the same case."""
+    d, geo = np.load(path), setup(cfg)
+    pts = np.stack(np.meshgrid(geo["x"], geo["y"], geo["z"], indexing="ij"), -1)
+    put = lambda f: RegularGridInterpolator((d["x"], d["y"], d["z"]), f, bounds_error=False, fill_value=None)(pts)
+    g, s = np.asarray(geo["gasmask"]), initial(geo)
+    T = np.where(g > 0, np.clip(put(d["T"]), 300.0, 30000.0), cfg.t_cathode)
+    return State(jax.numpy.asarray(T), jax.numpy.asarray(np.stack([g * put(d["u"][i]) for i in range(3)])), s.F, jax.numpy.asarray(put(d["p"])), jax.numpy.asarray(put(d["phi"])))
+
+
+CASES = {
+    "hsu200": lambda **k: single(200.0, **k), "hsu100": lambda **k: single(100.0, **k), "hsu300": lambda **k: single(300.0, **k),
+    "haddad200": lambda **k: single(200.0, **{"gap": 5e-3, **k}),  # Haddad and Farmer (1984): 200 A, 5 mm
+    # Lowke, Morrow and Haidar (1997), Sec. 3 and 4.1: the same arc with a thermionic cathode, flat tip of 0.2 mm radius,
+    # a 30 mm rod ending at 300 K, 300 K surroundings and the radiation of Evans and Tankin
+    "lowke200": lambda **k: single(200.0, **{"gap": 5e-3, "top": 0.03, "tip_radius": 2e-4, "cathode": "thermionic", "t_rod": 300.0,
+                                             "t_ambient": 300.0, "gas": "argon_lte_1atm_evans_tankin", **k}),
+    "hsu200tip": lambda **k: single(200.0, **{"core": 0.8e-3, "below": 1.0e-3, "above": 0.5e-3, "half": 0.012, "top": 8e-3, **k}),  # tip refinement study
+    "hsu100tip": lambda **k: single(100.0, **{"core": 0.8e-3, "below": 1.0e-3, "above": 0.5e-3, "half": 0.012, "top": 8e-3, **k}),
+    "single460": lambda **k: single(460.0, **{"gap": 5e-3, **k}), "single140": lambda **k: single(140.0, **{"gap": 5e-3, **k}),
+    "pair4": lambda **k: pair(4e-3, **k), "pair6": lambda **k: pair(6e-3, **k), "pair9": lambda **k: pair(9e-3, **k),
+    "alloybot_4x115": lambda **k: alloybot((115.0,) * 4, **k),
+    "alloybot_stir": lambda **k: alloybot((20.0, 50.0, 40.0, 30.0), **k),  # 50 A top left, then 20, 30, 40 clockwise, seen from above
+}
+
+if __name__ == "__main__":
+    case, um = sys.argv[1], int(sys.argv[2]) if len(sys.argv) > 2 else 200
+    steps = int(sys.argv[3]) if len(sys.argv) > 3 else 3000
+    extra = {k: v if k in ("start", "cathode", "gas") else float(v) for k, v in (a.split("=") for a in sys.argv[4:])}
+    start = extra.pop("start", None)  # full-field file of an earlier run to start from
+    tag = "".join(f"_{v.replace('argon_lte_1atm_', '')}" if k in ("cathode", "gas") else f"_{k}{v:g}" for k, v in extra.items())
+    cfg = CASES[case](fine=um * 1e-6, **extra)
+    out = Path("results/arc")
+    out.mkdir(parents=True, exist_ok=True)
+    print(case, "cells", cfg.shape, flush=True)
+    t0 = time.perf_counter()
+    # With a thermionic cathode one cell at the emission limit keeps switching, so only the drift of the monitors is tested.
+    rule = dict(tol=np.inf if cfg.cathode == "thermionic" else 1e6, drift=5.0, min_time=4e-3)
+    state, geo, history = solve(cfg, steps=steps, state=resume(cfg, start) if start else None, **rule)
+    fields, scalars = diagnostics(cfg, geo, state)
+    scalars.update(case=case, cells=cfg.shape, fine_spacing_um=um, wall_seconds=time.perf_counter() - t0,
+                   flow_steps=len(history) * 50 * cfg.em_every, last_change_K=history[-1]["change"], device=str(jax.devices()[0]),
+                   config={k: getattr(cfg, k) for k in cfg.__dataclass_fields__ if k != "edges"})
+    (out / "full").mkdir(exist_ok=True)  # all fields: too large for the repository, kept beside the maps
+    np.savez_compressed(out / "full" / f"{case}_{um}um{tag}.npz", **{k: np.asarray(v, np.float32) for k, v in fields.items()})
+    maps = {k: v for k, v in fields.items() if v.ndim < 3 or k.startswith("anode")}
+    maps["T_plane_y0"], maps["T_plane_diagonal"] = fields["T"][:, cfg.shape[1] // 2, :], np.array([fields["T"][i, i, :] for i in range(min(cfg.shape[:2]))])
+    np.savez_compressed(out / f"{case}_{um}um{tag}.npz", **{k: np.asarray(v, np.float32) for k, v in maps.items()})
+    (out / f"{case}_{um}um{tag}.json").write_text(json.dumps(dict(scalars=scalars, history=history), indent=1))
+    print(json.dumps({k: v for k, v in scalars.items() if k != "config"}, indent=1))

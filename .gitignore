@@ -7,3 +7,4 @@ alloybot_preprint.pdf
 results/sample_trajectories.npz
 results/fig*.png
 plot_confinement.py
+results/arc/full/
