@@ -198,6 +198,45 @@ def balance_arc(*paths):
     (OUT / "balance_arc.json").write_text(json.dumps(rows, indent=1))
 
 
+def tables():
+    """results/pool/scaling.md: simulated speeds against the Lorentz and thermocapillary estimates, per grid."""
+    v, runs, rows = M.V, scaling(), {}
+    for f in sorted(OUT.glob("scaling_*_n*.json")):
+        d = json.loads(f.read_text())
+        rows.setdefault(d["case"][8:], {})[d["n"]] = d
+    alpha, nu = v["k_liq"] / (v["rho"] * v["cp_liq"]), v["mu"] / v["rho"]
+    cell = lambda r, k, fmt="%.3f": " / ".join(fmt % (r[n]["profile"][k] if k in r[n]["profile"] else r[n][k]) if r[n].get(k, 1) is not None else "-" for n in sorted(r))
+    out = ["# Scaling runs (3.4 cm^3, h_contact = 1e4 W/m2K); entries are the values at " + "/".join(str(n) for n in sorted(next(iter(rows.values())))) + " cells across", "",
+           "## Driving forces, 4 x 115 A", "", "| forces | u peak (m/s) | u rms | u surface | T centre - T edge (K) | depth centre (mm) | depth mid-radius (mm) | skull (mm) | mixing time (s) |", "|---|---|---|---|---|---|---|---|---|"]
+    for name, r in rows.items():
+        if name.startswith(("force_", "top")):
+            dT = " / ".join("%.0f" % (r[n]["profile"]["T_centre"] - r[n]["profile"]["T_edge"]) for n in sorted(r))
+            tm = " / ".join("-" if r[n]["mixing_time_s"] is None else "%.2f" % r[n]["mixing_time_s"] for n in sorted(r))
+            out.append(f"| {name} | {cell(r, 'u_peak')} | {cell(r, 'u_rms')} | {cell(r, 'u_surface')} | {dT} | {cell(r, 'depth_centre_mm', '%.2f')} | {cell(r, 'depth_midradius_mm', '%.2f')} | {cell(r, 'skull_mean_mm', '%.2f')} | {tm} |")
+    out += ["", "## Lorentz-driven speed, isothermal fully molten button, against I_k/(2 pi a) sqrt(mu0/rho)", "",
+            "| run | I per electrode (A) | a (mm) | estimate (m/s) | u peak | u rms | u peak / estimate |", "|---|---|---|---|---|---|---|"]
+    for name, r in rows.items():
+        if name.startswith("iso_"):
+            kw = runs[name]
+            Ik, a = float(kw["cur"](0.0)[0]), kw.get("sigma_j", v["sigma_j"])
+            est = Ik / (2 * np.pi * a) * np.sqrt(M.MU0 / v["rho"])
+            out.append(f"| {name} | {Ik:.0f} | {a * 1e3:.1f} | {est:.3f} | {cell(r, 'u_peak')} | {cell(r, 'u_rms')} | " + " / ".join("%.2f" % (r[n]["profile"]["u_peak"] / est) for n in sorted(r)) + " |")
+    out += ["", "## Thermocapillary surface speed against sqrt(|gamma_T| q sqrt(alpha nu)/(mu k)), q the peak heat flux", "",
+            "| run | q peak (W/m2) | estimate (m/s) | u surface | u surface / estimate |", "|---|---|---|---|---|"]
+    for name, r in rows.items():
+        if name.startswith(("spot_", "force_marangoni", "hot_")):
+            q = r[min(r)]["profile"]["q_peak"]
+            est = np.sqrt(abs(v["dgamma_dT"]) * q * np.sqrt(alpha * nu) / (v["mu"] * v["k_liq"]))
+            out.append(f"| {name} | {q:.3g} | {est:.3f} | {cell(r, 'u_surface')} | " + " / ".join("%.2f" % (r[n]["profile"]["u_surface"] / est) for n in sorted(r)) + " |")
+    out += ["", "## All forces against total current", "", "| run | melt fraction | u peak | u rms | u surface | T surface max (K) | mixing time (s) |", "|---|---|---|---|---|---|---|"]
+    for name, r in rows.items():
+        if name.startswith(("hot_", "force_all")):
+            tm = " / ".join("-" if r[n]["mixing_time_s"] is None else "%.2f" % r[n]["mixing_time_s"] for n in sorted(r))
+            out.append(f"| {name} | {cell(r, 'melt_fraction', '%.2f')} | {cell(r, 'u_peak')} | {cell(r, 'u_rms')} | {cell(r, 'u_surface')} | {cell(r, 'T_surface_max', '%.0f')} | {tm} |")
+    (OUT / "scaling.md").write_text("\n".join(out) + "\n")
+    print("\n".join(out))
+
+
 if __name__ == "__main__":
     OUT.mkdir(parents=True, exist_ok=True)
     cmd = sys.argv[1]
@@ -212,6 +251,8 @@ if __name__ == "__main__":
         arc(*sys.argv[2:5])
     elif cmd == "balance_arc":
         balance_arc(*sys.argv[2:])
+    elif cmd == "tables":
+        tables()
     elif cmd == "list":
         print("\n".join(scaling()))
     else:
