@@ -396,13 +396,14 @@ def diagnostics(cfg: Arc, geo, s: State):
     watts = {k: float(jnp.sum(v * g * vol)) for k, v in terms.items()}
     pts = np.stack(np.meshgrid(geo["x"], geo["y"], geo["z"], indexing="ij"), -1)
     gas_cells, tips = np.asarray(g) > 0, np.array(cfg.tips)
-    below = [np.unravel_index(np.argmin(np.where(gas_cells, np.sum((pts - t) ** 2, -1), np.inf)), g.shape) for t in tips]  # gas cell nearest each tip
+    dist = np.where(gas_cells, np.min([np.linalg.norm(pts - t, axis=-1) for t in tips], axis=0), np.inf)
+    near_tip = dist <= max(5e-4, dist.min())  # gas within 0.5 mm of a tip, or the nearest gas cell on a coarse grid
     hottest = np.unravel_index(np.argmax(np.asarray(g * s.T)), g.shape)
     scal = dict(
         current_anode=float(np.sum(jz * area)), volts=float(em["volts"]),
         volts_max=float(-jnp.min(em["phi"])), t_max=float(jnp.max(g * s.T)), u_max=float(jnp.max(jnp.abs(s.u))),
         w_min=float(jnp.min(s.u[2])), p_max=float(jnp.max(g * s.p)), p_anode_max=float(jnp.max(s.p[:, :, 0])),
-        p_tip=float(max(s.p[i] for i in below)), t_max_from_tip=float(np.min(np.linalg.norm(pts[hottest] - tips, axis=-1))),
+        p_tip=float(np.max(np.asarray(s.p)[near_tip])), t_max_from_tip=float(np.min(np.linalg.norm(pts[hottest] - tips, axis=-1))),
         jz_anode_max=float(np.max(np.abs(jz))), q_anode_max=float(np.max(q_electron + q_cond + q_rad)),
         anode_power_electron=float(np.sum(q_electron * area)), anode_power_conduction=float(np.sum(q_cond * area)),
         anode_power_radiation=float(np.sum(q_rad * area)), joule_total=float(jnp.sum(em["joule"] * vol)),

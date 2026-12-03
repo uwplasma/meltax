@@ -53,6 +53,7 @@ def resume(cfg, path):
 CASES = {
     "hsu200": lambda **k: single(200.0, **k), "hsu100": lambda **k: single(100.0, **k),
     "hsu200tip": lambda **k: single(200.0, **{"core": 0.8e-3, "coarse": 3.5e-4, "below": 1.0e-3, "above": 0.5e-3, **k}),  # refinement study
+    "hsu100tip": lambda **k: single(100.0, **{"core": 0.8e-3, "coarse": 3.5e-4, "below": 1.0e-3, "above": 0.5e-3, **k}),
     "single460": lambda **k: single(460.0, **{"gap": 5e-3, **k}), "single140": lambda **k: single(140.0, **{"gap": 5e-3, **k}),
     "pair4": lambda **k: pair(4e-3, **k), "pair6": lambda **k: pair(6e-3, **k), "pair9": lambda **k: pair(9e-3, **k),
     "alloybot_4x115": lambda **k: alloybot((115.0,) * 4, **k),
