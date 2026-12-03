@@ -72,6 +72,7 @@ class Arc:
     cathode_work_function: float = 2.6  # V, effective
     ionisation_potential: float = 15.76  # V, energy an ion delivers to the cathode
     t_rod: float = 1000.0  # K, held over the last millimetre of each rod inside the domain, where the current leaves
+    cathode_layer: float = 2.0e-4  # m, thickness of the non-equilibrium layer through which the gas heats a conducting cathode
     t_cathode: float = 3000.0  # K
     t_anode: float = 1000.0  # K
     t_ambient: float = 1000.0  # K, gas entering through the open faces
@@ -132,13 +133,22 @@ def _cut(q, ax, a, b):
     return jax.lax.slice_in_dim(jnp.asarray(q), a, q.shape[ax] + b if b <= 0 else b, axis=ax)
 
 
-def _diffusion(q, k, w, z_wall):
-    """div(k grad q) with harmonic face coefficients; q = z_wall on the anode, zero gradient on open faces."""
+def _diffusion(q, k, w, z_wall, gas=None, layer=0.0):
+    """div(k grad q) with harmonic face coefficients; q = z_wall on the anode, zero gradient on open faces.
+
+    With `gas` (1 in gas, 0 in solid), the gas side of every solid face is at least `layer` thick."""
     out = 0.0
     for ax in range(3):
         lo, klo = (z_wall, BIG) if ax == 2 else (None, None)
-        qp, res = _pad(q, ax, lo), _wpad(w[ax], ax) / (2 * _pad(k, ax, klo))  # half-cell resistances
-        out = out + jnp.diff(jnp.diff(qp, axis=ax) / (_cut(res, ax, 0, -1) + _cut(res, ax, 1, 0)), axis=ax) / _r(w[ax], ax)
+        qp, kp = _pad(q, ax, lo), _pad(k, ax, klo)
+        res = _wpad(w[ax], ax) / (2 * kp)  # half-cell resistances
+        total = _cut(res, ax, 0, -1) + _cut(res, ax, 1, 0)
+        if gas is not None:
+            gp = _pad(gas, ax)
+            gl, gr = _cut(gp, ax, 0, -1), _cut(gp, ax, 1, 0)
+            side = jnp.where(gl > 0, _cut(res, ax, 0, -1), _cut(res, ax, 1, 0))  # the gas half cell of a solid face
+            total = total + (gl + gr == 1.0) * jnp.maximum(layer / jnp.where(gl > 0, _cut(kp, ax, 0, -1), _cut(kp, ax, 1, 0)) - side, 0.0)
+        out = out + jnp.diff(jnp.diff(qp, axis=ax) / total, axis=ax) / _r(w[ax], ax)
     return out
 
 
@@ -361,7 +371,7 @@ def energy_terms(cfg, geo, T, F, em, pr):
     k = jnp.where(g > 0, pr["k"], 174.0 * (T / 300.0) ** -0.28 if cfg.conducting_cathode else BIG)  # tungsten, W/(m K)
     surface = cathode_surface(cfg, geo, T, em["Jf"])[0] if cfg.conducting_cathode else 0.0 * T
     return dict(cathode=surface, joule=em["joule"] * em["sigma"] / _sigma(cfg, geo, pr, T), radiation=-4 * jnp.pi * cfg.radiation_scale * pr["nec"] * g,
-                electron=electron, conduction=_diffusion(T, k, w, cfg.t_anode), advection=-g * _advection(pr["h"], F, w, h_in))
+                electron=electron, conduction=_diffusion(T, k, w, cfg.t_anode, *((g, cfg.cathode_layer) if cfg.conducting_cathode else ())), advection=-g * _advection(pr["h"], F, w, h_in))
 
 
 def step(cfg: Arc, geo, s: State, em):
@@ -470,7 +480,7 @@ def solve(cfg: Arc, steps=20000, chunk=50, tol=5e6, drift=20.0, min_time=5e-4, s
     """March up to `steps` field updates in chunks of `chunk`, to a steady state.
 
     Stops once `min_time` seconds of pseudo-time have passed, T changes by less than `tol` kelvin per second and
-    the peak temperature, peak speed and voltage each drift by less than the fraction `drift` per second."""
+    the peak gas and cathode temperatures, peak speed and voltage each drift by less than the fraction `drift` per second."""
     geo = setup(cfg)
     s = initial(geo) if state is None else state
     history, elapsed = [], 0.0
@@ -481,7 +491,7 @@ def solve(cfg: Arc, steps=20000, chunk=50, tol=5e6, drift=20.0, min_time=5e-4, s
         elapsed += span
         if log:
             log(f"{done:7d} " + " ".join(f"{k}={v:.4g}" for k, v in h.items()), flush=True)
-        steady = len(history) > 1 and all(abs(h[k] - history[-2][k]) < drift * span * abs(h[k]) for k in ("t_max", "u_max", "volts"))
+        steady = len(history) > 1 and all(abs(h[k] - history[-2][k]) < drift * span * abs(h[k]) for k in ("t_max", "u_max", "volts", "t_rod"))
         if not np.isfinite(h["t_max"]) or (elapsed >= min_time and steady and h["change"] < tol * h["dt"]):
             break
     return s, geo, history

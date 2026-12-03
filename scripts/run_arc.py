@@ -71,7 +71,9 @@ if __name__ == "__main__":
     out.mkdir(parents=True, exist_ok=True)
     print(case, "cells", cfg.shape, flush=True)
     t0 = time.perf_counter()
-    state, geo, history = solve(cfg, steps=steps, state=resume(cfg, start) if start else None)
+    # With a thermionic cathode one cell at the emission limit keeps switching, so only the drift of the monitors is tested.
+    rule = dict(tol=np.inf, drift=2.0, min_time=2e-3) if cfg.conducting_cathode else {}
+    state, geo, history = solve(cfg, steps=steps, state=resume(cfg, start) if start else None, **rule)
     fields, scalars = diagnostics(cfg, geo, state)
     scalars.update(case=case, cells=cfg.shape, fine_spacing_um=um, wall_seconds=time.perf_counter() - t0,
                    flow_steps=len(history) * 50 * cfg.em_every, last_change_K=history[-1]["change"], device=str(jax.devices()[0]),
