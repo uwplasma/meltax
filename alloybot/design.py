@@ -9,8 +9,8 @@ Pieces, each taken from the rest of the package rather than rewritten:
   evaluated with jax.numpy.
 The heat balance is that of ``pool.heat_balance`` (top flux minus radiation and evaporation, side radiation, a well-mixed
 liquid, a solid skull and the contact conductance), made transient on a 1-D column in height with an enthalpy method
-and implicit steps; ``pool.heat_balance`` itself has Python branches and a bisection and cannot be traced, so the test
-suite checks that the column reaches its steady answer. Liquid convection enters as a conductivity multiplier ``NU``
+and implicit steps (``pool.heat_balance`` has Python branches and a bisection and cannot be traced). Radiation,
+evaporation and the two-state contact follow ``metal.radiation``, ``metal.evaporation`` and ``pool.Pool``. Liquid convection enters as a conductivity multiplier ``NU``
 fitted to one 3-D pool run (furnace_edge_base_n24) and checked against the others (results/design/validation.md).
 Regenerate everything with ``python scripts/design_study.py``.
 """
@@ -51,7 +51,7 @@ PRIOR = {
     "h": (1e3, 1e5, "log", "contact conductance W/m2K: 1e4-1e5 liquid on metal, 1e3-1e4 after solid contact, Wang & Matthys OSTI 462604 [abstract]"),
     "qa": (0.85, 1.15, "lin", "anode heat per ampere relative to the arc-model fit: prescribed vs thermionic cathode differ by 10 %, fit residual 4 % (results/design/arc_fit.md)"),
     "eta": (0.62, 0.92, "lin", "anode share of the electrical power: 0.77 +- 0.07 GTA calorimetry review, Stenbacka 2013; 0.8-0.9 to water-cooled Cu, Wilkinson & Milner 1960"),
-    "emissivity": (0.25, 0.39, "lin", "liquid emissivity: not measured (Mohr 2020 figure only); ~0.3 on main; 0.39 is the solid value of Cezairliyan et al. 1977, used for the solid (metal.V)"),
+    "emissivity": (*M.P["emissivity_liquid"][1:3], "lin", "liquid emittance, metal.P['emissivity_liquid'] range (Mohr et al. 2020 Fig. 4b); the solid keeps metal.V['emissivity'] = 0.39"),
     "tilt": (25.0, 45.0, "lin", "electrode angle from vertical, deg: 35 from the AlloyBot photographs [estimate]"),
     "gap": (3e-3, 8e-3, "lin", "tip height above the melt, m [assumed]"),
     "r_tip": (4e-3, 8e-3, "lin", "radius of the tip circle, m: 6 mm from the photographs [estimate]"),
@@ -61,7 +61,7 @@ PRIOR = {
     "chi": (0.3, 0.8, "lin", "share of the non-anode arc power that reaches the electrode cooling water [assumed]"),
 }
 NAMES = tuple(PRIOR)
-NOMINAL = dict(h=7e3, qa=1.0, eta=0.77, emissivity=V.get("emissivity_liquid", 0.30), tilt=35.0, gap=5e-3, r_tip=6e-3, pressure=101325.0, film=1e-3, spot=1.45, chi=0.55)
+NOMINAL = dict(h=7e3, qa=1.0, eta=0.77, emissivity=V["emissivity_liquid"], tilt=35.0, gap=5e-3, r_tip=6e-3, pressure=101325.0, film=1e-3, spot=1.45, chi=0.55)
 
 
 def from_unit(u):
@@ -241,8 +241,8 @@ def column(R, H, power, q_peak, n_spots, a_spot, t_on, p, t_end=150.0, n=32, T0=
     the start of each step, NEWTON damped Newton sweeps on the tridiagonal Jacobian. Liquid conductivity is nu * k_liq
     (convection); the top radiates and evaporates at the cell temperature, and the ``n_spots`` spots of radius a_spot at
     the Marangoni superheat, pinned at the boiling point where the excess would exceed it (the boiling-limited
-    evaporation of metal.evaporation takes the rest); emissivity by phase (p["emissivity"] liquid, metal.V solid); the side
-    radiates per cell; the base sees h_contact. Returns one row per step (KEYS)."""
+    evaporation of metal.evaporation takes the rest); radiation by metal.radiation with the liquid emittance p["emissivity"]; the side radiates per
+    cell; the base sees h, rising to p["h_liquid"] (default h) where the bottom is molten, plus the seat resistance. Returns one row per step (KEYS)."""
     nu = NU if nu is None else nu
     dz, A, rho, Tw, sb = H / n, jnp.pi * R**2, V["rho"], V["T_water"], M.SB
     alpha, nu_k = V["k_liq"] / (rho * V["cp_liq"]), V["mu"] / rho
@@ -255,12 +255,12 @@ def column(R, H, power, q_peak, n_spots, a_spot, t_on, p, t_end=150.0, n=32, T0=
         ks = V["k_300"] + (V["k_sol"] - V["k_300"]) * jnp.clip((T - 300.0) / (V["T_sol"] - 300.0), 0, 1)
         return ks + melt_fraction(T) * (nu * V["k_liq"] - ks)
 
-    eps_s, Tb = p.get("emissivity_solid", V["emissivity"]), t_boil(p["pressure"])
-    eps = lambda T: eps_s + jnp.clip(melt_fraction(T), 0, 1) * (p["emissivity"] - eps_s)  # emissivity by phase
+    Tb = t_boil(p["pressure"])
+    vr = dict(V, emissivity=p.get("emissivity_solid", V["emissivity"]), emissivity_liquid=p["emissivity"])
+    rad = lambda T: M.radiation(T, vr)  # phase-dependent emittance (and lid, if metal.V has one)
 
     def losses(T):  # per unit top area: radiation, evaporation, Al and total mass flux, spot temperature
         Tp = -_sp(-(T[-1] + jnp.clip(melt_fraction(T[-1]), 0, 1) * dTs - Tb), 10.0) + Tb  # spots pinned at boiling (soft min)
-        rad = lambda x: eps(T[-1]) * sb * (x**4 - Tw**4)
         (al0, m0, e0), (al1, m1, e1) = evap(T[-1], p), evap(Tp, p)
         mix = lambda x0, x1: (1 - a_spot) * x0 + a_spot * x1
         return mix(rad(T[-1]), rad(Tp)), mix(e0, e1), mix(al0, al1), mix(m0, m1), Tp
@@ -268,11 +268,12 @@ def column(R, H, power, q_peak, n_spots, a_spot, t_on, p, t_end=150.0, n=32, T0=
     def rhs(T, k, on):  # net heat into each cell per unit top area, W/m2
         kf = 2 * k[1:] * k[:-1] / (k[1:] + k[:-1])
         F = -kf * (T[1:] - T[:-1]) / dz  # upward flux through internal faces
-        rad, ev, *_ = losses(T)
-        base = (T[0] - Tw) / (1 / p["h"] + 0.5 * dz / k[0])
-        side = eps(T) * sb * (T**4 - Tw**4) * 2 * dz / R
+        top, ev, *_ = losses(T)
+        hc = p["h"] + jnp.clip(melt_fraction(T[0]), 0, 1) * (p.get("h_liquid", p["h"]) - p["h"])  # two-state contact (pool.Pool)
+        base = (T[0] - Tw) / (1 / hc + p.get("R_seat", V.get("R_seat", 0.0)) + 0.5 * dz / k[0])
+        side = rad(T) * 2 * dz / R
         net = jnp.concatenate([-F, jnp.zeros(1)]) + jnp.concatenate([jnp.zeros(1), F]) - side
-        return net.at[-1].add(on * power / A - rad - ev).at[0].add(-base), base, side
+        return net.at[-1].add(on * power / A - top - ev).at[0].add(-base), base, side
 
     idx = jnp.arange(n)
 
