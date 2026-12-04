@@ -127,7 +127,7 @@ commit 72656da). Efficiency is cases per hour per GPU relative to one GPU in the
 | 1 GPU (`shared`) | 4 | 685 s (171-172 s each) | 21.0 | 21.0 | 1 |
 | 4 GPUs, 1 node | 16 | 13 done in the 30 min limit | 26 | 6.5 | 0.31 |
 | 8 GPUs, 2 nodes | 32 | 22 done in 30 min | 44 | 5.5 | 0.26 |
-| 16 GPUs, 4 nodes | 32 | 32 in 17 min | 113 | 7.1 | 0.34 |
+| 16 GPUs, 4 nodes | 32 | 32 in 20 min | 98 | 6.1 | 0.29 |
 
 These multi-GPU rows measure a defect, now fixed: the first `sweep.sh` launched each step with
 `--gpus-per-task=1`, and Slurm then runs only one such step per node at a time (`step creation temporarily
