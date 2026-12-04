@@ -348,6 +348,39 @@ def weld(current, voltage, sigma_q_mm, n=64, t_end=5.0, dgamma_dT=-0.35e-4, top=
         float(current), float(sigma_q_mm), int(n), res["diameter_mm"], res["depth_mm"], res["T_peak_K"], res["u_surface_max"], res["wall_s"]), flush=True)
 
 
+def gradcheck(n=12, t_end=3.0, current=115.0):
+    """No-flow derivative check of melt fraction and enthalpy against contact conductance and heat fraction: reverse mode
+    with and without checkpointing, forward mode and central differences at four step sizes."""
+    import jax
+
+    R, H = BUTTONS["3.4cm3"]
+    pool = P.Pool(R, H, P.electrodes(H), lambda t: jnp.full(4, float(current)), n=int(n), h_contact=1e4, flow=False)
+    dt = 0.9 * pool.timestep(pool.init())
+    steps = int(np.ceil(t_end / dt / 10)) * 10
+    dt = t_end / steps
+    dV = pool.d[0] * pool.d[1] * pool.d[2]
+
+    def state(par, ckpt):
+        s, step = dict(pool.init(), par=par), (lambda i, y: P.ssprk3(pool.euler, y, dt))
+        if ckpt:
+            body = jax.checkpoint(lambda x: jax.lax.fori_loop(0, 10, step, x))
+            return jax.lax.fori_loop(0, steps // 10, lambda i, x: body(x), s)
+        return jax.lax.fori_loop(0, steps, step, s)
+
+    outputs = dict(melt=lambda par, ckpt=True: ((pool.thermo(state(par, ckpt)["h"])[1] * dV).sum() / (pool.metal * dV).sum()),
+                   enthalpy=lambda par, ckpt=True: (state(par, ckpt)["h"] * pool.metal * dV).sum())
+    base = {k: jnp.asarray(1.0) for k in ("h_contact", "arc_efficiency", "dgamma_dT", "current")}
+    out = {}
+    for name, fn in outputs.items():
+        rev, rev0 = jax.jit(jax.grad(fn))(base), jax.jit(jax.grad(lambda p: fn(p, False)))(base)
+        for k in ("h_contact", "arc_efficiency"):
+            fwd = jax.jvp(lambda x: fn(dict(base, **{k: x})), (jnp.asarray(1.0),), (jnp.asarray(1.0),))[1]
+            fd = {e: (float(fn(dict(base, **{k: jnp.asarray(1 + e)}))) - float(fn(dict(base, **{k: jnp.asarray(1 - e)})))) / (2 * e) for e in (2e-2, 2e-3, 2e-4, 2e-5)}
+            out[f"{name}/{k}"] = dict(value=float(fn(base)), reverse=float(rev[k]), reverse_no_checkpoint=float(rev0[k]), forward=float(fwd), central=fd)
+            print(name, k, out[f"{name}/{k}"], flush=True)
+    (OUT / f"gradcheck_noflow_n{int(n)}_t{t_end:g}_I{float(current):g}.json").write_text(json.dumps(out, indent=1))
+
+
 def arc(path, n=32, h_contact=None, button="3.4cm3"):
     """Pool driven by an arc-model file of anode maps (heat flux, current density, shear)."""
     over = {} if h_contact is None else {"h_contact": float(h_contact)}
@@ -708,6 +741,8 @@ if __name__ == "__main__":
         weld(*sys.argv[2:7])
     elif cmd == "mixing":  # python run_pool.py mixing CASE [n] [t_run]
         mixing_placements(sys.argv[2], *(float(a) for a in sys.argv[3:5]))
+    elif cmd == "gradcheck":  # python run_pool.py gradcheck n t_end current
+        gradcheck(int(sys.argv[2]), *(float(a) for a in sys.argv[3:5]))
     elif cmd == "balance_arc":
         balance_arc(*sys.argv[2:])
     elif cmd == "tables":
