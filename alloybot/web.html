@@ -1,0 +1,262 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AlloyBot furnace model</title>
+<link rel="icon" href="data:,">
+<script src="https://cdn.jsdelivr.net/npm/plotly.js-dist-min@2.35.2/plotly.min.js"></script>
+<style>
+:root{--bg:#f7f7f5;--panel:#fff;--ink:#1d1d1f;--mute:#5f6368;--line:#d9d9d6;--accent:#b4451f;--warn-bg:#fff4d6;--warn:#8a5a00;--bad:#b3261e;
+--pub:#1e6b3a;--est:#7a5c00;--ass:#8a3b12;--num:#3f4d8c;--chip:#eef0f2}
+@media (prefers-color-scheme:dark){:root{--bg:#161718;--panel:#202124;--ink:#e8eaed;--mute:#a0a4a8;--line:#3c4043;--accent:#f08a5d;--warn-bg:#3a2f12;
+--warn:#f2c46d;--bad:#f28b82;--pub:#81c995;--est:#e8c56b;--ass:#f6ae7c;--num:#a8b4f0;--chip:#2c2e31}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
+header{padding:12px 16px 4px}h1{font-size:20px;margin:0}.sub{color:var(--mute)}
+.banner{margin:8px 16px;padding:8px 12px;background:var(--warn-bg);color:var(--ink);border-left:4px solid var(--warn);border-radius:4px}
+.banner summary{cursor:pointer;color:var(--warn);font-weight:600}
+main{display:grid;grid-template-columns:minmax(300px,380px) minmax(0,1fr);gap:12px;padding:8px 16px 24px}
+@media (max-width:900px){main{grid-template-columns:minmax(0,1fr)}}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:10px 12px;min-width:0}
+h2{font-size:15px;margin:10px 0 6px}h3{font-size:14px;margin:12px 0 4px}
+.inp{padding:5px 0;border-bottom:1px solid var(--line)}.inp.out{background:var(--warn-bg)}
+.inp .top{display:flex;gap:6px;align-items:baseline;flex-wrap:wrap}.inp label{flex:1;min-width:140px}
+.inp .row{display:flex;gap:6px;align-items:center}.inp input[type=range]{flex:1;min-width:0}
+.inp input[type=number]{width:84px;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:3px;padding:2px 4px}
+.unit{color:var(--mute);min-width:44px}.range{font-size:12px;color:var(--mute)}.out .range{color:var(--warn);font-weight:600}
+.badge{font-size:11px;padding:0 5px;border-radius:8px;background:var(--chip);white-space:nowrap}
+.b-published{color:var(--pub)}.b-literature{color:var(--pub)}.b-estimated{color:var(--est)}.b-assumed,.b-not.published{color:var(--ass)}.b-numerical{color:var(--num)}
+button,select{background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:4px;padding:4px 8px;font:inherit;cursor:pointer}
+button.primary{background:var(--accent);color:#fff;border-color:var(--accent)}button:disabled{opacity:.5;cursor:default}
+.btns{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0}
+.tabs{display:flex;gap:4px;flex-wrap:wrap;border-bottom:1px solid var(--line);margin-bottom:8px}
+.tabs button{border:none;border-bottom:3px solid transparent;border-radius:0;background:none}.tabs button.on{border-bottom-color:var(--accent);font-weight:600}
+.tier{font-size:12px;color:var(--mute);margin:0 0 6px}.tier b{color:var(--ink)}
+.scroll{overflow-x:auto}table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
+td,th{padding:4px 6px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}th{font-weight:600;font-size:12px;color:var(--mute)}
+td.num{text-align:right;white-space:nowrap}tr.click{cursor:pointer}tr.sel{background:var(--chip)}
+.chip{display:inline-block;font-size:11px;padding:0 6px;border-radius:8px;background:var(--chip);white-space:nowrap;margin:1px}
+.prelim{color:var(--bad);font-weight:600}
+.warns div{color:var(--warn);background:var(--warn-bg);padding:3px 6px;margin:3px 0;border-radius:3px;font-size:12px}.err{color:var(--bad)}
+pre{white-space:pre-wrap;word-break:break-all;background:var(--chip);padding:6px;border-radius:4px;font-size:12px;margin:4px 0}
+.bar{height:10px;background:var(--chip);border-radius:5px;overflow:hidden;flex:1;min-width:80px}.bar>div{height:100%;width:0;background:var(--accent);transition:width .3s}
+.plot{width:100%;height:460px}.plot.small{height:260px}
+#out{min-width:560px}#unk{min-width:640px}#unk td:last-child{min-width:280px}select{max-width:100%}.chip{white-space:normal;word-break:break-all}
+@media (max-width:600px){.plot{height:380px}}
+.ctl{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:6px 0}.ctl label{font-size:12px;color:var(--mute)}
+.ctl input[type=range]{width:140px}.hidden{display:none}
+.md table{font-size:12px;display:block;overflow-x:auto}.md td,.md th{white-space:normal;min-width:60px}.md p,.md li{max-width:80em}
+.md details{margin:6px 0}.md summary{cursor:pointer;font-weight:600}
+</style>
+</head>
+<body>
+<header><h1>AlloyBot furnace model</h1>
+<div class="sub">Four tilted tungsten electrodes in argon above an alloy button on a water-cooled copper hearth. Set the inputs on the left; every number carries a unit and its source.</div></header>
+<div class="banner"><details><summary>Model status: outputs tagged <span class="prelim">preliminary</span> are being recomputed or corrected (read more)</summary><div id="status" class="md"></div></details></div>
+<main>
+<aside class="card" id="inputs">
+  <h2>Inputs</h2>
+  <div class="btns" id="presets"></div>
+  <div id="fields"></div>
+  <div class="warns" id="warns"></div>
+  <h3>Export</h3>
+  <div class="btns"><button id="copycmd" title="Copy the equivalent command line">Copy command</button><button id="xjson">JSON</button><button id="xcsv">CSV</button><button id="reset">Defaults</button></div>
+  <pre id="cmd"></pre>
+</aside>
+<section class="card">
+  <nav class="tabs" id="tabs"><button data-t="instant" class="on">1 · Instant estimates</button><button data-t="run">2 · 3-D run (minutes)</button><button data-t="pre">3 · Precomputed results</button><button data-t="docs">What was validated</button></nav>
+  <div id="t-instant">
+    <p class="tier"><b>Tier 1, instant.</b> Closed-form estimates (<i>formula</i>) and the steady drop heat balance (<i>reduced model</i>), recomputed on every change. The interval combines one-at-a-time changes of the unknown inputs to their low and high values (in quadrature); hover a row for its formula, click it for what drives the interval. <span id="wall"></span></p>
+    <div class="scroll"><table id="out"><thead><tr><th>Quantity</th><th class="num">Value</th><th class="num">Interval</th><th>Unit</th><th>Source</th></tr></thead><tbody></tbody></table></div>
+    <h3 id="tornado-title">Drivers of the interval</h3><div id="tornado" class="plot small"></div>
+    <h3>Unknown inputs behind the intervals</h3><div class="scroll"><table id="unk"><thead><tr><th>Input</th><th class="num">Nominal</th><th class="num">Low</th><th class="num">High</th><th>Unit</th><th>Source</th></tr></thead><tbody></tbody></table></div>
+  </div>
+  <div id="t-run" class="hidden">
+    <p class="tier"><b>Tier 2, minutes.</b> A coarse 3-D melt-pool run (enthalpy, melting, flow with Lorentz, Marangoni and buoyancy forces, tracer) with the inputs on the left, on this computer. Gaussian arc spots of the reduced model, no arc solve (a coarse arc run does not fit in minutes on a laptop). Results are cached: the same inputs load at once. Coarse grids are qualitative.</p>
+    <div class="ctl"><button class="primary" id="runbtn">Run 3-D</button><button id="cancel" disabled>Cancel</button><div class="bar"><div id="prog"></div></div><span id="runmsg"></span></div>
+    <pre id="runcmd" class="hidden"></pre>
+    <div id="v-run"></div>
+  </div>
+  <div id="t-pre" class="hidden">
+    <p class="tier"><b>Tier 3, precomputed.</b> Fields saved by the high-resolution arc (anode maps, temperature planes) and melt-pool (final 3-D state) runs in <code>results/</code>. Full 3-D arc fields stay on the office machine.</p>
+    <div class="ctl"><label for="case">Case</label><select id="case"></select></div>
+    <div id="v-pre"></div>
+  </div>
+  <div id="t-docs" class="hidden md"><p class="tier">Read from the results files when this page loads, so it matches the repository.</p><div id="docs"></div></div>
+</section>
+</main>
+<script>
+"use strict";
+const $=id=>document.getElementById(id), el=(t,a={},...c)=>{const e=document.createElement(t);for(const k in a)k==="class"?e.className=a[k]:k.startsWith("on")?e.addEventListener(k.slice(2),a[k]):e.setAttribute(k,a[k]);for(const x of c)e.append(x);return e};
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const fmt=v=>v==null||!isFinite(v)?"–":(v!==0&&(Math.abs(v)>=1e5||Math.abs(v)<1e-3))?v.toExponential(2):String(+v.toPrecision(3));
+const dark=()=>matchMedia("(prefers-color-scheme: dark)").matches;
+const base=()=>({paper_bgcolor:"rgba(0,0,0,0)",plot_bgcolor:"rgba(0,0,0,0)",font:{color:dark()?"#e8eaed":"#1d1d1f",size:12},margin:{l:56,r:16,t:30,b:44}});
+const CFG={responsive:true,displaylogo:false,modeBarButtonsToRemove:["sendDataToCloud"]};
+async function api(path,opt={}){const r=await fetch(path,{...opt,headers:opt.body?{"Content-Type":"application/json"}:{}});const j=await r.json();if(!r.ok)throw new Error(j.error||r.status);return j}
+function md(t){ // minimal markdown: headings, tables, bullets, paragraphs, bold, code
+  const inl=s=>esc(s).replace(/\*\*(.+?)\*\*/g,"<b>$1</b>").replace(/`([^`]+)`/g,"<code>$1</code>").replace(/\[([^\]]+)\]\([^)]*\)/g,"$1");
+  const out=[];let tbl=null,ul=null,para=[];
+  const flush=()=>{if(para.length)out.push("<p>"+inl(para.join(" "))+"</p>");para=[];if(tbl){out.push("<table>"+tbl.join("")+"</table>");tbl=null}if(ul){out.push("<ul>"+ul.join("")+"</ul>");ul=null}};
+  for(const l of t.split("\n")){
+    if(/^\|/.test(l)){if(/^\|[\s:|-]+\|$/.test(l))continue;if(!tbl){flush();tbl=[]}const c=l.replace(/^\||\|$/g,"").split("|");const tag=tbl.length?"td":"th";tbl.push("<tr>"+c.map(x=>`<${tag}>${inl(x.trim())}</${tag}>`).join("")+"</tr>");continue}
+    if(tbl)flush();
+    let m=l.match(/^(#{1,4})\s+(.*)/);if(m){flush();out.push(`<h${Math.min(+m[1].length+2,6)}>${inl(m[2])}</h${Math.min(+m[1].length+2,6)}>`);continue}
+    m=l.match(/^\s*[-*]\s+(.*)/);if(m){if(para.length){out.push("<p>"+inl(para.join(" "))+"</p>");para=[]}(ul=ul||[]).push("<li>"+inl(m[1])+"</li>");continue}
+    if(!l.trim()){flush();continue}if(ul&&/^\s+/.test(l)){ul[ul.length-1]=ul[ul.length-1].replace("</li>"," "+inl(l.trim())+"</li>");continue}
+    if(ul)flush();para.push(l)}
+  flush();return out.join("")}
+let META,P={},LAST=null,timer=null,JOB=null;
+const GROUPS=[["Electrodes",["I1","I2","I3","I4","period"]],["Geometry",["tilt","gap","r_tip","rod"]],["Button and hearth",["alloy","volume","h_contact","emissivity","pressure"]],["3-D run",["t_melt","n"]]];
+const logk=k=>k==="h_contact";
+function field(k){
+  const m=META.params[k],[lo,hi]=m.hard,step=k==="n"||k.startsWith("I")?1:+((hi-lo)/400).toPrecision(1);
+  const num=el("input",{type:"number",min:lo,max:hi,step:"any",id:"n-"+k,"aria-label":m.label});
+  const sl=el("input",{type:"range",min:logk(k)?Math.log10(lo):lo,max:logk(k)?Math.log10(hi):hi,step:logk(k)?0.01:step,id:"s-"+k,"aria-label":m.label+" slider"});
+  const row=el("div",{class:"inp",id:"r-"+k},el("div",{class:"top"},el("label",{for:"n-"+k,title:m.source},m.label),el("span",{class:"badge b-"+m.status.replace(" ","."),title:m.source},m.status)),
+    el("div",{class:"row"},sl,num,el("span",{class:"unit"},m.unit)),el("div",{class:"range",id:"v-"+k,title:m.source},`validated ${fmt(m.valid[0])}–${fmt(m.valid[1])} ${m.unit}`));
+  sl.addEventListener("input",()=>set(k,logk(k)?+(10**sl.value).toPrecision(3):+sl.value));
+  num.addEventListener("change",()=>{const v=parseFloat(num.value);if(isFinite(v))set(k,v);else show(k)});
+  return row}
+function show(k){const v=P[k],m=META.params[k];$("n-"+k).value=v;$("s-"+k).value=logk(k)?Math.log10(v):v;$("r-"+k).classList.toggle("out",v<m.valid[0]||v>m.valid[1])}
+function set(k,v,quiet){const [lo,hi]=META.params[k].hard;P[k]=Math.min(hi,Math.max(lo,k==="n"?Math.round(v):v));show(k);if(!quiet)schedule()}
+function schedule(){clearTimeout(timer);timer=setTimeout(update,150)}
+async function update(){
+  $("wall").textContent="computing…";
+  try{LAST=await api("/api/instant",{method:"POST",body:JSON.stringify(P)});renderOut()}
+  catch(e){$("warns").replaceChildren(el("div",{class:"err"},"Not computed: "+e.message));$("wall").textContent=""}}
+let SEL="T_peak";
+function renderOut(){
+  const tb=$("out").tBodies[0];tb.replaceChildren();
+  for(const o of LAST.outputs){
+    const tip=`${o.formula}\nInterval from: ${o.drivers.length?o.drivers.map(([n,d])=>`${META.unknown[n].label} (±${fmt(d)} ${o.unit})`).join(", "):"none of the unknown inputs"}`;
+    const tr=el("tr",{class:"click"+(o.key===SEL?" sel":""),title:tip,onclick:()=>{SEL=o.key;renderOut()}},el("td",{},o.label),el("td",{class:"num"},fmt(o.value)),
+      el("td",{class:"num"},`${fmt(o.lo)} – ${fmt(o.hi)}`),el("td",{},o.unit),el("td",{},el("span",{class:"chip"},o.provenance),o.preliminary?el("span",{class:"chip prelim"},"preliminary"):""));
+    tb.append(tr)}
+  $("warns").replaceChildren(...LAST.warnings.map(w=>el("div",{},"⚠ "+w)));
+  $("cmd").textContent=LAST.command;$("wall").textContent=`(${LAST.wall_ms.toFixed(0)} ms on the server)`;
+  const o=LAST.outputs.find(x=>x.key===SEL),d=[...o.drivers].reverse();
+  $("tornado-title").textContent=`Drivers of the interval: ${o.label} (${o.unit})`;
+  Plotly.react("tornado",[{type:"bar",orientation:"h",x:d.map(x=>x[1]),y:d.map(x=>META.unknown[x[0]].label),marker:{color:"#b4451f"},hovertemplate:"%{y}: ±%{x:.3g} "+o.unit+"<extra></extra>"}],
+    {...base(),margin:{l:20,r:16,t:10,b:40},xaxis:{title:{text:`largest change (${o.unit})`},rangemode:"tozero"},yaxis:{automargin:true}},CFG)}
+function download(name,text,type){const a=el("a",{href:URL.createObjectURL(new Blob([text],{type})),download:name});document.body.append(a);a.click();a.remove()}
+function exportJSON(){download("alloybot_twin.json",JSON.stringify({inputs:P,warnings:LAST?.warnings,outputs:LAST?.outputs,command:LAST?.command,exported:new Date().toISOString()},null,1),"application/json")}
+function exportCSV(){const r=[["kind","name","value","low","high","unit","provenance","preliminary"]];
+  for(const k in META.params)r.push(["input",k,P[k],"","",META.params[k].unit,META.params[k].status,""]);r.push(["input","alloy",P.alloy,"","","","",""]);
+  for(const o of LAST?.outputs||[])r.push(["output",o.key,o.value,o.lo,o.hi,o.unit,o.provenance,o.preliminary]);
+  download("alloybot_twin.csv",r.map(x=>x.map(v=>/[",\n]/.test(String(v))?`"${String(v).replace(/"/g,'""')}"`:v).join(",")).join("\n"),"text/csv")}
+function copy(text,btn){const done=()=>{const t=btn.textContent;btn.textContent="Copied";setTimeout(()=>btn.textContent=t,1200)};
+  (navigator.clipboard?navigator.clipboard.writeText(text).then(done):Promise.reject()).catch(()=>{const r=document.createRange();r.selectNodeContents($("cmd"));getSelection().removeAllRanges();getSelection().addRange(r)})}
+// ------------------------------------------------------------ field viewer (tiers 2 and 3)
+const FIELDS={T:["temperature","K","Blackbody"],f:["liquid fraction","1","Cividis"],u:["flow speed","m/s","Viridis"],c:["tracer concentration","1","YlGnBu"]};
+const CAM={iso:{eye:{x:1.5,y:-1.5,z:1.1}},top:{eye:{x:0,y:0,z:2.4},up:{x:0,y:1,z:0}},side:{eye:{x:0,y:-2.4,z:0.25}}};
+function viewer(host){
+  host.replaceChildren();const V={host,D:null,fi:0,play:null};
+  const sel=(id,opts)=>el("select",{id},...opts.map(([v,t])=>el("option",{value:v},t)));
+  V.head=el("div",{class:"ctl"});V.view=sel("",[]);V.field=sel("",[]);V.axis=sel("",[["z","horizontal cut (z)"],["x","vertical cut (x)"],["y","vertical cut (y)"]]);
+  V.pos=el("input",{type:"range",min:0,max:1,step:1,"aria-label":"cut position"});V.time=el("input",{type:"range",min:0,max:0,step:1,value:0,"aria-label":"time"});
+  V.tl=el("span");V.pl=el("button",{},"Play");V.trow=el("div",{class:"ctl"});V.cams=el("span",{class:"btns"},...Object.keys(CAM).map(c=>el("button",{onclick:()=>Plotly.relayout(V.plot,{"scene.camera":CAM[c]})},c)));
+  V.png=el("button",{onclick:()=>Plotly.downloadImage(V.plot,{format:"png",filename:"alloybot_view",width:1200,height:800})},"PNG");
+  V.plot=el("div",{class:"plot"});V.hist=el("div",{class:"plot small"});V.sc=el("div",{class:"scroll"});
+  const lab=(t,x)=>el("label",{},t," ",x);
+  host.append(V.head,el("div",{class:"ctl"},lab("View",V.view),lab("Field",V.field),V.axis,lab("Cut",V.pos),V.cams,V.png),V.trow,V.plot,V.sc,V.hist);
+  for(const c of [V.view,V.field,V.axis])c.addEventListener("change",()=>{if(c!==V.field)V.setPos();draw(V)});
+  V.pos.addEventListener("input",()=>draw(V));V.time.addEventListener("input",()=>{V.fi=+V.time.value;draw(V)});
+  V.pl.addEventListener("click",()=>{if(V.play){clearInterval(V.play);V.play=null;V.pl.textContent="Play";return}V.pl.textContent="Pause";
+    V.play=setInterval(()=>{V.fi=(V.fi+1)%V.D.frames.length;V.time.value=V.fi;draw(V)},500)});
+  V.setPos=()=>{const D=V.D;if(!D)return;const n=D.kind==="arc"?1:{x:D.shape[0],y:D.shape[1],z:D.shape[2]}[V.axis.value];V.pos.max=n-1;V.pos.value=V.axis.value==="z"?n-1:Math.floor(n/2)};
+  V.set=D=>{if(V.play)V.pl.click();V.D=D;V.fi=(D.frames?.length||1)-1;
+    const opts=D.kind==="pool"?[[["3d","3-D melt front and surface"],["cut","cut plane"],["flow","3-D flow (cones)"]],Object.entries(FIELDS).map(([k,v])=>[k,`${v[0]} (${v[1]})`])]
+      :[[["map","anode map"],["map3d","anode map, 3-D"],["plane","temperature plane"]],Object.entries(D.maps).map(([k,v])=>[k,`${v.label} (${v.unit})`])];
+    V.view.replaceChildren(...opts[0].map(([v,t])=>el("option",{value:v},t)));V.field.replaceChildren(...opts[1].map(([v,t])=>el("option",{value:v},t)));
+    V.trow.replaceChildren(lab("Time",V.time),V.tl,V.pl);V.time.max=(D.frames?.length||1)-1;V.time.value=V.fi;V.trow.style.display=D.frames?.length>1?"":"none";
+    V.head.replaceChildren(el("span",{class:"chip"},D.source),el("span",{class:"chip prelim",title:D.kind==="arc"?"pressures and speeds of filament-rod runs are upper bounds; voltage 20-27 % low against Hsu":"hot-spot temperatures and Al loss are being corrected"},"preliminary"));
+    V.sc.replaceChildren(el("table",{},...Object.entries(D.scalars).filter(([k,v])=>v!=null).map(([k,v])=>el("tr",{},el("td",{},k),el("td",{class:"num"},typeof v==="number"?fmt(v):v)))));
+    V.setPos();draw(V);history(V)};
+  return V}
+function grid(D){if(D._g)return D._g;const [nx,ny,nz]=D.shape,X=[],Y=[],Z=[],M=[];
+  for(let i=0;i<nx;i++)for(let j=0;j<ny;j++)for(let k=0;k<nz;k++){X.push(D.x[i]);Y.push(D.y[j]);Z.push(D.z[k]);M.push(D.x[i]**2+D.y[j]**2<=D.R*D.R)}
+  return D._g={X,Y,Z,M}}
+function range(D,f){if(D["_r"+f])return D["_r"+f];const g=grid(D);let lo=Infinity,hi=-Infinity;for(const F of D.frames)F[f].forEach((v,i)=>{if(g.M[i]){lo=Math.min(lo,v);hi=Math.max(hi,v)}});return D["_r"+f]=[lo,hi===lo?lo+1:hi]}
+function draw(V){const D=V.D;if(!D)return;const show=(e,on)=>e.style.display=on?"":"none";
+  show(V.axis,D.kind==="pool"&&V.view.value==="cut");show(V.pos.parentNode,D.kind==="pool"&&V.view.value==="cut");show(V.cams,["3d","flow","map3d"].includes(V.view.value));
+  show(V.field.parentNode,V.view.value!=="plane");
+  return D.kind==="pool"?drawPool(V):drawArc(V)}
+function drawPool(V){
+  const D=V.D,F=D.frames[V.fi],[nx,ny,nz]=D.shape,g=grid(D),f=V.field.value,[name,unit,cs]=FIELDS[f],[cmin,cmax]=range(D,f),id=(i,j,k)=>(i*ny+j)*nz+k;
+  V.tl.textContent=`t = ${fmt(F.t)} s (frame ${V.fi+1} of ${D.frames.length})`;
+  const scene={aspectmode:"data",xaxis:{title:{text:"x (mm)"}},yaxis:{title:{text:"y (mm)"}},zaxis:{title:{text:"z (mm)"}},camera:CAM.iso};
+  const front=op=>({type:"isosurface",x:g.X,y:g.Y,z:g.Z,value:F.f,isomin:0.5,isomax:0.5,surface:{count:1},caps:{x:{show:false},y:{show:false},z:{show:false}},
+    colorscale:[[0,"#d9603b"],[1,"#d9603b"]],showscale:false,opacity:op,name:"melt front",hovertemplate:"melt front (liquid fraction 0.5)<extra></extra>"});
+  const t=Array.from({length:65},(_,i)=>2*Math.PI*i/64),rim={type:"scatter3d",mode:"lines",x:t.map(a=>D.R*Math.cos(a)),y:t.map(a=>D.R*Math.sin(a)),z:t.map(()=>0),line:{color:"#888",width:3},name:"hearth contact",hoverinfo:"skip"};
+  let data,layout={...base(),uirevision:"keep",showlegend:false,title:{text:`${name} (${unit}) · melt front at liquid fraction 0.5`,font:{size:13}}};
+  if(V.view.value==="cut"){const ax=V.axis.value,p=+V.pos.value,inR=(a,b)=>a*a+b*b<=D.R*D.R;let x,y,z=[],fz=[],xl,yl;
+    if(ax==="z"){x=D.x;y=D.y;xl="x (mm)";yl="y (mm)";for(let j=0;j<ny;j++){z.push(D.x.map((xx,i)=>inR(xx,D.y[j])?F[f][id(i,j,p)]:null));fz.push(D.x.map((_,i)=>F.f[id(i,j,p)]))}}
+    else{x=ax==="x"?D.y:D.x;y=D.z;xl=(ax==="x"?"y":"x")+" (mm)";yl="z (mm)";const c=ax==="x"?D.x[p]:D.y[p];
+      for(let k=0;k<nz;k++){z.push(x.map((a,m)=>inR(a,c)?F[f][ax==="x"?id(p,m,k):id(m,p,k)]:null));fz.push(x.map((a,m)=>F.f[ax==="x"?id(p,m,k):id(m,p,k)]))}}
+    const where=ax==="z"?`z = ${fmt(D.z[p])} mm`:`${ax} = ${fmt((ax==="x"?D.x:D.y)[p])} mm`;
+    data=[{type:"heatmap",x,y,z,colorscale:cs,zmin:cmin,zmax:cmax,colorbar:{title:{text:unit}},hovertemplate:`${xl.split(" ")[0]} %{x} mm, ${yl.split(" ")[0]} %{y} mm: %{z:.4g} ${unit}<extra></extra>`},
+      {type:"contour",x,y,z:fz,contours:{start:0.5,end:0.5,size:1,coloring:"none"},line:{color:"#fff",width:2,dash:"dot"},showscale:false,hoverinfo:"skip"}];
+    layout={...layout,title:{text:`${name} (${unit}), ${where}`,font:{size:13}},xaxis:{title:{text:xl},constrain:"domain",zeroline:false},yaxis:{title:{text:yl},scaleanchor:"x",zeroline:false}}}
+  else if(V.view.value==="flow"){const cx=[],cy=[],cz=[],u=[],v=[],w=[],s=Math.max(1,Math.round(nx/12));
+    for(let i=0;i<nx;i+=s)for(let j=0;j<ny;j+=s)for(let k=nz-1;k>=0;k-=s){const n=id(i,j,k);if(F.f[n]>0.5&&g.M[n]){cx.push(g.X[n]);cy.push(g.Y[n]);cz.push(g.Z[n]);u.push(F.U[0][n]);v.push(F.U[1][n]);w.push(F.U[2][n])}}
+    data=[front(0.25),rim,cx.length?{type:"cone",x:cx,y:cy,z:cz,u,v,w,sizemode:"scaled",sizeref:1.2,anchor:"tail",colorscale:"Viridis",colorbar:{title:{text:"m/s"}},hovertemplate:"%{norm:.3g} m/s<extra></extra>"}:{type:"scatter3d",x:[0],y:[0],z:[0],mode:"text",text:["no liquid yet"]}];
+    layout={...layout,scene,title:{text:"flow in the liquid (m/s)",font:{size:13}}}}
+  else{const top=[],k=nz-1;for(let j=0;j<ny;j++)top.push(D.x.map((xx,i)=>g.M[id(i,j,k)]?F[f][id(i,j,k)]:null));
+    data=[front(0.6),rim,{type:"surface",x:D.x,y:D.y,z:top.map(r=>r.map(c=>c==null?null:D.z[k])),surfacecolor:top.map(r=>r.map(c=>c==null?cmin:c)),colorscale:cs,cmin,cmax,cauto:false,opacity:0.85,colorbar:{title:{text:unit}},hovertemplate:`top cell: %{surfacecolor:.4g} ${unit}<extra></extra>`}];
+    layout={...layout,scene,title:{text:`top: ${name} (${unit}); orange: melt front`,font:{size:13}}}}
+  Plotly.react(V.plot,data,layout,CFG)}
+function drawArc(V){const D=V.D,view=V.view.value;V.tl.textContent="";let data,layout={...base(),uirevision:"keep"};
+  if(view==="plane"){const P2=D.planes[V.field.value]||D.planes.T_y0,diag=P2===D.planes.T_diag,x=diag?D.x.map(a=>a*Math.SQRT2):D.x,nz=D.z.length;
+    const z=D.z.map((_,k)=>x.map((_,i)=>P2.data[i*nz+k]));
+    data=[{type:"heatmap",x,y:D.z,z,colorscale:"Blackbody",colorbar:{title:{text:P2.unit}},hovertemplate:"%{z:.3g} "+P2.unit+"<extra></extra>"}];
+    layout={...layout,title:{text:`${P2.label} (${P2.unit})`,font:{size:13}},xaxis:{title:{text:diag?"distance along the diagonal (mm)":"x (mm)"},constrain:"domain",zeroline:false},yaxis:{title:{text:"z above the anode (mm)"},scaleanchor:"x",zeroline:false}}}
+  else{const m=D.maps[V.field.value],z=D.y.map((_,j)=>D.x.map((_,i)=>m.data[i*D.ny+j]));
+    data=[view==="map"?{type:"heatmap",x:D.x,y:D.y,z,colorscale:"Hot",reversescale:true,colorbar:{title:{text:m.unit}},hovertemplate:"%{z:.3g} "+m.unit+"<extra></extra>"}
+      :{type:"surface",x:D.x,y:D.y,z,colorscale:"Hot",reversescale:true,colorbar:{title:{text:m.unit}}}];
+    layout={...layout,title:{text:`${m.label} (${m.unit})`,font:{size:13}},xaxis:{title:{text:"x (mm)"},constrain:"domain",zeroline:false},yaxis:{title:{text:"y (mm)"},scaleanchor:"x",zeroline:false},
+      scene:{xaxis:{title:{text:"x (mm)"}},yaxis:{title:{text:"y (mm)"}},zaxis:{title:{text:m.unit}},camera:CAM.iso}}}
+  Plotly.react(V.plot,data,layout,CFG)}
+function history(V){const h=V.D.history||[];if(!h.length){V.hist.style.display="none";return}V.hist.style.display="";
+  const pick=k=>h.filter(r=>r[k]!=null),tr=[];const a=pick("melt_fraction"),b=pick("T_max"),c=pick("cov");
+  if(a.length)tr.push({x:a.map(r=>r.t),y:a.map(r=>100*r.melt_fraction),name:"melt fraction (%)",line:{color:"#d9603b"}});
+  if(c.length)tr.push({x:c.map(r=>r.t),y:c.map(r=>100*r.cov),name:"tracer variation coefficient (%)",line:{color:"#3f8fb4",dash:"dot"}});
+  if(b.length)tr.push({x:b.map(r=>r.t),y:b.map(r=>r.T_max),name:"T max (K)",yaxis:"y2",line:{color:"#888"}});
+  Plotly.react(V.hist,tr.map(t=>({type:"scatter",mode:"lines",...t})),{...base(),margin:{l:56,r:60,t:10,b:90},legend:{orientation:"h",y:-0.3},
+    xaxis:{title:{text:"time (s)"}},yaxis:{title:{text:"%"},rangemode:"tozero"},yaxis2:{title:{text:"K"},overlaying:"y",side:"right"}},CFG)}
+// ------------------------------------------------------------ tier 2 jobs
+const VR={},VP={};
+async function run(){$("runbtn").disabled=true;$("runmsg").textContent="starting…";
+  try{const r=await api("/api/jobs",{method:"POST",body:JSON.stringify(P)});JOB=r.id;$("runcmd").textContent=r.command;$("runcmd").classList.remove("hidden");poll()}
+  catch(e){$("runmsg").textContent="Not started: "+e.message;$("runbtn").disabled=false}}
+async function poll(){if(!JOB)return;let s;try{s=await api("/api/jobs/"+JOB)}catch(e){$("runmsg").textContent=e.message;return done()}
+  $("prog").style.width=(100*s.progress).toFixed(0)+"%";$("cancel").disabled=s.state!=="running";
+  if(s.state==="running"){const d=s.detail||{};$("runmsg").textContent=d.t!=null?`t = ${fmt(d.t)} s of ${fmt(P.t_melt)} s · melt ${fmt(100*d.melt_fraction)} % · wall ${fmt(d.wall_s)} s`:"compiling…";return setTimeout(poll,1500)}
+  if(s.state==="done"){$("runmsg").textContent="done; loading fields…";const R=await api(`/api/jobs/${JOB}/result`);VR.v=VR.v||viewer($("v-run"));VR.v.set(R);$("runmsg").textContent=`done (${R.scalars["wall time (s)"].toFixed(0)} s wall, cached)`}
+  else $("runmsg").textContent=s.state+(s.log?": "+s.log.split("\n").filter(Boolean).slice(-2).join(" "):"");done()}
+function done(){$("runbtn").disabled=false;$("cancel").disabled=true}
+async function cancel(){if(!JOB)return;await api("/api/jobs/"+JOB,{method:"DELETE"});$("runmsg").textContent="cancelled";$("prog").style.width="0";JOB=null;done()}
+async function loadCase(){VP.v=VP.v||viewer($("v-pre"));try{VP.v.set(await api("/api/case?name="+encodeURIComponent($("case").value)))}catch(e){$("v-pre").prepend(el("div",{class:"err"},e.message))}}
+// ------------------------------------------------------------ start
+async function init(){
+  META=await api("/api/meta");
+  $("status").innerHTML=md(META.status);
+  for(const [g,ks] of GROUPS){$("fields").append(el("h3",{},g));for(const k of ks){
+    if(k==="alloy"){$("fields").append(el("div",{class:"inp"},el("div",{class:"top"},el("label",{for:"alloy"},"Alloy"),el("span",{class:"badge b-published"},"published")),
+      el("select",{id:"alloy",onchange:e=>{P.alloy=e.target.value;schedule()}},...META.alloys.map(a=>el("option",{value:a},a)))));continue}
+    $("fields").append(field(k))}}
+  for(const [n,c] of Object.entries(META.presets))$("presets").append(el("button",{onclick:()=>{c.forEach((v,i)=>set("I"+(i+1),v,true));set("period",n.includes("stepped")?1:0)}},n));
+  const reset=()=>{for(const k in META.params)set(k,META.params[k].default,true);P.alloy=META.alloys[0];$("alloy").value=P.alloy;schedule()};reset();
+  $("unk").tBodies[0].append(...Object.values(META.unknown).map(u=>el("tr",{},el("td",{},u.label),el("td",{class:"num"},fmt(u.nominal)),el("td",{class:"num"},fmt(u.lo)),el("td",{class:"num"},fmt(u.hi)),el("td",{},u.unit),el("td",{},u.source))));
+  $("case").append(...META.cases.map(c=>el("option",{value:c},c)));$("case").value=META.cases.find(c=>c.includes("f34_prescribed_h10000_n32"))||META.cases[0];
+  $("case").addEventListener("change",loadCase);$("reset").addEventListener("click",reset);
+  $("copycmd").addEventListener("click",e=>copy($("cmd").textContent,e.target));$("xjson").addEventListener("click",exportJSON);$("xcsv").addEventListener("click",exportCSV);
+  $("runbtn").addEventListener("click",run);$("cancel").addEventListener("click",cancel);
+  document.querySelectorAll("#tabs button").forEach(b=>b.addEventListener("click",()=>{document.querySelectorAll("#tabs button").forEach(x=>x.classList.toggle("on",x===b));
+    for(const t of ["instant","run","pre","docs"])$("t-"+t).classList.toggle("hidden",t!==b.dataset.t);
+    if(b.dataset.t==="pre"&&!VP.v)loadCase();if(b.dataset.t==="docs"&&!$("docs").childElementCount)api("/api/docs").then(ds=>$("docs").replaceChildren(...ds.map((d,i)=>{const x=el("details",i?{}:{open:""},el("summary",{},d.name));x.insertAdjacentHTML("beforeend",md(d.text));return x})));
+    window.dispatchEvent(new Event("resize"))}))}
+init().catch(e=>document.body.prepend(el("div",{class:"banner err"},"Could not load the page data: "+e.message)));
+</script>
+</body>
+</html>
