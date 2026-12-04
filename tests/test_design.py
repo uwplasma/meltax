@@ -1,0 +1,69 @@
+"""Checks of the reduced design model (alloybot/design.py). One compiled configuration (40 s, 16 cells) keeps this under a minute."""
+import jax
+import jax.numpy as jnp
+import numpy as np
+
+from alloybot import design as D
+from alloybot import pool as P
+from alloybot import theory
+
+KW = dict(t_on=30.0, t_end=40.0, n=16)
+NOM = {k: jnp.asarray(v) for k, v in D.NOMINAL.items()}
+GEO = (9.5e-3, 12e-3)
+
+
+def run(p=None, currents=(115.0,) * 4, geometry=GEO, **kw):
+    return {k: float(v) for k, v in D.predict(dict(NOM, **(p or {})), currents=currents, geometry=geometry, **{**KW, **kw}).items()}
+
+
+def test_theory_formulas_are_reused_unchanged():
+    args = (460.0, 4, 2e-3, 2.5e-3, 4127.0)
+    assert np.isclose(float(D.TH.lorentz_speed_ring(*args)), theory.lorentz_speed_ring(*args), rtol=1e-12)
+    assert np.isclose(float(D.TH.marangoni_speed(-1.9e-4, 1e8, 4e-3, 30.0, 1e-6, 8e-6)), theory.marangoni_speed(-1.9e-4, 1e8, 4e-3, 30.0, 1e-6, 8e-6), rtol=1e-12)
+
+
+def test_captured_fraction_matches_pool():
+    for R, rf, s in ((9.5e-3, 2.5e-3, 2.5e-3), (4e-3, 2.5e-3, 2.5e-3), (2e-3, 3e-3, 1e-3)):
+        assert abs(float(D.captured(R, rf, s)) - P.captured_fraction(R, rf, s)) < 2e-3
+
+
+def test_zero_current_and_single_electrode():
+    a = D.arc(jnp.array([0.0, 115.0, 115.0, 115.0]), NOM, 9.5e-3)
+    b = D.arc(jnp.array([115.0] * 4), NOM, 9.5e-3)
+    assert float(a["Q"][0]) == 0.0 and np.isclose(float(a["landed"]), 0.75 * float(b["landed"]), rtol=1e-9)
+    one, four = run(currents=(460.0, 0.0, 0.0, 0.0)), run()  # a single electrode carrying all the current
+    assert all(np.isfinite(v) for v in one.values())
+    assert one["q_peak"] > 3 * four["q_peak"] and one["T_spot"] >= four["T_spot"] - 1.0  # one spot: same heat, higher peak flux
+    assert one["T_spot"] <= float(D.t_boil(101325.0)) + 1.0  # spots pinned at the boiling point
+    off = run(currents=(0.0,) * 4)
+    assert off["melt_max"] < 1e-6 and off["P_hearth"] < 1e-6
+
+
+def test_energy_is_conserved():
+    p = dict(NOM, h=jnp.asarray(1e4))
+    a = D.arc((115.0,) * 4, p, GEO[0])
+    H = dict(zip(D.KEYS, np.asarray(D.column(*GEO, a["landed"], a["q_peak"], 4, D.spread_fit()["s1"], 30.0, p, t_end=40.0, n=16)).T))
+    dt = np.diff(np.r_[0.0, H["t"]])
+    net = float(a["landed"]) * H["on"] - H["P_rad"] - H["P_evap"] - H["P_hearth"] - H["P_side"]
+    E0 = D.V["rho"] * np.pi * GEO[0] ** 2 * GEO[1] * float(D.enthalpy(300.0))
+    assert abs(H["energy"][-1] - E0 - np.sum(net * dt)) < 2e-3 * np.sum(float(a["landed"]) * H["on"] * dt)
+    assert H["residual"].max() < 1.0  # kelvin left in the Newton residual
+
+
+def test_contact_conductance_at_both_prior_limits():
+    lo, hi = run(dict(h=jnp.asarray(1e3))), run(dict(h=jnp.asarray(1e5)))
+    assert lo["melt_max"] > 0.99 and lo["skull"] < 1e-4 and lo["superheat"] > hi["superheat"]
+    assert hi["melt"] < lo["melt"] and hi["skull"] > 5e-4 and hi["P_hearth"] > lo["P_hearth"]
+    assert lo["T_cool10"] > hi["T_cool10"]  # the cooling curve after arc-off measures h
+
+
+def test_button_smaller_than_the_arc_footprint():
+    small = run(geometry=(3e-3, 12e-3))
+    assert small["capture"] < 0.6 and small["landed"] < 0.6 * small["P_anode"] and np.isfinite(small["T_spot"])
+
+
+def test_gradient_matches_central_difference():
+    f = lambda lh: D.predict(dict(NOM, h=jnp.exp(lh)), geometry=(25e-3, 12.7e-3), **KW)["melt"]
+    x, eps = jnp.log(3e3), 0.05
+    fd = (f(x + eps) - f(x - eps)) / (2 * eps)
+    assert abs(float(jax.grad(f)(x)) - float(fd)) < 0.05 * abs(float(fd)) + 1e-4

@@ -1,0 +1,342 @@
+"""Reduced model of an AlloyBot button for design studies: milliseconds per evaluation, differentiable in every input.
+
+Pieces, each taken from the rest of the package rather than rewritten:
+- anode heat and voltage per electrode: a two-parameter fit to the arc-model runs in results/arc (``arc_fit``), and the
+  radial spread of the anode heat fitted to the 4 x 115 A anode map (``spread_fit``);
+- button shape: the Young-Laplace drop of ``pool.sessile_drop`` (150 degree contact angle), tabulated once;
+- properties, evaporation and boiling: ``metal.P``, ``metal.evaporation``, ``metal.VAPOUR``;
+- flow estimates: the closed forms of ``theory`` (Marangoni speed and superheat, merged-spot Lorentz speed, mixing time),
+  evaluated with jax.numpy.
+The heat balance is that of ``pool.heat_balance`` (top flux minus radiation and evaporation, side radiation, a well-mixed
+liquid, a solid skull and the contact conductance), made transient on a 1-D column in height with an enthalpy method
+and implicit steps; ``pool.heat_balance`` itself has Python branches and a bisection and cannot be traced, so the test
+suite checks that the column reaches its steady answer. Liquid convection enters as a conductivity multiplier ``NU``
+fitted to one 3-D pool run (furnace_edge_base_n24) and checked against the others (results/design/validation.md).
+Regenerate everything with ``python scripts/design_study.py``.
+"""
+import inspect
+import json
+import types
+from functools import lru_cache, partial
+from pathlib import Path
+
+import jax
+import jax.numpy as jnp
+import numpy as np
+from jax.lax.linalg import tridiagonal_solve
+from jax.scipy.special import i0e, ndtr
+
+from . import metal as M
+from . import theory
+
+jax.config.update("jax_enable_x64", True)
+RES = Path(__file__).parent.parent / "results"
+
+_g = dict(vars(theory), np=jnp)  # theory's one-line formulas with jax.numpy, so they trace and differentiate
+for _k, _f in list(_g.items()):
+    if inspect.isfunction(_f) and _f.__module__ == theory.__name__:
+        _g[_k] = types.FunctionType(_f.__code__, _g, _k, _f.__defaults__)
+TH = types.SimpleNamespace(**{k: f for k, f in _g.items() if inspect.isfunction(f)})
+
+V = M.V
+NEWTON = 6  # Newton sweeps per implicit step; the residual left, in kelvin, is the 'residual' column of the history
+NU_FILE = RES / "design" / "nu.json"  # liquid conductivity multiplier standing in for convection, fitted by scripts/design_study.py
+NU = json.loads(NU_FILE.read_text())["nu"] if NU_FILE.exists() else 4.0
+DROP_VOLUMES = np.array([0.5, 1.0, 2.0, 3.4, 5.0, 7.0, 10.0, 14.0, 20.0, 25.0, 35.0, 50.0]) * 1e-6
+
+# ---------------------------------------------------------------- unknown inputs and their priors
+# name: (low, high, kind, source). kind "log" is log-uniform, "lin" uniform. Each enters through a standard normal z
+# (Gaussian copula) so the Fisher analysis works in z.
+PRIOR = {
+    "h": (1e3, 1e5, "log", "contact conductance W/m2K: 1e4-1e5 liquid on metal, 1e3-1e4 after solid contact, Wang & Matthys OSTI 462604 [abstract]"),
+    "qa": (0.85, 1.15, "lin", "anode heat per ampere relative to the arc-model fit: prescribed vs thermionic cathode differ by 10 %, fit residual 4 % (results/design/arc_fit.md)"),
+    "eta": (0.62, 0.92, "lin", "anode share of the electrical power: 0.77 +- 0.07 GTA calorimetry review, Stenbacka 2013; 0.8-0.9 to water-cooled Cu, Wilkinson & Milner 1960"),
+    "emissivity": (0.25, 0.39, "lin", "liquid emissivity: not measured (Mohr 2020 figure only); ~0.3 on main; 0.39 is the solid value of Cezairliyan et al. 1977, used for the solid (metal.V)"),
+    "tilt": (25.0, 45.0, "lin", "electrode angle from vertical, deg: 35 from the AlloyBot photographs [estimate]"),
+    "gap": (3e-3, 8e-3, "lin", "tip height above the melt, m [assumed]"),
+    "r_tip": (4e-3, 8e-3, "lin", "radius of the tip circle, m: 6 mm from the photographs [estimate]"),
+    "pressure": (0.5e5, 1.05e5, "lin", "argon pressure, Pa [assumed: arc melters back-fill to 0.5-1 bar]"),
+    "film": (0.3e-3, 3e-3, "log", "argon diffusion film over the melt, m [assumed, order of magnitude; metal.evaporation]"),
+    "spot": (1.0, 1.7, "lin", "surface excess under a spot over the estimate (q/k) sqrt(alpha a/u_M): 1.2-1.7 in the 3-D runs (results/pool/README.md)"),
+    "chi": (0.3, 0.8, "lin", "share of the non-anode arc power that reaches the electrode cooling water [assumed]"),
+}
+NAMES = tuple(PRIOR)
+NOMINAL = dict(h=7e3, qa=1.0, eta=0.77, emissivity=V.get("emissivity_liquid", 0.30), tilt=35.0, gap=5e-3, r_tip=6e-3, pressure=101325.0, film=1e-3, spot=1.45, chi=0.55)
+
+
+def from_unit(u):
+    """Parameters from uniform variates u in [0, 1]^d (dict of arrays)."""
+    out = {}
+    for i, (k, (lo, hi, kind, _)) in enumerate(PRIOR.items()):
+        out[k] = lo * (hi / lo) ** u[..., i] if kind == "log" else lo + (hi - lo) * u[..., i]
+    return out
+
+
+def from_z(z):
+    """Parameters from standard normals z (the copula used for gradients and the Fisher matrix)."""
+    return from_unit(jnp.clip(ndtr(z), 1e-12, 1 - 1e-12))
+
+
+# ---------------------------------------------------------------- arc calibration
+def arc_dir():
+    """Where the furnace arc runs are read from: results/arc or results/arc/perlmutter once the post-fix 4 x 115 A runs land
+    there, until then results/arc/superseded (pre-fix: enthalpy without ionisation, filament rod field)."""
+    for d in (RES / "arc", RES / "arc" / "perlmutter", RES / "arc" / "superseded"):
+        if list(d.glob("alloybot_4x115_*um.npz")):
+            return d
+    raise FileNotFoundError("no alloybot_4x115 arc map under results/arc")
+
+
+def _arc_rows():
+    """(per-electrode currents, anode heat W, voltage, label) of the arc runs in ``arc_dir()``."""
+    rows = []
+    for f in sorted(arc_dir().glob("*.json")):
+        if not f.stem.startswith(("alloybot_4x115_", "alloybot_stir_", "single", "pair")) or "phase0" in f.stem or "140um" in f.stem:
+            continue
+        s = json.loads(f.read_text())["scalars"]
+        I = [e["current"] for e in s.get("electrodes", [])] or [s["current_anode"]]
+        rows.append((I, s["anode_power_electron"] + s["anode_power_conduction"] + s["anode_power_radiation"], s["volts"], f.stem))
+    return rows
+
+
+@lru_cache(maxsize=1)
+def arc_fit():
+    """Anode heat per ampere of one electrode, q(I) = q115 (I/115 A)^b (gap/5 mm)^g, least squares in the logarithm over
+    the current arc runs (multi-electrode runs enter through their totals); g from the earlier 4 x 115 A runs at gaps of
+    3, 5 and 8 mm (results/arc/earlier). The arc model's voltage is not used: it is 20-27 % below Hsu et al.'s."""
+    from scipy.optimize import least_squares
+
+    rows = _arc_rows()
+    res = lambda p: [np.log(sum(i * np.exp(p[0]) * (i / 115.0) ** p[1] for i in I) / Q) for I, Q, _, _ in rows]
+    q = least_squares(res, [np.log(11.0), 0.05]).x
+    Qg = {g: (lambda s: s["anode_power_electron"] + s["anode_power_conduction"] + s["anode_power_radiation"])(
+        json.loads((RES / "arc" / "earlier" / f"alloybot_4x115_250um{t}.json").read_text())["scalars"]) for g, t in ((3e-3, "_gap0.003"), (5e-3, ""), (8e-3, "_gap0.008"))}
+    r = np.array(res(q))
+    return dict(q115=float(np.exp(q[0])), bq=float(q[1]), gap_q=float(np.polyfit(np.log(list(Qg)), np.log(list(Qg.values())), 1)[0]),
+                rms_q=float(np.sqrt(np.mean(r**2))), rows=[(row[3], row[0], row[1], float(e)) for row, e in zip(rows, r)])
+
+
+def captured(R, r_foot, sigma, n=48):
+    """Fraction of a unit Gaussian of radius sigma centred r_foot off axis that lands on r < R (pool.captured_fraction,
+    in closed form along the radius: the azimuthal integral is the Bessel function I0)."""
+    x, w = np.polynomial.legendre.leggauss(n)
+    r = 0.5 * R * (x + 1.0)
+    s2 = sigma**2
+    return 0.5 * R * jnp.sum(w * r / s2 * jnp.exp(-((r - r_foot) ** 2) / (2 * s2)) * i0e(r * r_foot / s2))
+
+
+@lru_cache(maxsize=1)
+def spread_fit(stem=None):
+    """Anode heat of one spot as a two-Gaussian mixture (weight w on radius s1, the rest on s2), fitted to the fraction of
+    the arc-model anode heat inside radius R (2-17 mm, feet at 2.5 mm) and to the peak flux of the map. Returns w, s1,
+    s2, the rms misfit of the fraction and the peak flux of the map and of the fit."""
+    from scipy.optimize import least_squares
+
+    d = np.load(arc_dir() / f"{stem}.npz") if stem else np.load(sorted(arc_dir().glob("alloybot_4x115_*um.npz"))[-1])
+    q = sum(d[k] for k in d.files if k.startswith("anode_q_"))
+    X, Y = np.meshgrid(d["x"], d["y"], indexing="ij")
+    dA = np.gradient(d["x"])[:, None] * np.gradient(d["y"])[None, :]
+    Rs, Q1 = np.linspace(2e-3, 17e-3, 16), (q * dA).sum() / 4
+    F = np.array([(q * dA)[np.hypot(X, Y) <= R].sum() for R in Rs]) / (4 * Q1)
+    peak = lambda p: Q1 * (p[0] / p[1] ** 2 + (1 - p[0]) / p[2] ** 2) / (2 * np.pi)
+    with jax.ensure_compile_time_eval():
+        model = lambda p: np.array([p[0] * captured(R, 2.5e-3, p[1]) + (1 - p[0]) * captured(R, 2.5e-3, p[2]) for R in Rs])
+        p = least_squares(lambda p: np.r_[model(p) - F, np.log(peak(p) / q.max())], [0.7, 1.5e-3, 6e-3], bounds=([0, 3e-4, 1e-3], [1, 5e-3, 3e-2])).x
+        rms = float(np.sqrt(np.mean((model(p) - F) ** 2)))
+    return dict(w=float(p[0]), s1=float(p[1]), s2=float(p[2]), rms=rms, peak_map=float(q.max()), peak_fit=float(peak(p)))
+
+
+@lru_cache(maxsize=1)
+def drop_table():
+    """Height of the 150-degree Young-Laplace drop against volume (pool.sessile_drop), cached in results/design."""
+    f = RES / "design" / "drop_table.json"
+    if f.exists():
+        t = json.loads(f.read_text())
+        if np.allclose(t["volume"], DROP_VOLUMES):
+            return np.array(t["volume"]), np.array(t["height"])
+    from . import pool as P
+
+    H = np.array([P.sessile_drop(float(v))["height"] for v in DROP_VOLUMES])
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(json.dumps(dict(volume=DROP_VOLUMES.tolist(), height=H.tolist(), source="pool.sessile_drop, theta 150 deg")))
+    return DROP_VOLUMES, H
+
+
+def button(volume):
+    """Equivalent cylinder (R, H) of a drop button: the drop height and the radius that keeps the volume."""
+    vol, H = drop_table()
+    h = jnp.interp(jnp.log(volume), jnp.log(vol), H)
+    return jnp.sqrt(volume / (jnp.pi * h)), h
+
+
+# ---------------------------------------------------------------- arc -> button
+def foot_radius(p):
+    """Radius of the arc feet: the rod axis continued from the tip to the surface (pool.electrodes)."""
+    return jnp.abs(p["r_tip"] - p["gap"] * jnp.tan(jnp.deg2rad(p["tilt"])))
+
+
+def arc(currents, p, R):
+    """Per-electrode anode heat (W), voltage (V), landed heat on a button of radius R (W), peak flux per spot (W/m2),
+    and the electrode-water power (W). Zero current gives zero heat; the per-ampere laws are evaluated at >= 1 A."""
+    a, s = arc_fit(), spread_fit()
+    I = jnp.asarray(currents, float)
+    Ic = jnp.maximum(I, 1.0)
+    gq = (p["gap"] / 5e-3) ** a["gap_q"]
+    Q = I * a["q115"] * (Ic / 115.0) ** a["bq"] * gq * p["qa"]
+    volts = Q / jnp.maximum(I, 1e-12) / p["eta"]
+    rf = foot_radius(p)
+    land = s["w"] * captured(R, rf, s["s1"]) + (1 - s["w"]) * captured(R, rf, s["s2"])
+    qpk = Q * s["w"] / (2 * jnp.pi * s["s1"] ** 2)
+    return dict(Q=Q, volts=volts, landed=jnp.sum(Q) * land, q_peak=qpk, electrode=p["chi"] * jnp.sum(Q) * (1 / p["eta"] - 1), foot=rf, capture=land)
+
+
+def t_boil(pressure):
+    """Temperature at which the summed partial pressures of metal.VAPOUR reach ``pressure`` (Newton in 1/T)."""
+    f = lambda T: jnp.log(sum(act * 10.0 ** (A + B / T) for A, B, _, act in M.VAPOUR.values())) - jnp.log(pressure / 101325.0)
+    T = 3500.0 + 0 * pressure
+    for _ in range(8):
+        T = T - f(T) / jax.grad(lambda t: f(t).sum())(T)
+    return T
+
+
+def evap(T, p, T_low=1500.0):
+    """Al and total mass flux (kg/m2/s) and heat flux (W/m2) by metal.evaporation, with T held 1 K below boiling. Below
+    T_low (fluxes < 1e-9 kg/m2/s) the flux is set to zero: metal.evaporation's derivative overflows to NaN near 300 K."""
+    Tc = jnp.clip(T, T_low, t_boil(p["pressure"]) - 1.0)
+    m, q = M.evaporation(Tc, p["film"], p=p["pressure"])
+    on = (T > T_low).astype(float)
+    return on * m["Al"], on * sum(m.values()), on * q
+
+
+# ---------------------------------------------------------------- transient column
+_sp = lambda x, w=3.0: w * jnp.logaddexp(0.0, x / w)  # softplus, w kelvin wide
+
+
+def melt_fraction(T):
+    """Liquid fraction, linear over the mushy range of metal.V with corners rounded over ~3 K (pool.Pool.thermo)."""
+    return (_sp(T - V["T_sol"]) - _sp(T - V["T_liq"])) / (V["T_liq"] - V["T_sol"])
+
+
+def enthalpy(T):
+    """Specific enthalpy of pool.Pool (solid cp_sol T, linear mushy range, liquid cp_liq) with the same rounded corners."""
+    hl = V["cp_sol"] * V["T_sol"] + V["latent"] + 0.5 * (V["cp_sol"] + V["cp_liq"]) * (V["T_liq"] - V["T_sol"])
+    return V["cp_sol"] * T + (hl - V["cp_sol"] * V["T_liq"]) * melt_fraction(T) + (V["cp_liq"] - V["cp_sol"]) * _sp(T - V["T_liq"])
+
+
+def time_grid(t_end, dt0=2e-3, growth=1.06, dt_max=0.25):
+    """Steps growing geometrically from dt0 to dt_max, then constant, summing to t_end."""
+    d = [dt0]
+    while sum(d) < t_end:
+        d.append(min(d[-1] * growth, dt_max))
+    d = np.array(d)
+    d[-1] -= sum(d) - t_end
+    return d[d > 1e-12]
+
+
+@partial(jax.jit, static_argnames=("t_end", "n"))
+def column(R, H, power, q_peak, n_spots, a_spot, t_on, p, t_end=150.0, n=32, T0=300.0, nu=None):
+    """Transient 1-D balance of a cylinder button (radius R, height H) under ``power`` W landed while t < t_on.
+
+    Cells in height, temperature as the unknown with the enthalpy of ``enthalpy``; implicit Euler, conductivity taken at
+    the start of each step, NEWTON damped Newton sweeps on the tridiagonal Jacobian. Liquid conductivity is nu * k_liq
+    (convection); the top radiates and evaporates at the cell temperature, and the ``n_spots`` spots of radius a_spot at
+    the Marangoni superheat, pinned at the boiling point where the excess would exceed it (the boiling-limited
+    evaporation of metal.evaporation takes the rest); emissivity by phase (p["emissivity"] liquid, metal.V solid); the side
+    radiates per cell; the base sees h_contact. Returns one row per step (KEYS)."""
+    nu = NU if nu is None else nu
+    dz, A, rho, Tw, sb = H / n, jnp.pi * R**2, V["rho"], V["T_water"], M.SB
+    alpha, nu_k = V["k_liq"] / (rho * V["cp_liq"]), V["mu"] / rho
+    qpk = jnp.max(q_peak) + 1.0
+    uM = TH.marangoni_speed(V["dgamma_dT"], qpk, V["mu"], V["k_liq"], nu_k, alpha)
+    dTs = p["spot"] * TH.marangoni_superheat(qpk, a_spot, uM, V["k_liq"], alpha)
+    a_spot = jnp.minimum(n_spots * jnp.pi * a_spot**2 / A, 1.0)
+
+    def kcell(T):
+        ks = V["k_300"] + (V["k_sol"] - V["k_300"]) * jnp.clip((T - 300.0) / (V["T_sol"] - 300.0), 0, 1)
+        return ks + melt_fraction(T) * (nu * V["k_liq"] - ks)
+
+    eps_s, Tb = p.get("emissivity_solid", V["emissivity"]), t_boil(p["pressure"])
+    eps = lambda T: eps_s + jnp.clip(melt_fraction(T), 0, 1) * (p["emissivity"] - eps_s)  # emissivity by phase
+
+    def losses(T):  # per unit top area: radiation, evaporation, Al and total mass flux, spot temperature
+        Tp = -_sp(-(T[-1] + jnp.clip(melt_fraction(T[-1]), 0, 1) * dTs - Tb), 10.0) + Tb  # spots pinned at boiling (soft min)
+        rad = lambda x: eps(T[-1]) * sb * (x**4 - Tw**4)
+        (al0, m0, e0), (al1, m1, e1) = evap(T[-1], p), evap(Tp, p)
+        mix = lambda x0, x1: (1 - a_spot) * x0 + a_spot * x1
+        return mix(rad(T[-1]), rad(Tp)), mix(e0, e1), mix(al0, al1), mix(m0, m1), Tp
+
+    def rhs(T, k, on):  # net heat into each cell per unit top area, W/m2
+        kf = 2 * k[1:] * k[:-1] / (k[1:] + k[:-1])
+        F = -kf * (T[1:] - T[:-1]) / dz  # upward flux through internal faces
+        rad, ev, *_ = losses(T)
+        base = (T[0] - Tw) / (1 / p["h"] + 0.5 * dz / k[0])
+        side = eps(T) * sb * (T**4 - Tw**4) * 2 * dz / R
+        net = jnp.concatenate([-F, jnp.zeros(1)]) + jnp.concatenate([jnp.zeros(1), F]) - side
+        return net.at[-1].add(on * power / A - rad - ev).at[0].add(-base), base, side
+
+    idx = jnp.arange(n)
+
+    def step(carry, dt):
+        T0_, t = carry
+        on = jnp.clip((t_on - t) / dt, 0.0, 1.0)  # share of the step with the arc on (differentiable in t_on)
+        k, h0 = kcell(T0_), enthalpy(T0_)
+        res = lambda T: rho * dz * (enthalpy(T) - h0) / dt - rhs(T, k, on)[0]
+        def newton(_, T):  # one Newton sweep with a three-point backtracking on the largest residual
+            cols = jnp.stack([jax.jvp(res, (T,), ((idx % 3 == c).astype(float),))[1] for c in range(3)])
+            pick = lambda off: cols[(idx + off) % 3, idx]  # J[i, i+off] sits in the column coloured (i+off) % 3
+            dT = tridiagonal_solve(jnp.where(idx > 0, pick(-1), 0.0), pick(0), jnp.where(idx < n - 1, pick(1), 0.0), res(T)[:, None])[:, 0]
+            trial = T[None] - jnp.array([1.0, 0.5, 0.25])[:, None] * jnp.clip(dT, -500.0, 500.0)[None]
+            return trial[jnp.argmin(jax.vmap(lambda x: jnp.max(jnp.abs(res(x))))(trial))]
+
+        T = jax.lax.fori_loop(0, NEWTON, newton, T0_)
+        err = jnp.max(jnp.abs(res(T))) * dt / (rho * dz * V["cp_liq"])  # left-over residual in kelvin
+        f = jnp.clip(melt_fraction(T), 0, 1)
+        _, base, side = rhs(T, k, on)
+        rad, ev, al, mt, Tp = losses(T)
+        out = jnp.stack([t + dt, jnp.mean(f), jnp.sum(1 - f) * dz, T[-1], Tp, rad * A, ev * A, base * A, jnp.sum(side) * A, al * A, mt * A,
+                         jnp.sum(f * T) / jnp.maximum(jnp.sum(f), 1e-9), on, err, rho * dz * A * jnp.sum(enthalpy(T))])
+        return (T, t + dt), out
+
+    _, hist = jax.lax.scan(step, (jnp.full(n, T0), jnp.zeros(())), jnp.asarray(time_grid(t_end)))
+    return hist
+
+
+KEYS = ("t", "melt", "skull", "T_top", "T_spot", "P_rad", "P_evap", "P_hearth", "P_side", "al_rate", "mass_rate", "T_liquid", "on", "residual", "energy")
+
+
+def summarize(hist, t_on, volume, qpk):
+    """Scalar outputs of one cycle from a ``column`` history."""
+    H = dict(zip(KEYS, hist.T))
+    dt = jnp.diff(jnp.concatenate([jnp.zeros(1), H["t"]]))
+    i_on = jnp.argmin(jnp.abs(H["t"] - t_on))
+    at = lambda k: H[k][i_on]
+    sig = jax.nn.sigmoid((0.99 - H["melt"]) / 0.003) * H["on"]
+    mass = V["rho"] * volume
+    al = jnp.sum(H["al_rate"] * dt)
+    lost = jnp.sum(H["mass_rate"] * dt)
+    w_al = 0.06
+    uM = TH.marangoni_speed(V["dgamma_dT"], jnp.max(qpk) + 1.0, V["mu"], V["k_liq"], V["mu"] / V["rho"], V["k_liq"] / (V["rho"] * V["cp_liq"]))
+    t_liq = jnp.sum(dt * H["on"] * H["melt"])
+    tmix = TH.mixing_time(jnp.maximum(at("melt") * volume ** (1 / 3), 1e-4), uM, 5e-9)
+    i10 = jnp.argmin(jnp.abs(H["t"] - (t_on + 10.0)))
+    i30 = jnp.argmin(jnp.abs(H["t"] - (t_on + 30.0)))
+    return dict(melt=at("melt"), melt_max=jnp.max(H["melt"]), t_full=jnp.sum(dt * sig), skull=at("skull"), T_top=at("T_top"), T_spot=at("T_spot"),
+                superheat=at("T_liquid") - V["T_liq"], P_rad=at("P_rad"), P_evap=at("P_evap"), P_hearth=at("P_hearth"), P_side=at("P_side"),
+                al_mg=al * 1e6, mass_mg=lost * 1e6, d_al_wt=100 * (al - w_al * lost) / mass, u_M=uM, t_mix=tmix,
+                efolds=t_liq / tmix, T_cool10=H["T_top"][i10], T_cool30=H["T_top"][i30], residual=jnp.max(H["residual"]))
+
+
+@partial(jax.jit, static_argnames=("t_end", "n"))
+def predict(p, currents=(115.0,) * 4, t_on=120.0, volume=3.4e-6, t_end=150.0, n=32, geometry=None):
+    """All outputs of one melting cycle for parameters ``p`` (dict), per-electrode ``currents`` (A), arc time ``t_on`` (s) and
+    button ``volume`` (m3); ``geometry`` = (R, H) replaces the drop. Measurement-model outputs included."""
+    R, Hh = button(volume) if geometry is None else geometry
+    a = arc(currents, p, R)
+    n_spots = jnp.sum(jnp.asarray(currents) > 0.5)
+    hist = column(R, Hh, a["landed"], a["q_peak"], n_spots, spread_fit()["s1"], t_on, p, t_end=t_end, n=n)
+    out = summarize(hist, t_on, volume if geometry is None else jnp.pi * R**2 * Hh, a["q_peak"])
+    I = jnp.asarray(currents, float)
+    u_L = TH.lorentz_speed_ring(jnp.sum(I), jnp.maximum(n_spots, 1), V.get("sigma_j"), a["foot"], V["rho"])
+    return dict(out, landed=a["landed"], capture=a["capture"], P_anode=jnp.sum(a["Q"]), volts=jnp.sum(a["volts"] * I) / jnp.maximum(jnp.sum(I), 1e-9),
+                P_electrode=a["electrode"], q_peak=jnp.max(a["q_peak"]), u_L=u_L,
+                boils=(out["T_spot"] >= t_boil(p["pressure"]) - 1.5).astype(float))
