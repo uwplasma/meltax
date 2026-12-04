@@ -208,7 +208,7 @@ def design_extras():
 
 
 SECTION_DROP = re.compile(r"(?i)running|hand-?back|queue|office")
-PRIVATE = re.compile(r"(?i)(/Users/|/home/|~/|\b[\w.+-]+@[\w-]+\.[a-z]{2,}\b|\boffice\b|perlmutter|nersc|pscratch/sd|global/homes|\brogerio\b|wisc\.edu|(?<!Math)\.log\b|\bssh\b|rsync)")
+PRIVATE = re.compile(r"(?i)(/Users/|/home/|~/|\b[\w.+-]+@[\w-]+\.[a-z]{2,}\b|\boffice\b|pscratch/sd|global/homes|\brogerio\b|wisc\.edu|(?<!Math)\.log\b|\bssh\b|rsync)")
 
 
 def public_markdown(text):
