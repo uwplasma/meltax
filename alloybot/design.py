@@ -39,6 +39,9 @@ for _k, _f in list(_g.items()):
 TH = types.SimpleNamespace(**{k: f for k, f in _g.items() if inspect.isfunction(f)})
 
 V = M.V
+WT_AL = M.WT["Al"][0] / 100.0  # nominal Al mass fraction of Ti-6Al-4V
+FULL = 0.965  # melt fraction counted as melted through: at most one bottom cell (H/32) solid. With two-state contact the
+# bottom cell settles part-molten where the solid and liquid conductances bracket the hearth flux.
 NEWTON = 6  # Newton sweeps per implicit step; the residual left, in kelvin, is the 'residual' column of the history
 NU_FILE = RES / "design" / "nu.json"  # liquid conductivity multiplier standing in for convection, fitted by scripts/design_study.py
 NU = json.loads(NU_FILE.read_text())["nu"] if NU_FILE.exists() else 4.0
@@ -48,8 +51,8 @@ DROP_VOLUMES = np.array([0.5, 1.0, 2.0, 3.4, 5.0, 7.0, 10.0, 14.0, 20.0, 25.0, 3
 # name: (low, high, kind, source). kind "log" is log-uniform, "lin" uniform. Each enters through a standard normal z
 # (Gaussian copula) so the Fisher analysis works in z.
 PRIOR = {
-    "h": (1e3, 1e5, "log", "contact conductance W/m2K: 1e4-1e5 liquid on metal, 1e3-1e4 after solid contact, Wang & Matthys OSTI 462604 [abstract]"),
-    "qa": (0.85, 1.15, "lin", "anode heat per ampere relative to the arc-model fit: prescribed vs thermionic cathode differ by 10 %, fit residual 4 % (results/design/arc_fit.md)"),
+    "h": (3e2, 1e4, "log", "solid-contact (skull on copper) conductance W/m2K: 1e3-1e4 after solid contact, Wang & Matthys OSTI 462604 [abstract]; 300 VAR ingot bottom, arXiv:cond-mat/0506314"),
+    "qa": (0.75, 1.25, "lin", "anode heat per ampere relative to the arc-model fit: cathodes differ by 10 %, fit residual 3 %, and no post-fix furnace map yet (the corrected single arc is 40 % below Hsu in jet speed) (results/design/arc_fit.md)"),
     "eta": (0.62, 0.92, "lin", "anode share of the electrical power: 0.77 +- 0.07 GTA calorimetry review, Stenbacka 2013; 0.8-0.9 to water-cooled Cu, Wilkinson & Milner 1960"),
     "emissivity": (*M.P["emissivity_liquid"][1:3], "lin", "liquid emittance, metal.P['emissivity_liquid'] range (Mohr et al. 2020 Fig. 4b); the solid keeps metal.V['emissivity'] = 0.39"),
     "tilt": (25.0, 45.0, "lin", "electrode angle from vertical, deg: 35 from the AlloyBot photographs [estimate]"),
@@ -57,11 +60,16 @@ PRIOR = {
     "r_tip": (4e-3, 8e-3, "lin", "radius of the tip circle, m: 6 mm from the photographs [estimate]"),
     "pressure": (0.5e5, 1.05e5, "lin", "argon pressure, Pa [assumed: arc melters back-fill to 0.5-1 bar]"),
     "film": (0.3e-3, 3e-3, "log", "argon diffusion film over the melt, m [assumed, order of magnitude; metal.evaporation]"),
-    "spot": (1.0, 1.7, "lin", "surface excess under a spot over the estimate (q/k) sqrt(alpha a/u_M): 1.2-1.7 in the 3-D runs (results/pool/README.md)"),
+    "spot": (0.8, 1.25, "lin", "spot superheat over the boundary-layer closure theory.marangoni_superheat [assumed +-20 %]; the 3-D 1.2-1.7 came from an under-resolved surface"),
+    "h_liquid": (1e4, 1e5, "log", "liquid-contact conductance W/m2K (no skull): 1e4-1e5 liquid on a cold metal substrate, Wang & Matthys OSTI 462604 [abstract]"),
+    "nu": (3.0, 30.0, "log", "liquid conductivity multiplier for convection: 4 fitted to the 3-D runs, whose surface layer is under-resolved (weak Marangoni); the well-mixed limit is large [assumed range]"),
     "chi": (0.3, 0.8, "lin", "share of the non-anode arc power that reaches the electrode cooling water [assumed]"),
 }
 NAMES = tuple(PRIOR)
-NOMINAL = dict(h=7e3, qa=1.0, eta=0.77, emissivity=V["emissivity_liquid"], tilt=35.0, gap=5e-3, r_tip=6e-3, pressure=101325.0, film=1e-3, spot=1.45, chi=0.55)
+POSTERIOR_FILE = RES / "design" / "posterior.json"  # the one record of the posterior (scripts/design_study.py ensemble)
+NOMINAL = dict(h=1e3, h_liquid=3e4, nu=NU, qa=1.0, eta=0.77, emissivity=V["emissivity_liquid"], tilt=35.0, gap=5e-3, r_tip=6e-3, pressure=101325.0, film=1e-3, spot=1.0, chi=0.55)
+if POSTERIOR_FILE.exists():  # nominal = posterior median of the inputs the published observations constrain
+    NOMINAL.update({k: v["p50"] for k, v in json.loads(POSTERIOR_FILE.read_text())["params"].items() if k in ("h", "h_liquid", "nu", "qa", "film")})
 
 
 def from_unit(u):
@@ -199,13 +207,10 @@ def t_boil(pressure):
     return T
 
 
-def evap(T, p, T_low=1500.0):
-    """Al and total mass flux (kg/m2/s) and heat flux (W/m2) by metal.evaporation, with T held 1 K below boiling. Below
-    T_low (fluxes < 1e-9 kg/m2/s) the flux is set to zero: metal.evaporation's derivative overflows to NaN near 300 K."""
-    Tc = jnp.clip(T, T_low, t_boil(p["pressure"]) - 1.0)
-    m, q = M.evaporation(Tc, p["film"], p=p["pressure"])
-    on = (T > T_low).astype(float)
-    return on * m["Al"], on * sum(m.values()), on * q
+def evap(T, p):
+    """Al and total mass flux (kg/m2/s) and heat flux (W/m2) by metal.evaporation (Stefan flow, boiling pin)."""
+    m, q = M.evaporation(T, p["film"], p=p["pressure"])
+    return m["Al"], sum(m.values()), q
 
 
 # ---------------------------------------------------------------- transient column
@@ -259,17 +264,22 @@ def column(R, H, power, q_peak, n_spots, a_spot, t_on, p, t_end=150.0, n=32, T0=
     vr = dict(V, emissivity=p.get("emissivity_solid", V["emissivity"]), emissivity_liquid=p["emissivity"])
     rad = lambda T: M.radiation(T, vr)  # phase-dependent emittance (and lid, if metal.V has one)
 
-    def losses(T):  # per unit top area: radiation, evaporation, Al and total mass flux, spot temperature
-        Tp = -_sp(-(T[-1] + jnp.clip(melt_fraction(T[-1]), 0, 1) * dTs - Tb), 10.0) + Tb  # spots pinned at boiling (soft min)
-        (al0, m0, e0), (al1, m1, e1) = evap(T[-1], p), evap(Tp, p)
-        mix = lambda x0, x1: (1 - a_spot) * x0 + a_spot * x1
-        return mix(rad(T[-1]), rad(Tp)), mix(e0, e1), mix(al0, al1), mix(m0, m1), Tp
+    def spots(Tref):  # radiation, evaporation heat, Al and total mass flux, temperature of the spots, from the top cell
+        Tp = -_sp(-(Tref[-1] + jnp.clip(melt_fraction(Tref[-1]), 0, 1) * dTs - Tb), 10.0) + Tb  # pinned at boiling (soft min)
+        al, m, e = evap(Tp, p)
+        return rad(Tp), e, al, m, Tp
 
-    def rhs(T, k, on):  # net heat into each cell per unit top area, W/m2
+    def losses(T, sp):  # per unit top area; the spot part ``sp`` is taken at the start of the step (it is stiff near boiling)
+        al0, m0, e0 = evap(T[-1], p)
+        mix = lambda x0, x1: (1 - a_spot) * x0 + a_spot * x1
+        return mix(rad(T[-1]), sp[0]), mix(e0, sp[1]), mix(al0, sp[2]), mix(m0, sp[3]), sp[4]
+
+    hcon = lambda T: p["h"] + jnp.clip(melt_fraction(T[0]), 0, 1) * (p.get("h_liquid", p["h"]) - p["h"])  # two-state contact (pool.Pool)
+
+    def rhs(T, k, on, hc, sp):  # net heat into each cell per unit top area, W/m2; k and the contact state hc lagged one step
         kf = 2 * k[1:] * k[:-1] / (k[1:] + k[:-1])
         F = -kf * (T[1:] - T[:-1]) / dz  # upward flux through internal faces
-        top, ev, *_ = losses(T)
-        hc = p["h"] + jnp.clip(melt_fraction(T[0]), 0, 1) * (p.get("h_liquid", p["h"]) - p["h"])  # two-state contact (pool.Pool)
+        top, ev, *_ = losses(T, sp)
         base = (T[0] - Tw) / (1 / hc + p.get("R_seat", V.get("R_seat", 0.0)) + 0.5 * dz / k[0])
         side = rad(T) * 2 * dz / R
         net = jnp.concatenate([-F, jnp.zeros(1)]) + jnp.concatenate([jnp.zeros(1), F]) - side
@@ -280,8 +290,8 @@ def column(R, H, power, q_peak, n_spots, a_spot, t_on, p, t_end=150.0, n=32, T0=
     def step(carry, dt):
         T0_, t = carry
         on = jnp.clip((t_on - t) / dt, 0.0, 1.0)  # share of the step with the arc on (differentiable in t_on)
-        k, h0 = kcell(T0_), enthalpy(T0_)
-        res = lambda T: rho * dz * (enthalpy(T) - h0) / dt - rhs(T, k, on)[0]
+        k, h0, hc, sp = kcell(T0_), enthalpy(T0_), hcon(T0_), spots(T0_)
+        res = lambda T: rho * dz * (enthalpy(T) - h0) / dt - rhs(T, k, on, hc, sp)[0]
         def newton(_, T):  # one Newton sweep with a three-point backtracking on the largest residual
             cols = jnp.stack([jax.jvp(res, (T,), ((idx % 3 == c).astype(float),))[1] for c in range(3)])
             pick = lambda off: cols[(idx + off) % 3, idx]  # J[i, i+off] sits in the column coloured (i+off) % 3
@@ -292,8 +302,9 @@ def column(R, H, power, q_peak, n_spots, a_spot, t_on, p, t_end=150.0, n=32, T0=
         T = jax.lax.fori_loop(0, NEWTON, newton, T0_)
         err = jnp.max(jnp.abs(res(T))) * dt / (rho * dz * V["cp_liq"])  # left-over residual in kelvin
         f = jnp.clip(melt_fraction(T), 0, 1)
-        _, base, side = rhs(T, k, on)
-        rad, ev, al, mt, Tp = losses(T)
+        _, base, side = rhs(T, k, on, hc, sp)
+        rad, ev, al, mt, _ = losses(T, sp)
+        Tp = spots(T)[4]
         out = jnp.stack([t + dt, jnp.mean(f), jnp.sum(1 - f) * dz, T[-1], Tp, rad * A, ev * A, base * A, jnp.sum(side) * A, al * A, mt * A,
                          jnp.sum(f * T) / jnp.maximum(jnp.sum(f), 1e-9), on, err, rho * dz * A * jnp.sum(enthalpy(T))])
         return (T, t + dt), out
@@ -305,26 +316,42 @@ def column(R, H, power, q_peak, n_spots, a_spot, t_on, p, t_end=150.0, n=32, T0=
 KEYS = ("t", "melt", "skull", "T_top", "T_spot", "P_rad", "P_evap", "P_hearth", "P_side", "al_rate", "mass_rate", "T_liquid", "on", "residual", "energy")
 
 
-def summarize(hist, t_on, volume, qpk):
-    """Scalar outputs of one cycle from a ``column`` history."""
+def first_crossing(t, x, level):
+    """First time x(t) reaches ``level``, linearly interpolated between steps; inf if it never does."""
+    above = x >= level
+    i = jnp.argmax(above)
+    i0 = jnp.maximum(i - 1, 0)
+    frac = jnp.clip((level - x[i0]) / jnp.where(x[i] > x[i0], x[i] - x[i0], 1.0), 0.0, 1.0)
+    return jnp.where(jnp.any(above), jnp.where(i > 0, t[i0] + frac * (t[i] - t[i0]), t[0]), jnp.inf)
+
+
+def summarize(hist, t_on, volume, qpk, T_boil=None):
+    """Scalar outputs of one cycle from a ``column`` history. Losses are capped at what the button holds, surface
+    temperatures at the boiling point (``boils`` flags where the cap acts), superheat is zero without liquid."""
     H = dict(zip(KEYS, hist.T))
     dt = jnp.diff(jnp.concatenate([jnp.zeros(1), H["t"]]))
     i_on = jnp.argmin(jnp.abs(H["t"] - t_on))
     at = lambda k: H[k][i_on]
-    sig = jax.nn.sigmoid((0.99 - H["melt"]) / 0.003) * H["on"]
-    mass = V["rho"] * volume
-    al = jnp.sum(H["al_rate"] * dt)
-    lost = jnp.sum(H["mass_rate"] * dt)
-    w_al = 0.06
-    uM = TH.marangoni_speed(V["dgamma_dT"], jnp.max(qpk) + 1.0, V["mu"], V["k_liq"], V["mu"] / V["rho"], V["k_liq"] / (V["rho"] * V["cp_liq"]))
+    mass, w_al = V["rho"] * volume, WT_AL
+    lost = jnp.minimum(jnp.sum(H["mass_rate"] * dt), mass)
+    al = jnp.minimum(jnp.sum(H["al_rate"] * dt), jnp.minimum(w_al * mass, lost))
+    hot = jnp.sum(H["on"]) > 0
+    uM = jnp.where(jnp.max(qpk) > 0, TH.marangoni_speed(V["dgamma_dT"], jnp.max(qpk) + 1.0, V["mu"], V["k_liq"], V["mu"] / V["rho"], V["k_liq"] / (V["rho"] * V["cp_liq"])), 0.0)
     t_liq = jnp.sum(dt * H["on"] * H["melt"])
-    tmix = TH.mixing_time(jnp.maximum(at("melt") * volume ** (1 / 3), 1e-4), uM, 5e-9)
+    tmix = jnp.where(uM > 0, TH.mixing_time(jnp.maximum(at("melt") * volume ** (1 / 3), 1e-4), jnp.maximum(uM, 1e-9), 5e-9), jnp.inf)
+    mixed = jnp.clip(at("melt") * (1 - jnp.exp(-t_liq / tmix)), 1e-3, 0.999)
     i10 = jnp.argmin(jnp.abs(H["t"] - (t_on + 10.0)))
     i30 = jnp.argmin(jnp.abs(H["t"] - (t_on + 30.0)))
-    return dict(melt=at("melt"), melt_max=jnp.max(H["melt"]), t_full=jnp.sum(dt * sig), skull=at("skull"), T_top=at("T_top"), T_spot=at("T_spot"),
-                superheat=at("T_liquid") - V["T_liq"], P_rad=at("P_rad"), P_evap=at("P_evap"), P_hearth=at("P_hearth"), P_side=at("P_side"),
-                al_mg=al * 1e6, mass_mg=lost * 1e6, d_al_wt=100 * (al - w_al * lost) / mass, u_M=uM, t_mix=tmix,
-                efolds=t_liq / tmix, T_cool10=H["T_top"][i10], T_cool30=H["T_top"][i30], residual=jnp.max(H["residual"]))
+    t_full = first_crossing(H["t"], H["melt"], FULL)
+    Tb = jnp.inf if T_boil is None else T_boil
+    return dict(melt=at("melt"), melt_max=jnp.max(H["melt"]), t_full=t_full, melts_fully=jnp.isfinite(t_full).astype(float),
+                t_full_or_ton=jnp.where(jnp.isfinite(t_full), t_full, t_on), skull=at("skull"), T_top=jnp.minimum(at("T_top"), Tb),
+                T_spot=jnp.minimum(at("T_spot"), Tb), superheat=jnp.where(at("melt") > 0.01, jnp.maximum(at("T_liquid") - V["T_liq"], 0.0), 0.0),
+                P_rad=at("P_rad"), P_evap=at("P_evap"), P_hearth=at("P_hearth"), P_side=at("P_side"), al_mg=al * 1e6, mass_mg=lost * 1e6,
+                d_al_wt=100 * (al - w_al * lost) / jnp.maximum(mass - lost, 1e-12), loss_capped=(jnp.sum(H["mass_rate"] * dt) >= mass).astype(float),
+                u_M=uM * hot, t_mix=tmix, efolds=t_liq / tmix, flips=jnp.log(0.01) / jnp.log1p(-mixed),
+                T_cool10=jnp.minimum(H["T_top"][i10], Tb), T_cool30=jnp.minimum(H["T_top"][i30], Tb), residual=jnp.max(H["residual"]),
+                T_top_raw=jnp.max(H["T_top"]))
 
 
 @partial(jax.jit, static_argnames=("t_end", "n"))
@@ -334,10 +361,13 @@ def predict(p, currents=(115.0,) * 4, t_on=120.0, volume=3.4e-6, t_end=150.0, n=
     R, Hh = button(volume) if geometry is None else geometry
     a = arc(currents, p, R)
     n_spots = jnp.sum(jnp.asarray(currents) > 0.5)
-    hist = column(R, Hh, a["landed"], a["q_peak"], n_spots, spread_fit()["s1"], t_on, p, t_end=t_end, n=n)
-    out = summarize(hist, t_on, volume if geometry is None else jnp.pi * R**2 * Hh, a["q_peak"])
+    hist = column(R, Hh, a["landed"], a["q_peak"], n_spots, spread_fit()["s1"], t_on, p, t_end=t_end, n=n, nu=p.get("nu"))
+    Tb = t_boil(p["pressure"])
+    out = summarize(hist, t_on, volume if geometry is None else jnp.pi * R**2 * Hh, a["q_peak"], Tb)
     I = jnp.asarray(currents, float)
-    u_L = TH.lorentz_speed_ring(jnp.sum(I), jnp.maximum(n_spots, 1), V.get("sigma_j"), a["foot"], V["rho"])
+    ns = jnp.maximum(n_spots, 1)
+    # merged-column estimate where it is the larger (r_f not large against a); separate spots otherwise (theory docstring)
+    u_L = jnp.maximum(TH.lorentz_speed_ring(jnp.sum(I), ns, V.get("sigma_j"), a["foot"], V["rho"]), TH.lorentz_speed(jnp.sum(I) / ns, V.get("sigma_j"), V["rho"]))
     return dict(out, landed=a["landed"], capture=a["capture"], P_anode=jnp.sum(a["Q"]), volts=jnp.sum(a["volts"] * I) / jnp.maximum(jnp.sum(I), 1e-9),
                 P_electrode=a["electrode"], q_peak=jnp.max(a["q_peak"]), u_L=u_L,
-                boils=(out["T_spot"] >= t_boil(p["pressure"]) - 1.5).astype(float))
+                boils=(jnp.maximum(out["T_top_raw"], out["T_spot"]) >= Tb - 1.5).astype(float), T_boil=Tb)

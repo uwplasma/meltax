@@ -20,7 +20,7 @@ OUT = D.RES / "design"
 OUT.mkdir(parents=True, exist_ok=True)
 POOL = D.RES / "pool"
 BASE = dict(currents=(115.0,) * 4, t_on=120.0, volume=3.4e-6)
-VOLS = {"3.4": 3.4e-6, "10": 10e-6, "25": 25e-6}
+VOLS = {"2.6": 2.6e-6, "3.4": 3.4e-6, "10": 10e-6, "25": 25e-6}
 ARC = "arc fix"  # outputs that move when the arc model's voltage/cathode fix lands
 POOLFIX = "pool fix"  # outputs that move with the new evaporation law and resolved surface layer
 CHANGES = {"volts": ARC, "P_electrode": ARC, "P_hearth": ARC, "t_full": ARC, "T_top": POOLFIX, "T_spot": POOLFIX, "superheat": POOLFIX,
@@ -65,7 +65,7 @@ def cases():
 
 def reduced(c, nu=None):
     name, R, H, P, q, ns, a, h, t, _ = c
-    p = dict({k: jnp.asarray(v) for k, v in D.NOMINAL.items()}, h=jnp.asarray(h), emissivity=jnp.asarray(0.30), emissivity_solid=jnp.asarray(0.30))  # the 3-D runs used 0.30
+    p = dict({k: jnp.asarray(v) for k, v in D.NOMINAL.items()}, h=jnp.asarray(h), h_liquid=jnp.asarray(h), emissivity=jnp.asarray(0.30), emissivity_solid=jnp.asarray(0.30))  # the 3-D runs: one h, emittance 0.30
     hist = np.asarray(D.column(R, H, P, jnp.asarray([q]), ns, a, 1e9, p, t_end=float(t), nu=nu))
     return dict(zip(D.KEYS, hist.T))
 
@@ -108,7 +108,7 @@ def calibrate():
     cost = [np.mean([np.log((r + 0.02) / (t + 0.02)) ** 2 for k, r, t in compare(base, nu) if "melt" in k or "skull" in k or "hearth" in k]) for nu in nus]
     nu = float(nus[int(np.argmin(cost))])
     D.NU_FILE.write_text(json.dumps(dict(nu=nu, cost=dict(zip(nus.tolist(), cost)), fitted_on="furnace_edge_base_n24")))
-    D.NU = nu
+    D.NU = D.NOMINAL["nu"] = nu
     D.column.clear_cache()
     rows, err = [], {}
     for c in cs:
@@ -128,7 +128,9 @@ def calibrate():
            "artefacts of the old evaporation law and under-resolved surface layer; they are listed, not validated.", "",
            table(["run", "output", "reduced", "3-D", "error"], rows)]
     write("validation.md", "\n".join(txt))
-    json.dump(dict(nu=nu, errors={k: dict(median=float(np.median(v)), rms=float(np.sqrt(np.mean(np.square(v))))) for k, v in err.items()}), open(OUT / "validation.json", "w"), indent=1)
+    json.dump(dict(nu=nu, note="reduced model against the 3-D pool runs; relative errors (melt and skull against max(value, 0.05) / 0.1 mm)", errors={k: dict(median=float(np.median(v)), rms=float(np.sqrt(np.mean(np.square(v))))) for k, v in err.items()}), open(OUT / "validation.json", "w"), indent=1)
+    (OUT / "model_error.json").write_text(json.dumps({k: dict(rms=float(np.sqrt(np.mean(np.square(v)))), median=float(np.median(v)), max_abs=float(np.max(np.abs(v))), runs=len(v))
+                                                      for k, v in err.items()}, indent=1))
 
 
 def model_error():
@@ -155,20 +157,24 @@ def run(P, **kw):
     return {k: np.concatenate([np.asarray(o[k]) for o in outs]) for k in outs[0]}
 
 
+FULL = D.FULL  # melt fraction counted as a full melt
 N_CYCLES, AL_SIGMA = 5, 0.6  # Ti-6Al-4V melts per button (assumed: the 5 x 2 min of the Fig. 6c test); EDX +-1 at.% ~ +-0.6 wt.% Al
 
 
-def facts(o34, o25):
+def facts(o34, o25, o26):
     """Soft likelihoods of AlloyBot's published observations (reference/Selvaraj_Kube_2026_AlloyBot_preprint.pdf).
     F1: a 3.4 cm3 button is made (fully melts within a 2-min melt at 4 x 115 A; Fig. 6d).
     F3: Ti-6Al-4V weighed 6.5 wt.% Al, measured 6.4 by EDX (+-1 at.%) after melting (Table 2): the Al lost over N_CYCLES
-        melts of a 3.4 cm3 button (button size and melt count not stated; assumed) is 0.1 +- 0.6 wt.%.
+        melts of the 2.6 cm3 (11 g, SI as read by the coordinator) button is 0.1 +- 0.6 wt.% (melt count assumed).
+        F3 also requires the button to keep its mass to within 2 % over the five melts (inferred, not stated: the metallic
+        constituents match the weighed values to +-1 at.%, so no gross evaporation).
     F2a/F2b: 25 cm3 is the stated practical limit (Sec. 2.3; a 25 cm3 Ti-6Al-4V button was made). Read as 'fully melts in
         one 2-min pass' (F2a) or 'does not, and needs the flips' (F2b); reported both ways, not used for predictions."""
     s = lambda x: 1 / (1 + np.exp(-x))
-    loss = N_CYCLES * o34["d_al_wt"]
-    return dict(F1=s((o34["melt_max"] - 0.98) / 0.005), F3=np.exp(-0.5 * ((loss - 0.1) / AL_SIGMA) ** 2),
-                F2a=s((o25["melt_max"] - 0.98) / 0.005), F2b=s((0.98 - o25["melt_max"]) / 0.005))
+    loss = N_CYCLES * o26["d_al_wt"]
+    mass = N_CYCLES * o26["mass_mg"] / (1e6 * D.V["rho"] * 2.6e-6)
+    return dict(F1=s((o34["melt_max"] - FULL) / 0.005), F3=np.exp(-0.5 * ((loss - 0.1) / AL_SIGMA) ** 2) * s((0.02 - mass) / 0.003),
+                F2a=s((o25["melt_max"] - FULL) / 0.005), F2b=s((FULL - o25["melt_max"]) / 0.005))
 
 
 def ensemble():
@@ -176,20 +182,30 @@ def ensemble():
     t0 = time.time()
     O = {v: run(P, volume=x) for v, x in VOLS.items()}
     print("ensemble %.0f s" % (time.time() - t0))
-    L = facts(O["3.4"], O["25"])
+    L = facts(O["3.4"], O["25"], O["2.6"])
     np.savez_compressed(OUT / "ensemble.npz", u=u, **{f"{v}_{k}": x for v, o in O.items() for k, x in o.items()}, **{f"w_{k}": x for k, x in L.items()})
+    w = L["F1"] * L["F3"]
+    post = {k: dict(zip(("p05", "p16", "p50", "p84", "p95"), map(float, wq(np.asarray(P[k]), w, [0.05, 0.16, 0.5, 0.84, 0.95])))) for k in D.NAMES}
+    json.dump(dict(ensemble="F1 + F3 (used below)", effective_samples=float(w.sum() ** 2 / (w**2).sum()), params=post,
+                   units=dict(h="W/m2K, solid contact", h_liquid="W/m2K, liquid contact", film="m", pressure="Pa", gap="m", r_tip="m", tilt="deg"),
+                   observations="F1 3.4 cm3 melts; F3 Al 6.5 -> 6.4 wt.% (EDX +-0.6 wt.%) and mass kept to 2 % over 5 x 2 min of a 2.6 cm3 button",
+                   source="scripts/design_study.py ensemble"), open(OUT / "posterior.json", "w"), indent=1)
     rows = []
     for lab, w in (("prior", np.ones(len(u))), ("F1 (3.4 cm3 melts)", L["F1"]), ("F3 (Al 6.5 -> 6.4 wt.%)", L["F3"]), ("F1 + F3 (used below)", L["F1"] * L["F3"]),
                    ("F1 + F3 + F2a (25 cm3 melts in one pass)", L["F1"] * L["F3"] * L["F2a"]), ("F1 + F3 + F2b (25 cm3 does not)", L["F1"] * L["F3"] * L["F2b"])):
         ess = w.sum() ** 2 / (w**2).sum()
         q = lambda k, f=1.0: " / ".join("%.2g" % (f * x) for x in wq(np.asarray(P[k]), w, [0.05, 0.5, 0.95]))
-        rows.append([lab, "%.0f" % ess, q("h"), q("qa"), q("eta"), q("film", 1e3), "%.2g" % wq(N_CYCLES * O["3.4"]["d_al_wt"], w, 0.5)])
+        rows.append([lab, "%.0f" % ess, q("h"), q("qa"), q("eta"), q("film", 1e3), "%.2g" % wq(N_CYCLES * O["2.6"]["d_al_wt"], w, 0.5), q("h_liquid"), q("nu"),
+                     " / ".join("%.0f" % x for x in wq(O["2.6"]["T_spot"], w, [0.05, 0.5, 0.95]))])
     write("ensemble.md", "\n".join(["# What AlloyBot's published observations imply", "",
                                     f"{N_ENS} Sobol points of the prior (alloybot/design.py PRIOR); each member run for 3.4, 10 and 25 cm3 at 4 x 115 A for 120 s, "
                                     "and weighted by soft likelihoods of the published observations (scripts/design_study.py facts). Cells: 5 / 50 / 95 % of the "
                                     "weighted ensemble. qa multiplies the arc-model anode heat; eta is the anode share of the electrical power (it only enters "
                                     "the voltage and electrode-water predictions, so the facts cannot move it).", "",
-                                    table(["observations used", "effective samples", "h (W/m2K)", "qa", "eta", "film (mm)", f"Al lost over {N_CYCLES} melts, median (wt.%)"], rows), "",
+                                    table(["observations used", "effective samples", "h solid contact (W/m2K)", "qa", "eta", "film (mm)", f"Al lost over {N_CYCLES} melts, median (wt.%)",
+                                           "h liquid contact (W/m2K)", "Nu", "spot T at arc-off, 2.6 cm3 (K)"], rows), "",
+                                    "AlloyBot's Al retention bounds the spot temperature at about 2460-2900 K (coordinator, from the same EDX number); compare the last "
+                                    "column. h is the solid-contact (skull) value, h_liquid the liquid-contact value used once the bottom is molten.", "",
                                     "The Al observation is weak: EDX has +-1 at.% uncertainty, about +-0.6 wt.% of Al, so it removes only members that lose more "
                                     "than about 1 wt.% in five melts. The button size and the number of melts of the Table 2 alloy are not published (assumed 3.4 cm3, "
                                     "5 x 2 min). The film thickness and pressure are not constrained by these facts."]))
@@ -202,7 +218,7 @@ def load_ensemble():
 
 
 # ---------------------------------------------------------------- global sensitivity
-TARGETS = [("3.4", "t_full", "time to full melt, 3.4 cm3 (s)"), ("3.4", "superheat", "superheat, 3.4 cm3 (K)"), ("3.4", "al_mg", "Al loss per cycle, 3.4 cm3 (mg)"),
+TARGETS = [("3.4", "t_full_or_ton", "time to full melt, 3.4 cm3 (s; arc time if never)"), ("3.4", "superheat", "superheat, 3.4 cm3 (K)"), ("3.4", "al_mg", "Al loss per cycle, 3.4 cm3 (mg)"),
            ("10", "melt", "melt fraction, 10 cm3"), ("25", "melt", "melt fraction, 25 cm3"), ("10", "skull", "skull, 10 cm3 (m)")]
 
 
@@ -232,10 +248,10 @@ def sobol(n=256):
     z = jnp.asarray(np.clip(np.asarray(jax.scipy.stats.norm.ppf(u[idx])), -6, 6))
     grad = {}
     for v in sorted({t[0] for t in TARGETS}):
-        J = jax.jit(jax.vmap(jax.jacfwd(lambda zz: {k: D.predict(D.from_z(zz), **{**BASE, "volume": VOLS[v]})[k] for k in ("t_full", "superheat", "al_mg", "melt", "skull")})))(z)
+        J = jax.jit(jax.vmap(jax.jacfwd(lambda zz: {k: D.predict(D.from_z(zz), **{**BASE, "volume": VOLS[v]})[k] for k in ("t_full_or_ton", "superheat", "al_mg", "melt", "skull")})))(z)
         for vv, k, lab in TARGETS:
             if vv == v:
-                g2 = np.mean(np.asarray(J[k]) ** 2, 0)
+                g2 = np.mean(np.nan_to_num(np.asarray(J[k]), posinf=0.0, neginf=0.0) ** 2, 0)
                 grad[lab] = g2 / max(g2.sum(), 1e-300)
     rows = [[lab] + ["%.2f / %.2f / %.2f" % (s1, st, grad[lab][i]) for i, (s1, st) in enumerate(zip(*res[lab]))] for lab in res]
     write("sobol.md", "\n".join(["# Global sensitivity", "",
@@ -254,7 +270,7 @@ def observe(z):
     a = D.predict(p, **BASE)
     b = D.predict(p, **{**BASE, "volume": 10e-6})
     c = D.predict(p, **{**BASE, "volume": 25e-6})
-    return dict(volts=a["volts"], P_hearth=a["P_hearth"], P_electrode=a["P_electrode"], T_top=a["T_top"], t_full_34=a["t_full"], t_full_10=b["t_full"],
+    return dict(volts=a["volts"], P_hearth=a["P_hearth"], P_electrode=a["P_electrode"], T_top=a["T_top"], t_full_34=a["t_full_or_ton"], t_full_10=b["t_full_or_ton"],
                 skull_10=b["skull"], skull_25=c["skull"], flips_10=flips(b), mass_mg=a["mass_mg"], d_al_wt=a["d_al_wt"], u_M=a["u_M"], T_cool10=a["T_cool10"], T_cool30=a["T_cool30"])
 
 
@@ -266,8 +282,8 @@ def flips(o, target=0.01):
 
 def targets(z):
     p = D.from_z(z)
-    a, b, c = (D.predict(p, **{**BASE, "volume": v}) for v in VOLS.values())
-    return dict(t_full_34=a["t_full"], superheat_34=a["superheat"], melt_10=b["melt"], melt_25=c["melt"], skull_10=b["skull"])
+    a, b, c = (D.predict(p, **{**BASE, "volume": v}) for v in (3.4e-6, 10e-6, 25e-6))
+    return dict(t_full_34=a["t_full_or_ton"], superheat_34=a["superheat"], melt_10=b["melt"], melt_25=c["melt"], skull_10=b["skull"])
 
 
 def measurements():
@@ -308,13 +324,14 @@ def fisher(m=48):
             F = np.eye(d)
             for name in chosen:
                 for key in meas[name][0]:
-                    g = np.asarray(JY[key][j])
-                    s = float(meas[name][1](float(Y[key][j])))
-                    F += np.outer(g, g) / s**2
+                    g = np.nan_to_num(np.asarray(JY[key][j]), posinf=0.0, neginf=0.0)
+                    s = max(float(meas[name][1](float(np.nan_to_num(Y[key][j])))), 1e-6)
+                    g = np.clip(g / s, -1e6, 1e6)
+                    F += np.outer(g, g)
             S = np.linalg.inv(F)
             eig.append(0.5 * np.linalg.slogdet(F)[1])
             for k in JT:
-                c = np.asarray(JT[k][j])
+                c = np.nan_to_num(np.asarray(JT[k][j]), posinf=0.0, neginf=0.0)
                 v0 = c @ c
                 red[k].append(1 - np.sqrt(c @ S @ c / v0) if v0 > 1e-30 else 0.0)
         return np.mean(eig), {k: np.mean(v) for k, v in red.items()}
@@ -327,8 +344,9 @@ def fisher(m=48):
         for j in range(m):
             F = np.eye(d)
             for key in keys:
-                g = np.asarray(JY[key][j])
-                F += np.outer(g, g) / float(meas[name][1](float(Y[key][j]))) ** 2
+                g = np.nan_to_num(np.asarray(JY[key][j]), posinf=0.0, neginf=0.0)
+                g = np.clip(g / max(float(meas[name][1](float(np.nan_to_num(Y[key][j])))), 1e-6), -1e6, 1e6)
+                F += np.outer(g, g)
             cons.append(1 - np.sqrt(np.diag(np.linalg.inv(F))))
         cons = np.mean(cons, 0)
         single[name] = (e, r)
@@ -365,7 +383,7 @@ def members(m=32, seed=4):
 def robust(P, currents, t_on, volume, risk=1.0, p_melt=0.9):
     """Mean + risk x std of Al loss per cycle, with a penalty when the chance of a full melt falls below p_melt."""
     o = jax.vmap(lambda p: D.predict(p, currents=currents, t_on=t_on, volume=volume))(P)
-    full = jnp.mean(jax.nn.sigmoid((o["melt_max"] - 0.985) / 0.004))
+    full = jnp.mean(jax.nn.sigmoid((o["melt_max"] - FULL) / 0.004))
     return jnp.mean(o["al_mg"]) + risk * jnp.std(o["al_mg"]) + 1e4 * jax.nn.relu(p_melt - full) ** 2, (full, o)
 
 
@@ -413,7 +431,7 @@ def optimise():
         """Edge of full melt; ``up``: full melt below the edge (volume), else above it (current)."""
         for _ in range(it):
             mid = 0.5 * (lo + hi)
-            ok = (fun(mid) >= 0.985) == up
+            ok = (fun(mid) >= FULL) == up
             lo, hi = jnp.where(ok, mid, lo), jnp.where(ok, hi, mid)
         return 0.5 * (lo + hi)
     vmax = jax.jit(jax.vmap(lambda p: jnp.exp(bisect(lambda lv: D.predict(p, volume=jnp.exp(lv))["melt_max"], jnp.log(1e-6), jnp.log(50e-6)))))(P)
@@ -443,7 +461,7 @@ def optimise():
 
 # ---------------------------------------------------------------- predictions table
 OBS = [("volts", "arc voltage per electrode (V)", 1), ("P_hearth", "hearth power at arc-off (W)", 1), ("P_electrode", "electrode cooling water, 4 electrodes (W)", 1),
-       ("t_full", "time to full melt (s)", 1), ("melt", "melt fraction at arc-off", 1), ("skull", "skull at arc-off (mm)", 1e3), ("superheat", "mean liquid superheat (K)", 1),
+       ("t_full", "time to full melt (s)", 1), ("melts_fully", "probability of melting through", 1), ("melt", "melt fraction at arc-off", 1), ("skull", "skull at arc-off (mm)", 1e3), ("superheat", "mean liquid superheat (K)", 1),
        ("T_top", "melt surface temperature (K)", 1), ("T_spot", "spot surface temperature (K)", 1), ("u_M", "surface speed estimate u_M (m/s)", 1),
        ("mass_mg", "mass loss per cycle (mg)", 1), ("d_al_wt", "Al change per cycle (wt.%)", 1), ("T_cool10", "surface T 10 s after arc-off (K)", 1),
        ("T_cool30", "surface T 30 s after arc-off (K)", 1)]
@@ -467,12 +485,21 @@ def predict_table():
         rows = []
         for k, name, sc_ in OBS:
             x = np.asarray(o[k]) * sc_
-            g2 = np.mean(np.asarray(J[k]) ** 2, 0)
+            if k == "t_full":
+                x = x[np.isfinite(x)] if np.isfinite(x).any() else np.array([np.inf])
+            if k == "melts_fully":
+                rows.append([name, "%.2f" % x.mean(), "-", "h", CHANGES.get("melt", "")])
+                continue
+            g2 = np.mean(np.nan_to_num(np.asarray(J[k]), posinf=0.0, neginf=0.0) ** 2, 0)
             dom = D.NAMES[int(np.argmax(g2))] if g2.sum() > 0 else "-"
+            if not np.isfinite(x).any():
+                rows.append([name, "never", "-", dom, CHANGES.get(k, "")])
+                continue
             rows.append([name, "%.3g" % np.median(x), "[%.3g, %.3g]" % tuple(np.percentile(x, [16, 84])), dom, CHANGES.get(k, "")])
         blocks += [f"## {lab}", "", table(["observable", "median", "68 % interval", "dominant unknown", "changes with"], rows), ""]
     write("predictions.md", "\n".join(["# Predictions for the next runs", "",
-                                       "96 members of the F1+F3-conditioned ensemble (published observations F1, 3.4 cm3 melts, and F3, Al 6.5 -> 6.4 wt.%; ensemble.md). Interval: 16-84 % of the "
+                                       "Time to full melt is the first time the melt fraction reaches design.FULL, over the members that melt through; the next row gives the "
+                                       "share that does. 96 members of the F1+F3-conditioned ensemble (published observations F1, 3.4 cm3 melts, and F3, Al 6.5 -> 6.4 wt.%; ensemble.md). Interval: 16-84 % of the "
                                        "ensemble; it covers the unknown inputs only, not the reduced model's own error (results/design/validation.md). Dominant unknown: "
                                        "largest mean squared derivative in the copula variable. 'changes with': the pending arc fix (voltage and cathode, hence anode heat) "
                                        "or pool fix (evaporation law with boiling limit, resolved surface layer, decay-rate mixing metric).", ""] + blocks))
@@ -490,7 +517,7 @@ def opmap(nv=13, ni=14):
     u, O, w = load_ensemble()
     P = D.from_unit(jnp.asarray(u))
     hq = 10 ** wq(np.log10(np.asarray(P["h"])), w, [0.16, 0.5, 0.84])
-    base = dict({k: jnp.asarray(x) for k, x in D.NOMINAL.items()}, qa=jnp.asarray(wq(np.asarray(P["qa"]), w, 0.5)), film=jnp.asarray(wq(np.asarray(P["film"]), w, 0.5)))
+    base = dict({k: jnp.asarray(x) for k, x in D.NOMINAL.items()}, **{k: jnp.asarray(wq(np.asarray(P[k]), w, 0.5)) for k in ("qa", "film", "h_liquid", "nu")})
     vol, cur = np.geomspace(1e-6, 30e-6, nv), np.geomspace(20.0, 250.0, ni)
     V_, I_ = (a.ravel() for a in np.meshgrid(vol, cur, indexing="ij"))
     tb = float(D.t_boil(101325.0))
@@ -500,8 +527,9 @@ def opmap(nv=13, ni=14):
     for lab, h in zip(("h16", "h50", "h84"), hq):
         o = f(jnp.asarray(V_), jnp.asarray(I_), jnp.asarray(h))
         M[lab] = {k: np.asarray(o[k]).reshape(nv, ni) for k in keys}
-    json.dump(dict(volume_cm3=(vol * 1e6).tolist(), current_A=cur.tolist(), h=dict(zip(("h16", "h50", "h84"), hq.tolist())), T_boil=tb, t_on=120.0,
-                   maps={lab: {k: m[k].tolist() for k in keys} for lab, m in M.items()}), open(OUT / "operating_map.json", "w"))
+    json.dump(dict(volume_cm3=(vol * 1e6).tolist(), current_A=cur.tolist(), h=dict(zip(("h16", "h50", "h84"), hq.tolist())), fixed={k: float(v) for k, v in base.items()}, T_boil=tb, t_on=120.0,
+                   maps={lab: {k: np.where(np.isfinite(m[k]), m[k], -1.0).tolist() for k in keys} for lab, m in M.items()},
+                   note="t_full = -1 where the button never melts through; full melt = melt fraction >= design.FULL"), open(OUT / "operating_map.json", "w"))
     X, Y = np.meshgrid(cur, vol * 1e6)
     plt.rcParams.update({"font.size": 8})
 
@@ -511,7 +539,7 @@ def opmap(nv=13, ni=14):
         cl = ax.contour(X, Y, z, levels=levels[::2], colors="k", linewidths=0.4)
         ax.clabel(cl, fmt=fmt, fontsize=6)
         for lab, ls in (("h16", ":"), ("h84", "--"), ("h50", "-")):
-            ax.contour(X, Y, M[lab]["melt_max"], levels=[0.985], colors="w", linestyles=ls, linewidths=1.2)
+            ax.contour(X, Y, M[lab]["melt_max"], levels=[FULL], colors="w", linestyles=ls, linewidths=1.2)
         ax.plot([115, 115], [3.4, 25], "o", mfc="none", mec="r", ms=6)
         for v in (3.4, 25):
             ax.annotate(f"{v:g} cm$^3$", (115, v), (5, 3), textcoords="offset points", color="r", fontsize=7)
@@ -527,11 +555,11 @@ def opmap(nv=13, ni=14):
     panel(axs[0], m["melt_max"], np.linspace(0, 1, 11), "viridis", "melt-through fraction", "%.1f")
     panel(axs[1], m["T_spot"] / tb, np.linspace(0.5, 1.0, 11), "magma", f"peak surface T / boiling point ({tb:.0f} K)", "%.2f")
     panel(axs[2], np.maximum(m["al_mg"], 1e-3), np.geomspace(1e-2, 1e3, 11), "cividis", "Al lost per melt (mg)", "%.2g", log=True)
-    fig.suptitle(f"Reduced model at h = {hq[1]:.2g} W/m$^2$K (median of the F1+F3 ensemble; qa, film at their medians)\nwhite: full-melt boundary at h = "
+    fig.suptitle(f"Reduced model at h = {hq[1]:.2g} W/m$^2$K (solid contact, median of the F1+F3 ensemble; h_liquid, Nu, qa, film at their medians)\nwhite: full-melt boundary at h = "
                  f"{hq[0]:.2g} (dotted), {hq[1]:.2g} (solid), {hq[2]:.2g} (dashed); red: AlloyBot 4 x 115 A buttons", fontsize=8)
     fig.savefig(OUT / "operating_map.png", dpi=130)
     fig, ax = plt.subplots(figsize=(4.2, 3.4), constrained_layout=True)
-    panel(ax, np.minimum(m["t_full"], 120.0), np.linspace(0, 120, 13), "viridis", "time to full melt (s; 120 = not within the melt)", "%.0f")
+    panel(ax, np.where(np.isfinite(m["t_full"]), m["t_full"], np.nan), np.linspace(0, 120, 13), "viridis", "time to full melt (s); blank: never melts through", "%.0f")
     fig.savefig(OUT / "operating_map_tfull.png", dpi=130)
     print("opmap h quantiles", hq)
 
@@ -556,7 +584,23 @@ def confirm():
                                     table(["run", "setting", "melt at arc-off", "time to full melt (s)", "melt at 2/5/10 s", "hearth W", "peak surface T (K)", "3-D wall (s)"], rows)]))
 
 
-STAGES = dict(calibrate=calibrate, ensemble=ensemble, opmap=opmap, sobol=sobol, fisher=fisher, optimise=optimise, predict=predict_table, confirm=confirm)
+def flips_pool():
+    """Melts (flips) to homogeneity: the reduced model's compartment estimate now; the pool model's composition field and
+    flip sequence when results/pool/*flip*.json appear (listed as found, keys reported as they are)."""
+    found = sorted(POOL.glob("*flip*.json"))
+    u, O, w = load_ensemble()
+    lines = ["# Melts to homogeneity", "", "Reduced model (compartment estimate: each melt mixes melt fraction x (1 - exp(-t_liquid/t_mix)) "
+             "of the button; melts to bring the unmixed fraction below 1 %), F1+F3 ensemble, 5 / 50 / 95 %, 4 x 115 A, 120 s:", ""]
+    for v in VOLS:
+        lines.append(f"- {v} cm3: " + " / ".join("%.1f" % x for x in wq(O[v]["flips"], w, [0.05, 0.5, 0.95])))
+    lines += ["", "Pool model (composition field and flip sequence): " + (", ".join(f.name for f in found) if found else "pending; no results/pool/*flip*.json yet.")]
+    for f in found:
+        d = json.loads(f.read_text())
+        lines.append(f"- {f.stem}: " + ", ".join(f"{k} = {d[k]}" for k in d if isinstance(d[k], (int, float, str)))[:400])
+    write("flips.md", "\n".join(lines))
+
+
+STAGES = dict(calibrate=calibrate, ensemble=ensemble, opmap=opmap, sobol=sobol, fisher=fisher, optimise=optimise, predict=predict_table, flips=flips_pool, confirm=confirm)
 
 if __name__ == "__main__":
     for s in sys.argv[1:] or list(STAGES):

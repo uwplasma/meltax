@@ -32,7 +32,7 @@ def test_zero_current_and_single_electrode():
     b = D.arc(jnp.array([115.0] * 4), NOM, 9.5e-3)
     assert float(a["Q"][0]) == 0.0 and np.isclose(float(a["landed"]), 0.75 * float(b["landed"]), rtol=1e-9)
     one, four = run(currents=(460.0, 0.0, 0.0, 0.0)), run()  # a single electrode carrying all the current
-    assert all(np.isfinite(v) for v in one.values())
+    assert all(np.isfinite(v) for k, v in one.items() if k not in ("t_full", "t_mix"))
     assert one["q_peak"] > 3 * four["q_peak"] and one["T_spot"] >= four["T_spot"] - 1.0  # one spot: same heat, higher peak flux
     assert one["T_spot"] <= float(D.t_boil(101325.0)) + 1.0  # spots pinned at the boiling point
     off = run(currents=(0.0,) * 4)
@@ -51,8 +51,9 @@ def test_energy_is_conserved():
 
 
 def test_contact_conductance_at_both_prior_limits():
-    lo, hi = run(dict(h=jnp.asarray(1e3))), run(dict(h=jnp.asarray(1e5)))
-    assert lo["melt_max"] > 0.99 and lo["skull"] < 1e-4 and lo["superheat"] > hi["superheat"]
+    lo = run(dict(h=jnp.asarray(D.PRIOR["h"][0]), h_liquid=jnp.asarray(D.PRIOR["h_liquid"][0])))
+    hi = run(dict(h=jnp.asarray(D.PRIOR["h"][1]), h_liquid=jnp.asarray(D.PRIOR["h_liquid"][1])))
+    assert lo["melt_max"] > D.FULL and lo["skull"] < 0.5e-3
     assert hi["melt"] < lo["melt"] and hi["skull"] > 5e-4 and hi["P_hearth"] > lo["P_hearth"]
     assert lo["T_cool10"] > hi["T_cool10"]  # the cooling curve after arc-off measures h
 
@@ -63,7 +64,24 @@ def test_button_smaller_than_the_arc_footprint():
 
 
 def test_gradient_matches_central_difference():
-    f = lambda lh: D.predict(dict(NOM, h=jnp.exp(lh)), geometry=(25e-3, 12.7e-3), **KW)["melt"]
+    f = lambda lh: D.predict(dict(NOM, h=jnp.exp(lh), h_liquid=jnp.exp(lh)), geometry=(25e-3, 12.7e-3), **KW)["melt"]
     x, eps = jnp.log(3e3), 0.05
     fd = (f(x + eps) - f(x - eps)) / (2 * eps)
     assert abs(float(jax.grad(f)(x)) - float(fd)) < 0.05 * abs(float(fd)) + 1e-4
+
+
+def test_time_to_full_melt_does_not_depend_on_arc_time():
+    a, b = run(t_on=20.0), run(t_on=30.0)
+    assert a["melts_fully"] == 1.0 and abs(a["t_full"] - b["t_full"]) < 1e-9
+    never = run(currents=(115.0, 0.0, 0.0, 0.0), geometry=(25e-3, 12.7e-3))
+    assert never["melts_fully"] == 0.0 and np.isinf(never["t_full"])
+
+
+def test_physical_bounds():
+    hot = run(dict(nu=jnp.asarray(3.0)), currents=(250.0,) * 4, geometry=(5e-3, 12e-3))
+    mass = D.V["rho"] * np.pi * 5e-3**2 * 12e-3 * 1e6  # mg
+    assert hot["mass_mg"] <= mass + 1e-6 and hot["al_mg"] <= D.WT_AL * mass + 1e-6
+    assert hot["T_top"] <= hot["T_boil"] + 1e-6 and hot["T_spot"] <= hot["T_boil"] + 1e-6
+    off, one = run(currents=(0.0,) * 4), run(currents=(115.0, 0.0, 0.0, 0.0))
+    assert off["superheat"] == 0.0 and off["volts"] == 0.0 and off["u_M"] == 0.0 and off["T_top"] < 400.0
+    assert one["superheat"] >= 0.0

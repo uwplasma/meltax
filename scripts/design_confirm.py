@@ -20,17 +20,17 @@ SQ = 2.5e-3
 
 
 def full(t, f):
-    return float(t[np.argmax(f >= 0.99)]) if (f >= 0.99).any() else None
+    return float(t[np.argmax(f >= D.FULL)]) if (f >= D.FULL).any() else None
 
 
 def setup(I, t_on, vol, h):
     """Geometry, parameters, W per ampere of the Gaussian spots, and the reduced-model history for one setting."""
     R, H = (float(x) for x in D.button(vol))
-    p = dict({k: jnp.asarray(v) for k, v in D.NOMINAL.items()}, h=jnp.asarray(h))
+    p = dict({k: jnp.asarray(v) for k, v in D.NOMINAL.items()}, h=jnp.asarray(h), h_liquid=jnp.asarray(h))  # one h, as in the 3-D runs
     a = D.arc((I,) * 4, p, R)
     cap = float(D.captured(R, float(a["foot"]), SQ))
     volts = float(a["landed"]) / (4 * I * cap)  # W per ampere on a Gaussian spot that lands the same power
-    red = dict(zip(D.KEYS, np.asarray(D.column(R, H, 4 * I * volts * cap, jnp.asarray([I * volts / (2 * np.pi * SQ**2)]), 4, SQ, 1e9, p, t_end=t_on)).T))
+    red = dict(zip(D.KEYS, np.asarray(D.column(R, H, 4 * I * volts * cap, jnp.asarray([I * volts / (2 * np.pi * SQ**2)]), 4, SQ, 1e9, p, t_end=t_on, nu=p["nu"])).T))
     return R, H, volts, 4 * I * volts * cap, red
 
 
