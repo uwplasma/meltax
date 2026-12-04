@@ -184,3 +184,34 @@ def test_evaporation_derivatives_are_finite_from_room_temperature_to_above_boili
             assert np.isfinite(np.asarray(jax.vmap(jax.jacfwd(f))(T))).all()
             assert np.isfinite(np.asarray(jax.vmap(jax.grad(f))(T))).all()
         assert np.isfinite(np.asarray(jax.vmap(jax.grad(lambda x: M.evaporation(x, film)[1]))(T))).all()
+
+
+def test_ideal_lens_and_butler_reduce_to_the_pure_elements():
+    for B in ("Al", "Nb", "Ta"):
+        xl, xs = M.lens(jnp.asarray(M.ELEMENTS["Ti"][0]), "Ti", B)
+        assert abs(float(xl)) < 1e-9 and abs(float(xs)) < 1e-9
+        xl, xs = M.lens(jnp.asarray(M.ELEMENTS[B][0]), "Ti", B)
+        assert float(xl) == pytest.approx(1.0, abs=1e-9) and float(xs) == pytest.approx(1.0, abs=1e-9)
+        for x, e in ((0.0, "Ti"), (1.0, B)):
+            assert float(M.butler(2500.0, x, "Ti", B)) == pytest.approx(M.ELEMENTS[e][4] + M.ELEMENTS[e][5] * (2500.0 - M.ELEMENTS[e][0]), abs=1e-6)
+
+
+@pytest.mark.parametrize("axis", [2, 0])
+def test_diffusion_couple_follows_erfc(axis):
+    import run_pool
+
+    assert run_pool.couple(16, axis) < 0.02
+
+
+def test_march_skips_rounding_remainders_and_honours_the_step_scale():
+    # regression: a one-ulp remainder of t at a stage end (3.6e-15 s at t = 30 s) was taken as a step, and the incremental
+    # pressure (~ 1/dt) poisoned the next stage; a retry must really change the step (the scale is a traced argument)
+    H = 0.012
+    pool = P.Pool(9.5e-3, H, P.electrodes(H), lambda t: jnp.full(4, 115.0), n=8, top=2.0)
+    s = dict(pool.init(2300.0), t=jnp.asarray(np.nextafter(30.0, 0.0)))
+    out = pool.march(s, 3, 30.0)
+    assert float(out["t"]) == float(s["t"]) and float(jnp.abs(out["p"]).max()) == 0.0
+    s = pool.init(2300.0)
+    dt = pool.timestep(s)
+    assert float(pool.march(s, 1, 1.0, 0.5)["t"]) == pytest.approx(0.5 * dt, rel=1e-12)
+    assert float(pool.march(s, 1, 1.0, 1.0)["t"]) == pytest.approx(dt, rel=1e-12)

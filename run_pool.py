@@ -14,6 +14,9 @@ from alloybot import pool as P
 
 OUT = Path(__file__).parent / "results" / "pool"
 BUTTONS = {"3.4cm3": (9.5e-3, 12.0e-3), "25cm3": (25.0e-3, 12.7e-3)}  # radius, height of the equivalent cylinder
+for _v in (2.6, 3.4, 10.0, 25.0):  # cylinders of the volume and the height of the 150-degree sessile drop
+    _H = P.sessile_drop(_v * 1e-6)["height"]
+    BUTTONS[f"{_v:g}drop"] = (float(np.sqrt(_v * 1e-6 / (np.pi * _H))), float(_H))
 PHOTO = jnp.array([20.0, 50.0, 40.0, 30.0])  # A at 45, 135, 225, 315 deg in Fig. 5i of the AlloyBot preprint
 
 
@@ -146,6 +149,12 @@ def simulate(name, button, nel, cur, n=32, t_melt=20.0, t_mix=10.0, T0=300.0, sa
                T_surface=dict(max=float(Ts[top].max()) if top.any() else None, min=float(Ts[top].min()) if top.any() else None),
                al_loss_g_per_s=dict(vacuum=float((M.al_flux_vacuum(Ts) * top).sum() * dA * 1e3),
                                     argon_film_1mm=float((np.asarray(M.evaporation(Ts, 1e-3)[0]["Al"]) * top).sum() * dA * 1e3)))
+    mh = np.array([(m["t"], m["melt_fraction"], m["al_loss_kg_s"], m["hot_fraction"]) for m in log])
+    late = np.abs(mh[:, 1] - mh[-1, 1]) > 0.01  # steady: melt fraction within 0.01 of its final value from then on
+    r, sk = np.hypot(pool.g["X"], pool.g["Y"])[..., 0] / R, ((1 - np.asarray(f)) * np.asarray(pool.metal) * dV / dA).sum(-1)
+    res.update(al_loss_mg=float(np.trapezoid(mh[:, 2], mh[:, 0]) * 1e6), hot_fraction=dict(end=float(mh[-1, 3]), mean_last_half=float(mh[mh[:, 0] > 0.5 * t_melt, 3].mean())),
+               top=float(kw.get("top", 1.0)), t_steady_s=float(mh[np.nonzero(late)[0][-1] + 1, 0]) if late.any() else 0.0, source=kw.get("maps") or "prescribed Gaussian spots",
+               skull_mm={f"{lo:g}-{hi:g}R": float(sk[(r >= lo) & (r < hi)].mean() * 1e3) for lo, hi in ((0, 0.2), (0.2, 0.4), (0.4, 0.6), (0.6, 0.8), (0.8, 1.0))})
     (OUT / f"{name}_n{n}.json").write_text(json.dumps(res, indent=1))
     if save:
         np.savez_compressed(OUT / f"{name}_n{n}.npz", T=np.asarray(T, np.float32), f=np.asarray(f, np.float32), U=np.asarray(s["U"], np.float32),
@@ -301,7 +310,23 @@ def furnace_cases():
     runs["edge_molten_start"] = dict(base, T0=2300.0)
     for c in (1e8, 1e9):  # Carman-Kozeny 180 mu/lambda^2 = 7e7 (lambda 100 um) to 3e8 (50 um)
         runs[f"edge_darcy_{c:g}"] = dict(base, darcy=c)
+    # two-state hearth contact (solid 1e3, liquid 3e4 W/m2K, alloybot_checks.md), one 2-min melt, drop-height cylinders;
+    # heat from the newest corrected arc map in results/arc/ when there is one, else the pre-fix map, and Gaussian spots
+    two = dict(nel=4, h_contact=1e3, h_liquid=3e4, t_melt=120.0, t_mix=5.0)
+    for vol in ("2.6drop", "3.4drop", "10drop", "25drop"):
+        runs[f"two_gauss_{vol}"] = dict(two, button=vol, cur=lambda t: jnp.full(4, 115.0))
+        runs[f"two_map_{vol}"] = dict(two, button=vol, maps=latest_map())
+        runs[f"two_stepped_{vol}"] = dict(two, button=vol, cur=rotating(1.0, 460.0 / 140.0))  # published pattern, 1 s period, 460 A
+    for r in (2.5, 4.0, 6.0):  # radius of the ring of arc feet (mm): the main geometric unknown
+        runs[f"foot{r:g}_gauss_3.4drop"] = dict(two, button="3.4drop", cur=lambda t: jnp.full(4, 115.0), el_kw=dict(foot=r * 1e-3), t_melt=60.0)
     return runs
+
+
+def latest_map(stem="alloybot_4x115_"):
+    """Newest anode-map file of the four-arc furnace in results/arc/ (corrected arc model); the pre-fix map of
+    results/arc/earlier/ when none is there. Runs record the file they used ('source' in their JSON)."""
+    new = sorted((OUT.parent / "arc").glob(f"{stem}*.npz"), key=lambda f: f.stat().st_mtime)
+    return new[-1].stem if new else f"{stem}250um"
 
 
 def furnace(name, n=32, top=4.0, tag=""):
@@ -324,12 +349,13 @@ SS304 = dict(T_sol=1670.0, T_liq=1730.0, rho=6926.0, beta=1.0e-4, mu=6.0e-3, k_3
 # bottom conductance (plate on an insulating support) are assumed; arc efficiency 0.8 from Zacharia & David (1991) Table 2.
 
 
-def weld(current, voltage, sigma_q_mm, n=64, t_end=5.0, dgamma_dT=-0.35e-4, top=4.0, sulphur=None):
-    """Stationary GTA spot weld on 304 stainless steel (Zacharia & David 1991, Table 2 cases 4 and 5): pool size after t_end."""
+def weld(current, voltage, sigma_q_mm, n=64, t_end=5.0, dgamma_dT=-0.35e-4, top=4.0, sulphur=None, **over):
+    """Stationary GTA spot weld on 304 stainless steel (Zacharia & David 1991, Table 2 cases 4 and 5): pool size after t_end.
+    ``over``: further property overrides (e.g. sigma_j, k_liq, mu), recorded in the file name."""
     t0, R, H = time.time(), 12e-3, 10e-3
     sq = float(sigma_q_mm) * 1e-3
     pool = P.Pool(R, H, P.electrodes(H, n=1, gap=3e-3), lambda t: jnp.full(1, float(current)), n=int(n), top=float(top), film=0.0,
-                  arc_voltage=float(voltage), sigma_q=sq, sigma_j=sq, dgamma_dT=float(dgamma_dT), sulphur=None if sulphur is None else float(sulphur), **SS304)
+                  arc_voltage=float(voltage), sigma_q=sq, **{"sigma_j": sq, "dgamma_dT": float(dgamma_dT), "sulphur": None if sulphur is None else float(sulphur), **SS304, **over})
     log = []
     s = pool.run(pool.init(300.0), float(t_end), chunk=100, log=log)
     T, f = (np.asarray(a) for a in pool.thermo(s["h"]))
@@ -344,8 +370,11 @@ def weld(current, voltage, sigma_q_mm, n=64, t_end=5.0, dgamma_dT=-0.35e-4, top=
     Ts = np.asarray(pool.surface(*(lambda T, f: (T, pool.conductivity(T, f)))(*pool.thermo(s["h"])), s["t"])[0])
     res = dict(current=float(current), voltage=float(voltage), sigma_q_mm=float(sigma_q_mm), n=int(n), t_end=float(t_end), dgamma_dT=float(dgamma_dT), sulphur_wt_pct=sulphur,
                diameter_mm=2 * radius * 1e3, depth_mm=depth * 1e3, T_peak_K=float(Ts.max()), u_surface_max=float((speed[..., -1] * (f[..., -1] > 0.99)).max()),
-               u_max=float((speed * (f > 0.99)).max()), wall_s=time.time() - t0, history=[(m["t"], m["melt_fraction"], m["u_max"], m["T_surf_max"]) for m in log])
-    (OUT / f"weld_{float(current):g}A_s{float(sigma_q_mm):g}{'' if sulphur is None else '_S' + str(sulphur)}_n{int(n)}.json").write_text(json.dumps(res, indent=1))
+               u_max=float((speed * (f > 0.99)).max()), wall_s=time.time() - t0, history=[(m["t"], m["melt_fraction"], m["u_max"], m["T_surf_max"]) for m in log],
+               top=float(top), dz_top_mm=float(pool.d[2][-1]) * 1e3, over=over, T_centre_K=float(Ts[c - 1 : c + 1, c - 1 : c + 1].mean()),
+               u_radial_centre=float(np.asarray(s["U"])[0, c + 1 : c + 4, c - 1 : c + 1, -1].mean()))
+    tag = "".join(f"_{k}{v:g}" for k, v in over.items()) + ("" if float(t_end) == 5.0 else f"_t{float(t_end):g}") + ("" if float(top) == 4.0 else f"_top{float(top):g}")
+    (OUT / f"weld_{float(current):g}A_s{float(sigma_q_mm):g}{'' if sulphur is None else '_S' + str(sulphur)}{tag}_n{int(n)}.json").write_text(json.dumps(res, indent=1))
     print("weld %g A sigma %g mm n %d: diameter %.2f mm depth %.2f mm Tpeak %.0f K u_surf %.3f m/s wall %.0f s" % (
         float(current), float(sigma_q_mm), int(n), res["diameter_mm"], res["depth_mm"], res["T_peak_K"], res["u_surface_max"], res["wall_s"]), flush=True)
 
@@ -565,7 +594,7 @@ def property_spread(h=7.5e3, power=4700.0, q_peak=9.5e7):
     print("\n".join(out))
 
 
-RECOIL_T = 2650.0  # K: 0.54 p_sat(T) = 450 Pa (largest arc pressure of the maps) with the code's vapour fits
+RECOIL_T = P.T_RECOIL  # K: 0.54 p_sat(T) = 450 Pa (largest arc pressure of the maps) with the code's vapour fits
 
 
 def furnace_report():
@@ -611,17 +640,22 @@ def validation_report():
     """results/pool/validation.md: stationary GTA spot welds (304 SS) and tin melting against the published numbers."""
     out = ["# Validation against published cases", "",
            "## Stationary GTA spot weld, 304 stainless steel (Zacharia & David 1991, Table 3, cases 4-5, OSTI 6292869, opened)", "",
-           "Inputs from the paper: current, voltage, efficiency 0.8, d gamma/dT = -0.35e-4 N/m/K (Table 2 as printed). Not stated there and",
-           "assumed: weld time 5 s (the companion 1989 report, OSTI 6302008, 150 A, 5 s), Gaussian heat-flux radius (sigma 1.22 mm =",
-           "r_b/sqrt(6) for the 3 mm arc radius of the 1989 report with their exp(-3 r^2/r_b^2) form, and 2.0 mm), current radius = heat radius.",
-           "Properties: Kim, ANL-75-55 (1975) (liquid k estimated there, viscosity of iron). Molecular transport; no enhancement factor.", "",
-           "| current (A) | sigma (mm) | n | diameter sim / exp / their model (mm) | depth sim / exp / their model (mm) | peak T sim / exp / their model (K) | u surface max (m/s) |",
-           "|---|---|---|---|---|---|---|"]
+           "What the paper states (full text read): 4 x 4 x 1 cm specimens of a 304 heat with 220 ppm S; current, voltage, efficiency 0.8",
+           "(Table 2); cases 4-5 repeat 100 and 150 A with a constant d gamma/dT = -0.35e-4 N/m/K; Gaussian arc flux of an effective radius",
+           "whose value is not given; experiments from Kraus, Welding J. 68(7) 269s (1989) (not opened: weld time, arc length not known).",
+           "Weld time and heat radius are therefore assumed: 5 s and sigma 1.22 mm = r_b/sqrt(6) with r_b = 3 mm, both from the",
+           "companion report OSTI 6302008 (1989, read), which simulates 150 A, 14 V, 5 s spot welds on other heats (90 and 240 ppm S,",
+           "30 x 30 x 6 mm) with an arc radius of 3 mm and EFFECTIVE transport: viscosity 0.05 Pa s and conductivity 0.37 cal/cm/s/K",
+           "= 155 W/m/K, about 8 and 9 times the molecular values. Rows with k_liq155_mu0.05 use those; current radius = heat radius",
+           "unless sigma_j is named. Properties: Kim, ANL-75-55 (1975) (liquid k estimated there, viscosity of iron).", "",
+           "| file | current (A) | sigma (mm) | n | top cell (um) | diameter sim / exp / their model (mm) | depth sim / exp / their model (mm) | peak T sim / exp / their model (K) | T centre (K) | u surface max (m/s) | centre flow |",
+           "|---|---|---|---|---|---|---|---|---|---|---|"]
     for f in sorted(OUT.glob("weld_*.json")):
         d = json.loads(f.read_text())
         e = ZACHARIA[d["current"]]
-        out.append(f"| {d['current']:.0f} | {d['sigma_q_mm']:g} | {d['n']} | {d['diameter_mm']:.2f} / {e[0]} / {e[3]} | {d['depth_mm']:.2f} / {e[1]} / {e[4]} | "
-                   f"{d['T_peak_K']:.0f} / {e[2]:.0f} / {e[5]:.0f} | {d['u_surface_max']:.3f} |")
+        ur = d.get("u_radial_centre")
+        out.append(f"| {f.stem} | {d['current']:.0f} | {d['sigma_q_mm']:g} | {d['n']} | {d.get('dz_top_mm', float('nan')) * 1e3:.0f} | {d['diameter_mm']:.2f} / {e[0]} / {e[3]} | {d['depth_mm']:.2f} / {e[1]} / {e[4]} | "
+                   f"{d['T_peak_K']:.0f} / {e[2]:.0f} / {e[5]:.0f} | {d.get('T_centre_K', float('nan')):.0f} | {d['u_surface_max']:.3f} | {'-' if ur is None else ('outward' if ur > 0 else 'inward')} |")
     out += ["", "Peak pool velocity for comparison (other source, computed with a unified arc model, SUS304, 150 A): 47-54 cm/s from 1 to 20 s,",
             "Marangoni alone 18 cm/s with d gamma/dT = -4.58e-4 (Tanaka, Ushio & Lowke, Trans. JWRI 32, 259 (2003), opened).", "",
             "## Melting of tin in a side-heated square cavity (Hannoun, Alexiades & Mai, Numer. Heat Transfer B 44, 253 (2003), opened)", "",
@@ -648,7 +682,7 @@ def decay_metrics(t, cov, upto=0.3):
     return rate, (float(t[below[0]]) if len(below) else None)
 
 
-def mixing_placements(case, n=32, t_run=4.0, t_start=40.0):
+def mixing_placements(case, n=32, t_run=4.0, t_start=40.0, top=4.0, tag=""):
     """Restart a furnace run from its saved end state and follow three tracer placements (lower half, x < 0, y < 0)
     for ``t_run`` s. The deviation is measured only on cells that were liquid when the tracer was released and are still
     liquid, so newly melted cells do not enter. Writes mixing_<case>_n<n>.json."""
@@ -660,8 +694,8 @@ def mixing_placements(case, n=32, t_run=4.0, t_start=40.0):
     for k in ("t_melt", "t_mix", "nel"):
         kw.pop(k, None)
     cur = kw.pop("cur")
-    pool = P.Pool(R, H, P.electrodes(H), cur, n=int(n), top=4.0, **kw)
-    d = np.load(OUT / f"furnace_{case}_n{int(n)}.npz")
+    pool = P.Pool(R, H, P.electrodes(H), cur, n=int(n), top=float(top), **kw)
+    d = np.load(OUT / f"furnace_{case}{tag}_n{int(n)}.npz")
     T, f, U = (jnp.asarray(d[k], float) for k in ("T", "f", "U"))
     v = pool.v
     h = jnp.where(T < v["T_sol"], v["cp_sol"] * T, jnp.where(f < 1.0, pool.hs + f * (pool.hl - pool.hs), pool.hl + v["cp_liq"] * (T - v["T_liq"])))
@@ -684,7 +718,7 @@ def mixing_placements(case, n=32, t_run=4.0, t_start=40.0):
         rate, t20 = decay_metrics(t, cov)
         res[label] = dict(rate_per_s=rate, time_to_20pc_s=t20, history=list(zip(t, (np.asarray(cov) / cov[0]).tolist())))
         print(case, label, "rate %.2f /s, time to 20 %% %s s" % (rate, t20), flush=True)
-    (OUT / f"mixing_{case}_n{int(n)}.json").write_text(json.dumps(res, indent=1))
+    (OUT / f"mixing_{case}{tag}_n{int(n)}.json").write_text(json.dumps(res, indent=1))
 
 
 def alloybot_checks(cycles=5, cycle_s=120.0):
@@ -769,6 +803,259 @@ def tables():
     print("\n".join(out))
 
 
+# ---------------------------------------------------------------- composition (binary A-B, c = mass fraction of B)
+def couple(n=32, axis=2, D=1e-6, t_end=1.0):
+    """Diffusion couple without flow, Ti-Ta liquid held at 3400 K (above both liquidi): c = 1 for x > 0, 0 below, in
+    -L < x < L with no-flux walls; exact: the period-4L even extension, c = sum_m [erf((x - 4mL)/w) - erf((x - 4mL - 2L)/w)]/2,
+    w = 2 sqrt(D t). axis 2 (vertical) runs through the implicit solve, axis 0 through the explicit flux. Largest error."""
+    from scipy.special import erf
+
+    R = H = 8e-3
+    pool = P.Pool(R, H, P.electrodes(H, n=1), lambda t: jnp.zeros(1), n=int(n), margin=0.5, flow=False, frozen=True, film=None, D=D, alloy=("Ti", "Ta"))
+    x, L = (pool.g["Z"] - H / 2, H / 2) if axis == 2 else (pool.g["X"], 0.5 * R)
+    s = pool.init(3400.0)
+    s["c"] = jnp.asarray((x > 0) * 1.0)
+    s["h"] = pool.enthalpy(3400.0 + 0 * s["c"], s["c"])
+    s = pool.run(s, float(t_end))
+    w = 2 * np.sqrt(D * t_end)
+    exact = sum(0.5 * (erf((x - 4 * m * L) / w) - erf((x - 4 * m * L - 2 * L) / w)) for m in range(-3, 4))
+    return float(np.abs(np.asarray(s["c"]) - exact).max())
+
+
+def rayleigh_taylor(n=64, c1=0.02, lam=4e-3, t_end=0.5):
+    """Ti-Ta liquid (3400 K, frozen), Ta-richer layer c1 above pure Ti, interface at mid-height displaced by 0.01 lam cos(k x),
+    quasi-2-D (2 cells in y), free-slip walls. Growth rate of the cos(kx) part of w at the interface, from the slope of its
+    logarithm while the displacement is below lam/20, against the viscous estimate sqrt(A g k + nu^2 k^4) - nu k^2."""
+    R, H = 2 * lam, 2.5 * lam
+    rho = M.ELEMENTS["Ti"][3]
+    pool = P.Pool(R, H, P.electrodes(H, n=1), lambda t: jnp.zeros(1), n=int(n), margin=0.5, ny=2, slip_y=(0, 1), frozen=True, film=None,
+                  forces=("buoyancy",), alloy=("Ti", "Ta"), rho=rho, beta=0.0)
+    k, X, Z = 2 * np.pi / lam, pool.g["X"], pool.g["Z"]
+    s = pool.init(3400.0)
+    s["c"] = jnp.asarray(c1 * 0.5 * (1 + np.tanh((Z - H / 2 - 0.01 * lam * np.cos(k * X)) / pool.d[0])))
+    s["h"] = pool.enthalpy(3400.0 + 0 * s["c"], s["c"])
+    iz, mode = int(np.argmin(np.abs(pool.g["z"] - H / 2))), np.cos(k * pool.g["x"])
+    t, a = [], []
+    while float(s["t"]) < t_end:
+        s = pool.march(s, 20, t_end)
+        t.append(float(s["t"])); a.append(float((np.asarray(s["U"][2, :, :, iz]).mean(1) * mode).sum() / (mode**2).sum()))
+    t, a = np.array(t), np.abs(np.array(a))
+    eta = np.cumsum(a * np.gradient(t))  # displacement grown since the start
+    fit = (eta < lam / 20) & (t > 0.2 * t[eta < lam / 20].max())
+    sigma = float(np.polyfit(t[fit], np.log(a[fit]), 1)[0])
+    rho1 = 1 / ((1 - c1) / rho + c1 / M.ELEMENTS["Ta"][3])
+    A, nu = (rho1 - rho) / (rho1 + rho), pool.v["mu"] / rho
+    est = np.sqrt(A * M.G * k + nu**2 * k**4) - nu * k**2
+    return dict(n=int(n), sigma=sigma, estimate=float(est), inviscid=float(np.sqrt(A * M.G * k)), atwood=float(A), k_delta=float(k * pool.d[0]),
+                history=list(zip(t.tolist(), a.tolist())))
+
+
+def butler_split(pool, s):
+    """Surface stress magnitudes from the temperature and from the composition gradients (Butler gamma), N/m2, rms over
+    the liquid top: |dgamma/dT grad T_s| and |dgamma/dx grad x|."""
+    import jax
+
+    T, f = pool.thermo(s["h"], s["c"])
+    Ts, x = pool.surface(T, pool.conductivity(T, f), s["t"], c=s["c"])[0], pool.x_top(s["c"])
+    gT = (M.butler(Ts + 0.5, x, *pool.alloy) - M.butler(Ts - 0.5, x, *pool.alloy))  # d gamma/dT by a 1 K difference
+    grad = lambda a: np.stack(np.gradient(np.asarray(a), pool.d[0], pool.d[1]))
+    th = np.asarray(gT) * grad(Ts)
+    so = grad(M.butler(Ts, x, *pool.alloy)) - th  # the rest of the surface-tension gradient is solutal
+    top = np.asarray(f[..., -1]) > 0.99
+    rms = lambda a: float(np.sqrt((a[:, top] ** 2).sum(0).mean())) if top.any() else 0.0
+    return dict(thermal=rms(th), solutal=rms(so))
+
+
+def solutal_marangoni(n=32, top=64.0, c1=0.1, a=2e-3, t_end=0.05):
+    """Ti-Al liquid at a uniform 2300 K (frozen), an Al-richer Gaussian patch c1 exp(-r^2/2a^2) in the top 0.5 mm, Marangoni
+    force only (Butler surface tension; no thermal gradient). Surface flow direction (radial component) and the peak surface
+    speed against the boundary-layer estimate u = (dgamma^2/(rho mu a))^(1/3), dgamma = gamma(0) - gamma(c1)."""
+    R, H = BUTTONS["3.4cm3"]
+    pool = P.Pool(R, H, P.electrodes(H), lambda t: jnp.zeros(4), n=int(n), top=float(top), frozen=True, film=None, forces=("marangoni",),
+                  alloy=("Ti", "Al"), rho=M.ELEMENTS["Ti"][3])
+    g = pool.g
+    s = pool.init(2300.0)
+    s["c"] = jnp.asarray(c1 * np.exp(-(g["X"] ** 2 + g["Y"] ** 2) / (2 * a**2)) * (g["Z"] > H - 5e-4) * g["metal"])
+    s["h"] = pool.enthalpy(2300.0 + 0 * s["c"], s["c"])
+    log = []
+    s = pool.run(s, float(t_end), chunk=20, log=log)
+    U = np.asarray(s["U"])[:2, :, :, -1]
+    r = np.hypot(g["X"], g["Y"])[..., 0]
+    ur = (U[0] * g["X"][..., 0] + U[1] * g["Y"][..., 0]) / np.maximum(r, 1e-12)
+    xs = [float(M.mole_fraction(cc, "Ti", "Al")) for cc in (0.0, c1)]
+    dg = float(M.butler(2300.0, xs[0], "Ti", "Al") - M.butler(2300.0, xs[1], "Ti", "Al"))
+    est = (dg**2 / (pool.v["rho"] * pool.v["mu"] * a)) ** (1 / 3)
+    ring = (r > 0.5 * a) & (r < 2 * a) & g["metal"][..., 0]
+    return dict(n=int(n), top=float(top), dgamma=dg, estimate=est, u_surface_max=float(np.hypot(*U).max()), u_radial_mean_ring=float(ur[ring].mean()),
+                outward=bool(ur[ring].mean() > 0), history=[(m["t"], m["u_surface"]) for m in log])
+
+
+def composition_verify():
+    """results/pool/composition_verification.json: diffusion couple (both directions, three grids), Rayleigh-Taylor growth
+    (two grids) and solutal Marangoni direction and speed."""
+    out = {f"couple_axis{ax}_n{n}": couple(n, ax) for ax in (2, 0) for n in (16, 32, 64)}
+    out.update({f"rt_n{n}": rayleigh_taylor(n) for n in (32, 64)})
+    out.update({f"solutal_top{t:g}": solutal_marangoni(top=t) for t in (16.0, 64.0)})
+    (OUT / "composition_verification.json").write_text(json.dumps(out, indent=1))
+    print(json.dumps({k: (v if not isinstance(v, dict) else {a: b for a, b in v.items() if a != "history"}) for k, v in out.items()}, indent=1))
+
+
+def flip(pool, s):
+    """Turn the button over: h and c mirrored in z onto the same graded grid, conservatively (the column integral of each
+    field is mirrored, F'(z) = F(H) - F(H - z), and differenced on the cell faces), at rest on the hearth."""
+    dz, H = np.asarray(pool.d[2]), pool.g["H"]
+    zf = np.concatenate([[0.0], np.cumsum(dz)])
+
+    def mirror(a):
+        F = np.concatenate([np.zeros(np.shape(a)[:-1] + (1,)), np.cumsum(np.asarray(a) * dz, -1)], -1)
+        G = np.apply_along_axis(lambda col: col[-1] - np.interp(H - zf, zf, col), -1, F)
+        return jnp.asarray(np.diff(G, axis=-1) / dz)
+    return dict(pool.init(), h=mirror(s["h"]), c=mirror(s["c"]), t=s["t"], par=s["par"])
+
+
+def remelt(name, button="3.4drop", alloy=("Ti", "Nb"), c_layer=0.3, layer=1 / 3, melts=5, t_on=60.0, t_off=40.0, pattern="steady", n=32, top=16.0):
+    """Melt-solidify-flip-remelt sequence of a binary button: B-rich layer (mass fraction c_layer) in the bottom ``layer`` of the
+    height, the rest pure A; four Gaussian arcs, two-state contact, ``melts`` melts of t_on s with t_off s of cooling after each,
+    flipped between melts. ``pattern``: 'steady' 4 x 115 A or 'stepped' the published 50/20/30/40 A turned every 1 s, scaled
+    to 460 A. Records the standard deviation of c over the whole button and over the liquid, per melt."""
+    R, H = BUTTONS[button]
+    cur = (lambda t: jnp.full(4, 115.0)) if pattern == "steady" else rotating(1.0, 460.0 / 140.0)
+    pool = P.Pool(R, H, P.electrodes(H), cur, n=int(n), top=float(top), h_contact=1e3, h_liquid=3e4, alloy=alloy, rho=M.ELEMENTS[alloy[0]][3])
+    s = pool.init()
+    s["c"] = jnp.asarray((pool.g["Z"] < layer * H) * c_layer * pool.g["metal"])
+    s["h"] = pool.enthalpy(300.0 + 0 * s["c"], s["c"])
+    s["par"] = {k: jnp.asarray(1.0) for k in ("h_contact", "arc_efficiency", "dgamma_dT", "current")}
+    rows, t0 = [], time.time()
+    for k in range(int(melts)):
+        log = []
+        s = pool.run(s, float(t_on), log=log)
+        end = pool.diagnose(s)
+        s["par"] = dict(s["par"], current=jnp.asarray(0.0))
+        s = pool.run(s, float(t_off))
+        cold = pool.diagnose(s)
+        rows.append(dict(melt=k + 1, t=end["t"], melt_fraction=end["melt_fraction"], c_sd_liquid=end["c_sd_liquid"], c_sd_hot=end["c_sd"], c_sd_solid=cold["c_sd"],
+                         melt_left=cold["melt_fraction"], c_mean=cold["c_mean"], T_surf_max=end["T_surf_max"], history=[(m["t"], m["melt_fraction"], m["c_sd"], m["c_sd_liquid"]) for m in log]))
+        print(name, rows[-1] | {"history": None}, flush=True)
+        s = flip(pool, s)
+        s["par"] = dict(s["par"], current=jnp.asarray(1.0))
+    res = dict(case=name, button=button, R=R, H=H, alloy=alloy, c_layer=c_layer, layer=layer, t_on=t_on, t_off=t_off, pattern=pattern, n=int(n), top=float(top),
+               c_sd_initial=float(np.sqrt(layer * (1 - layer)) * c_layer), melts=rows, wall_s=time.time() - t0, source="prescribed Gaussian spots (pre-fix)")
+    (OUT / f"remelt_{name}_n{int(n)}.json").write_text(json.dumps(res, indent=1))
+
+
+REMELTS = {f"{b}_{p}_t{t:g}": dict(button=b, pattern=p, t_on=t) for b in ("3.4drop", "10drop") for p, ts in (("steady", (30.0, 60.0, 120.0)), ("stepped", (60.0,))) for t in ts}
+
+
+def piece(name, alloy=("Ti", "Ta"), side=2e-3, where="bottom", t_pre=20.0, t_run=90.0, button="3.4drop", n=32, top=16.0):
+    """A cube of pure B (``side``) put into a molten A button after t_pre s of melting at 4 x 115 A (two-state contact), at
+    the bottom of the liquid (where a dense piece sinks) or on the top surface; dissolution followed for t_run s.
+    Records the B mass still in cells with c > 0.5 and the mass-transfer estimate of the dissolution time."""
+    R, H = BUTTONS[button]
+    pool = P.Pool(R, H, P.electrodes(H), lambda t: jnp.full(4, 115.0), n=int(n), top=float(top), h_contact=1e3, h_liquid=3e4, alloy=alloy, rho=M.ELEMENTS[alloy[0]][3])
+    t0 = time.time()
+    s = pool.run(pool.init(), float(t_pre))
+    T, f = (np.asarray(a) for a in pool.thermo(s["h"], s["c"]))
+    g = pool.g
+    zb = float(g["Z"][..., :][(f > 0.99)].min()) if (f > 0.99).any() else 0.5 * H
+    z0 = zb if where == "bottom" else H - side
+    cube = (np.abs(g["X"]) < side / 2) & (np.abs(g["Y"]) < side / 2) & (g["Z"] >= z0) & (g["Z"] < z0 + side)
+    c = np.where(cube, 1.0, np.asarray(s["c"]))
+    s = dict(s, c=jnp.asarray(c), h=jnp.where(jnp.asarray(cube), pool.enthalpy(jnp.asarray(T), 1.0 + 0 * jnp.asarray(T)), s["h"]),
+             U=jnp.where(jnp.asarray(cube)[None], 0.0, s["U"]))
+    dV = np.asarray(pool.d[0] * pool.d[1] * pool.d[2]) + 0 * c
+    rhoB = M.ELEMENTS[alloy[1]][3]
+    m0 = float((c * dV * cube).sum())
+    rows = []
+    while float(s["t"]) < t_pre + t_run - 1e-9:
+        s = pool.run(s, min(1.0, t_pre + t_run - float(s["t"])))
+        d, cc = pool.diagnose(s), np.asarray(s["c"])
+        rows.append(dict(t=d["t"] - t_pre, undissolved=float((cc * dV * (cc > 0.5)).sum()) / m0, c_sd_liquid=d["c_sd_liquid"], u_rms=d["u_rms"], melt_fraction=d["melt_fraction"]))
+        print(name, rows[-1], flush=True)
+    # mass-transfer estimate: Ranz-Marshall Sh = 2 + 0.6 Re^(1/2) Sc^(1/3) on the cube, u the rms liquid speed, saturation at
+    # the liquidus composition of the mean liquid temperature
+    v = pool.v
+    nu, u = v["mu"] / v["rho"], float(np.mean([r["u_rms"] for r in rows]))
+    Sh = 2 + 0.6 * np.sqrt(u * side / nu) * (nu / pool.D) ** (1 / 3)
+    T, f = (np.asarray(a) for a in pool.thermo(s["h"], s["c"]))
+    Tl = float(T[f > 0.99].mean())
+    csat = float(np.interp(Tl, np.asarray(pool.lens[0]), np.asarray(pool.lens[1])))
+    t_est = rhoB * side / (6 * Sh * pool.D / side * v["rho"] * csat)
+    below = [r["t"] for r in rows if r["undissolved"] < 0.1]
+    res = dict(case=name, alloy=alloy, side=side, where=where, t_pre=t_pre, n=int(n), top=float(top), rows=rows, u_rms=u, Sh=float(Sh), T_liquid_mean=Tl, c_saturation=csat,
+               t_dissolve_estimate_s=float(t_est), t_dissolve_90pc_s=below[0] if below else None, wall_s=time.time() - t0,
+               # a dense piece on the surface sinks at the drag-limited speed sqrt(4 side g (rhoB - rho)/(3 C_d rho)), C_d = 1 [assumed]
+               settling_time_s=float((H - side - zb) / np.sqrt(4 * side * M.G * (rhoB - v["rho"]) / (3 * v["rho"]))) if where == "top" else None, source="prescribed Gaussian spots (pre-fix)")
+    (OUT / f"piece_{name}_n{int(n)}.json").write_text(json.dumps(res, indent=1))
+
+
+def tial(name="tial", button="3.4drop", t_end=60.0, n=32, top=16.0, al_wt=0.06):
+    """Ti + Al from elemental pieces: a cube of Al (al_wt of the button mass) on top of a cold Ti button, 4 x 115 A,
+    two-state contact, 1 mm argon film. Thermal and solutal surface stresses (Butler), composition spread and Al lost."""
+    R, H = BUTTONS[button]
+    pool = P.Pool(R, H, P.electrodes(H), lambda t: jnp.full(4, 115.0), n=int(n), top=float(top), h_contact=1e3, h_liquid=3e4, alloy=("Ti", "Al"), rho=M.ELEMENTS["Ti"][3])
+    g, t0 = pool.g, time.time()
+    mAl = al_wt / (1 - al_wt) * M.ELEMENTS["Ti"][3] * np.pi * R**2 * H
+    side = (mAl / M.ELEMENTS["Al"][3]) ** (1 / 3)
+    cube = (np.abs(g["X"]) < side / 2) & (np.abs(g["Y"]) < side / 2) & (g["Z"] > H - side)
+    s = pool.init()
+    s["c"] = jnp.asarray(cube * 1.0)
+    s["h"] = pool.enthalpy(300.0 + 0 * s["c"], s["c"])
+    rows = []
+    while float(s["t"]) < t_end - 1e-9:
+        log = []
+        s = pool.run(s, min(2.0, t_end - float(s["t"])), log=log)
+        d = pool.diagnose(s)
+        rows.append(dict(t=d["t"], melt_fraction=d["melt_fraction"], c_mean=d["c_mean"], c_sd=d["c_sd"], c_sd_liquid=d["c_sd_liquid"], T_surf_max=d["T_surf_max"],
+                         u_surface=d["u_surface"], al_loss_kg_s=d["al_loss_kg_s"], **butler_split(pool, s)))
+        print(name, rows[-1], flush=True)
+    res = dict(case=name, button=button, al_wt=al_wt, side=side, n=int(n), top=float(top), rows=rows, wall_s=time.time() - t0, source="prescribed Gaussian spots (pre-fix)",
+               al_lost_mg=float(np.trapezoid([0.0] + [r["al_loss_kg_s"] for r in rows], [0.0] + [r["t"] for r in rows]) * 1e6))
+    (OUT / f"alloy_{name}_n{int(n)}.json").write_text(json.dumps(res, indent=1))
+
+
+def surface_report():
+    """results/pool/surface_layer.md from topres_imp_*.json and furnace_edge_base_imp_top*.json: convergence of the surface
+    speed, hot spot and melt fraction with the top-cell thickness, implicit vertical terms (before: topres_<top>_n32.json)."""
+    load = lambda f: json.loads(f.read_text())
+    out = ["# Thermocapillary surface layer: convergence with the top cell (implicit vertical viscosity and conduction)", "",
+           "One 230 A Gaussian arc on a molten 3.4 cm3 button, Marangoni force only, 0.5 s (run_pool.py topres TOP 32 0.5 _imp). u_M = 0.48 m/s",
+           "(theory.marangoni_speed at the peak flux). Explicit columns: the same runs before this change (topres_TOP_n32.json).", "",
+           "| top factor | dz top (um) | u surface (m/s) | u surface, explicit | peak in time | T surface max (K) | wall (s) |", "|---|---|---|---|---|---|---|"]
+    for f in sorted(OUT.glob("topres_imp_*_n32.json"), key=lambda f: load(f)["top"]):
+        d = load(f)
+        old = OUT / f"topres_{d['top']:g}_n32.json"
+        ue = f"{load(old)['profile']['u_surface']:.3f}" if old.exists() else "-"
+        out.append(f"| {d['top']:g} | {d['dz_top_mm'] * 1e3:.1f} | {d['profile']['u_surface']:.3f} | {ue} | {d['u_surface_peak_in_time']:.3f} | {d['profile']['T_surface_max']:.0f} | {d['wall_s']:.0f} |")
+    out += ["", "## 3.4 cm3, 4 x 115 A Gaussian spots, h = 1e4, 20 s melt + 5 s tracer (furnace edge_base)", "",
+            "| n | top factor | dz top (um) | melt fraction | u surface (m/s) | u peak | T surface max (K) | area > 2650 K (%) | Al loss film (mg/s) | wall (s) |", "|---|---|---|---|---|---|---|---|---|---|"]
+    for f in sorted(OUT.glob("furnace_edge_base_imp_top*_n*.json"), key=lambda f: (load(f)["n"], load(f)["dz_top_mm"] * -1)):
+        d = load(f)
+        out.append(f"| {d['n']} | {d.get('top', 1.0):g} | {d['dz_top_mm'] * 1e3:.0f} | {d['melt_history'][-1][1]:.3f} | {d['profile']['u_surface']:.3f} | "
+                   f"{d['profile']['u_peak']:.3f} | {d['profile']['T_surface_max']:.0f} | {100 * d['hot_fraction']['end']:.1f} | {d['al_loss_g_per_s']['argon_film_1mm'] * 1e3:.3g} | {d['wall_s']:.0f} |")
+    (OUT / "surface_layer.md").write_text("\n".join(out) + "\n")
+    print("\n".join(out))
+
+
+def two_state_report():
+    """results/pool/two_state.md from furnace_two_*.json: one 2-min melt at 4 x 115 A with solid 1e3 / liquid 3e4 W/m2K contact."""
+    out = ["# Two-state hearth contact in 3-D: one 2-min melt at 4 x 115 A (h solid 1e3, liquid 3e4 W/m2K)", "",
+           "Cylinders of the volume and the 150-degree drop height; 32 cells across, top cell dx/16. Heat source: 'gauss' = four",
+           "prescribed Gaussian spots (eta V I = 0.67 x 13 V x 460 A = 4.0 kW, sigma_q 2.5 mm); 'map' = the arc model's anode map named in",
+           "the source column (results/arc/earlier/: the pre-fix arc model). Both pre-fix: rerun with `run_pool.py furnace two_map_<v>drop`",
+           "once corrected maps are in results/arc/ (latest_map picks them up). Steady: time after which the melt fraction stays within",
+           "0.01 of its final value. Al: integral over the melt of the 1 mm argon-film Al flux (Ti-6Al-4V activities).", "",
+           "| case | source | melt fraction | steady after (s) | skull (mm) centre / 0.5R / rim | T surface max (K) | area > 2650 K end / mean (%) | Al lost per melt (mg) | Al lost (wt.%) |",
+           "|---|---|---|---|---|---|---|---|---|"]
+    for f in sorted(OUT.glob("furnace_two_*_n*.json")):
+        d = json.loads(f.read_text())
+        sk, mass = d["skull_mm"], M.V["rho"] * np.pi * d["R"] ** 2 * d["H"]
+        out.append(f"| {d['case'][8:]} | {Path(d['source']).stem if d['source'].endswith('npz') else 'gauss'}{' (pre-fix)' if 'earlier' in d['source'] or not d['source'].endswith('npz') else ''} | "
+                   f"{d['melt_history'][-1][1]:.3f} | {d['t_steady_s']:.0f} | {sk['0-0.2R']:.2f} / {sk['0.4-0.6R']:.2f} / {sk['0.8-1R']:.2f} | {d['profile']['T_surface_max']:.0f} | "
+                   f"{100 * d['hot_fraction']['end']:.1f} / {100 * d['hot_fraction']['mean_last_half']:.1f} | {d['al_loss_mg']:.2f} | {d['al_loss_mg'] * 1e-6 / mass * 100:.4f} |")
+    (OUT / "two_state.md").write_text("\n".join(out) + "\n")
+    print("\n".join(out))
+
+
 if __name__ == "__main__":
     OUT.mkdir(parents=True, exist_ok=True)
     cmd = sys.argv[1]
@@ -781,8 +1068,8 @@ if __name__ == "__main__":
         simulate("scaling_" + sys.argv[2] + (f"_top{sys.argv[4]}" if len(sys.argv) > 4 else ""), n=int(sys.argv[3]), **kw)
     elif cmd == "arc":  # python run_pool.py arc FILE.npz [n] [h_contact]
         arc(*sys.argv[2:5])
-    elif cmd == "topres":  # python run_pool.py topres TOP [n] [t_end]
-        topres(*(float(a) for a in sys.argv[2:5]))
+    elif cmd == "topres":  # python run_pool.py topres TOP [n] [t_end] [tag]
+        topres(*(float(a) for a in sys.argv[2:5]), **({"tag": sys.argv[5]} if len(sys.argv) > 5 else {}))
     elif cmd == "uM":  # python run_pool.py uM CURRENT SIGMA_Q TOP n: thermocapillary scaling runs
         I, a, top, n = (float(x) for x in sys.argv[2:6])
         topres(top, n, 0.5, I, a * 1e-3, tag=f"_uM_I{I:g}_a{a:g}")
@@ -794,18 +1081,26 @@ if __name__ == "__main__":
         furnace(sys.argv[2], *sys.argv[3:6])
     elif cmd == "furnace_list":
         print("\n".join(furnace_cases()))
-    elif cmd == "weld":  # python run_pool.py weld CURRENT VOLTAGE SIGMA_Q_MM [n] [t_end] [sulphur wt.%]
-        a = sys.argv[2:8]
-        weld(*a[:5], **({"sulphur": float(a[5])} if len(a) > 5 else {}))
-    elif cmd == "mixing":  # python run_pool.py mixing CASE [n] [t_run]
-        mixing_placements(sys.argv[2], *(float(a) for a in sys.argv[3:5]))
+    elif cmd == "weld":  # python run_pool.py weld CURRENT VOLTAGE SIGMA_Q_MM [n] [t_end] [sulphur wt.% or -] [top] [key=value ...]
+        a = [x for x in sys.argv[2:] if "=" not in x]
+        kv = {k: float(v) for k, v in (x.split("=") for x in sys.argv[2:] if "=" in x)}
+        weld(*a[:5], **({"sulphur": float(a[5])} if len(a) > 5 and a[5] != "-" else {}), **({"top": float(a[6])} if len(a) > 6 else {}), **kv)
+    elif cmd == "mixing":  # python run_pool.py mixing CASE [n] [t_run] [t_start] [top]
+        mixing_placements(sys.argv[2], *(float(a) for a in sys.argv[3:7]))
     elif cmd == "gradcheck":  # python run_pool.py gradcheck n t_end current
         gradcheck(int(sys.argv[2]), *(float(a) for a in sys.argv[3:5]))
     elif cmd == "balance_arc":
         balance_arc(*sys.argv[2:])
+    elif cmd == "remelt":  # python run_pool.py remelt NAME [n]: an entry of REMELTS
+        remelt(sys.argv[2], n=int(sys.argv[3]) if len(sys.argv) > 3 else 32, **REMELTS[sys.argv[2]])
+    elif cmd == "piece":  # python run_pool.py piece B WHERE [n]
+        piece(f"{sys.argv[2]}_{sys.argv[3]}", alloy=("Ti", sys.argv[2]), where=sys.argv[3], n=int(sys.argv[4]) if len(sys.argv) > 4 else 32)
+    elif cmd == "tial":  # python run_pool.py tial [n] [t_end]
+        tial(n=int(sys.argv[2]) if len(sys.argv) > 2 else 32, t_end=float(sys.argv[3]) if len(sys.argv) > 3 else 60.0)
     elif cmd == "tables":
         tables()
     elif cmd == "list":
         print("\n".join(scaling()))
     else:
-        {"balance": balance, "verify": verify, "balance_drop": balance_drop, "scaling_report": scaling_report, "balance_verdict": balance_verdict, "property_spread": property_spread, "furnace_report": furnace_report, "validation_report": validation_report, "alloybot_checks": alloybot_checks}[cmd]()
+        {"balance": balance, "verify": verify, "balance_drop": balance_drop, "scaling_report": scaling_report, "balance_verdict": balance_verdict, "property_spread": property_spread, "furnace_report": furnace_report, "validation_report": validation_report, "alloybot_checks": alloybot_checks, "composition_verify": composition_verify,
+         "surface_report": surface_report, "two_state_report": two_state_report}[cmd]()

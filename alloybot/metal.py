@@ -142,3 +142,53 @@ def radiation(T, v=None):
     v = V if v is None else v
     env = (1 - v.get("lid_view", 0.0)) * v["T_water"] ** 4 + v.get("lid_view", 0.0) * v.get("T_lid", v["T_water"]) ** 4
     return emissivity(T, v) * SB * (T**4 - env)
+
+
+# Pure liquid elements for binary composition runs: melting point K, molar latent heat J/mol, molar mass kg/mol, liquid
+# density at the melting point kg/m3, surface tension at the melting point N/m and its temperature derivative N/m/K.
+# Melting points, latent heats and molar masses: CRC Handbook values [summary]; liquid density and surface tension:
+# electrostatic-levitation values as compiled by Ishikawa & Paradis, Crystals 7, 309 (2017) (Ti, Nb, Ta) and Keene,
+# Int. Mater. Rev. 38, 157 (1993) / Assael et al., JPCRD 35, 285 (2006) (Al) [summary, not opened: to verify].
+ELEMENTS = {"Ti": (1941.0, 14.15e3, 47.867e-3, 4110.0, 1.557, -1.56e-4),
+            "Al": (933.5, 10.71e3, 26.9815e-3, 2375.0, 0.871, -1.55e-4),
+            "Nb": (2750.0, 30.0e3, 92.906e-3, 7580.0, 1.937, -1.99e-4),
+            "Ta": (3290.0, 36.57e3, 180.948e-3, 14600.0, 2.150, -2.1e-4)}
+
+
+def mole_fraction(c, A, B):
+    """Mole fraction of B from its mass fraction c in an A-B alloy."""
+    return c / ELEMENTS[B][2] / (c / ELEMENTS[B][2] + (1 - c) / ELEMENTS[A][2])
+
+
+def lens(T, A, B):
+    """Ideal-solution liquidus and solidus mole fractions of B at T: ln(x_s,i/x_l,i) = (L_i/R)(1/T - 1/T_i) for both
+    species, so x_l = (1 - K_A)/(K_B - K_A), x_s = K_B x_l. Valid between the two melting points; an isomorphous diagram."""
+    import jax.numpy as jnp
+
+    K = [jnp.exp(ELEMENTS[e][1] / R_GAS * (1 / T - 1 / ELEMENTS[e][0])) for e in (A, B)]
+    xl = (1 - K[0]) / (K[1] - K[0])
+    return xl, K[1] * xl
+
+
+def butler(T, x, A, B, iterations=60):
+    """Surface tension of an ideal A-B liquid with bulk mole fraction x of B (Butler 1932):
+    gamma = gamma_A + (R T/S_A) ln((1 - x_s)/(1 - x)) = gamma_B + (R T/S_B) ln(x_s/x), molar surface area
+    S_i = 1.091 N_A^(1/3) V_i^(2/3) (Tanaka, Hack, Iida & Hara 1996, liquid metals). The surface fraction x_s is bisected in
+    logit space. Works on jax arrays."""
+    import jax
+    import jax.numpy as jnp
+
+    g = {e: ELEMENTS[e][4] + ELEMENTS[e][5] * (T - ELEMENTS[e][0]) for e in (A, B)}
+    S = {e: 1.091 * 6.02214076e23 ** (1 / 3) * (ELEMENTS[e][2] / ELEMENTS[e][3]) ** (2 / 3) for e in (A, B)}
+    x = jnp.clip(x, 1e-12, 1 - 1e-12)
+    res = lambda s: g[A] + R_GAS * T / S[A] * jnp.log((1 - s) / (1 - x)) - g[B] - R_GAS * T / S[B] * jnp.log(s / x)  # decreasing in s
+
+    def step(i, b):
+        mid = 0.5 * (b[0] + b[1])
+        up = res(1 / (1 + jnp.exp(-mid))) > 0
+        return jnp.where(up, mid, b[0]), jnp.where(up, b[1], mid)
+
+    lo, hi = jax.lax.fori_loop(0, iterations, step, (jnp.full_like(x * T, -40.0), jnp.full_like(x * T, 40.0)))
+    s = 1 / (1 + jnp.exp(-0.5 * (lo + hi)))
+    # the two sides are equal at the root; take the one whose logarithm is better conditioned
+    return jnp.where(x < 0.5, g[A] + R_GAS * T / S[A] * jnp.log((1 - s) / (1 - x)), g[B] + R_GAS * T / S[B] * jnp.log(s / x))

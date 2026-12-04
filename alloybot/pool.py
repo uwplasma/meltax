@@ -11,6 +11,7 @@ from functools import lru_cache, partial
 
 import jax
 import jax.numpy as jnp
+from jax.lax.linalg import tridiagonal_solve
 import numpy as np
 from scipy import ndimage
 from scipy.interpolate import RegularGridInterpolator, interp1d
@@ -19,6 +20,7 @@ from solvax import fast_diagonal, flux_form_operator
 from . import metal as M
 
 jax.config.update("jax_enable_x64", True)
+T_RECOIL = 2650.0  # K: the recoil pressure 0.54 p_sat (Knight 1979) of the vapour fits equals the 450 Pa arc pressure
 
 
 # ---------------------------------------------------------------- zeroth-order balance
@@ -175,13 +177,14 @@ def grid(R, H, n=40, margin=1.1, top=1.0, growth=1.3, ny=None):
     return dict(n=(n, ny, len(dz)), d=(dx, dx, dz), df=(dx, dx, np.diff(z)), x=x, z=z, X=X, Y=Y, Z=Z, R=R, H=H, metal=X**2 + Y**2 <= R**2)
 
 
-def electrodes(H, n=4, r_tip=6e-3, tilt=35.0, gap=5e-3, rod=0.1, phase=45.0, centred=None):
+def electrodes(H, n=4, r_tip=6e-3, tilt=35.0, gap=5e-3, rod=0.1, phase=45.0, centred=None, foot=None):
     """Tips ``gap`` above the surface on radius ``r_tip``; the arc continues the rod axis to its foot.
 
     ``phase`` is the azimuth of the first electrode in degrees; one electrode is vertical on the axis unless
-    ``centred`` is False."""
+    ``centred`` is False. ``foot`` sets the radius of the ring of feet instead (the tips move to foot + gap tan(tilt));
+    the defaults put the feet on a 2.5 mm ring."""
     phi = np.deg2rad(phase) + 2 * np.pi * np.arange(n) / n
-    th, r = (np.deg2rad(tilt), r_tip) if (n > 1 or centred is False) else (0.0, 0.0)
+    th, r = (np.deg2rad(tilt), r_tip if foot is None else foot + gap * np.tan(np.deg2rad(tilt))) if (n > 1 or centred is False) else (0.0, 0.0)
     ax = np.stack([np.sin(th) * np.cos(phi), np.sin(th) * np.sin(phi), np.full(n, np.cos(th))], -1)
     tip = np.stack([r * np.cos(phi), r * np.sin(phi), np.full(n, H + gap)], -1)
     return dict(tip=tip, foot=tip - ax * gap / np.cos(th), top=tip + rod * ax)
@@ -315,28 +318,53 @@ def advect(q, uf, d):
     return out
 
 
-def diffuse(q, k, d, df):
-    """Divergence of k grad q with harmonic face coefficients and no flux through the box."""
+def _harm(a, b):  # harmonic mean, zero (with finite derivatives) where both vanish
+    s = a + b
+    return jnp.where(s > 0, 2 * a * b / jnp.where(s > 0, s, 1.0), 0.0)
+
+
+def diffuse(q, k, d, df, axes=(0, 1, 2), mean=_harm):
+    """Divergence of k grad q with face coefficients ``mean`` (harmonic) of the two cells and no flux through the box."""
     out = 0.0
-    for ax in range(3):
+    for ax in axes:
         lo, hi = (lambda a: jnp.take(a, jnp.arange(a.shape[ax] - 1), axis=ax)), (lambda a: jnp.take(a, jnp.arange(1, a.shape[ax]), axis=ax))
-        sk = lo(k) + hi(k)
-        kf = jnp.where(sk > 0, 2 * lo(k) * hi(k) / jnp.where(sk > 0, sk, 1.0), 0.0)  # harmonic mean; finite derivatives at k = 0
-        F = kf * (hi(q) - lo(q)) / df[ax]
+        F = mean(lo(k), hi(k)) * (hi(q) - lo(q)) / df[ax]
         z = 0 * _take(F, 0, ax)
         out = out + jnp.diff(jnp.concatenate([z, F, z], ax), axis=ax) / d[ax]
     return out
 
 
-def laplacian(q, bc, d, df):
+def laplacian(q, bc, d, df, axes=(0, 1, 2)):
     """Laplacian with ghost = bc*edge value per side: -1 a wall where q vanishes, +1 zero gradient."""
     out = 0.0
-    for ax in range(3):
+    for ax in axes:
         lo, hi = _take(q, 0, ax), _take(q, -1, ax)
         w = (d[ax], d[ax]) if np.ndim(d[ax]) == 0 else (d[ax][:1], d[ax][-1:])
         F = jnp.concatenate([(1 - bc[ax][0]) * lo / w[0], jnp.diff(q, axis=ax) / df[ax], (bc[ax][1] - 1) * hi / w[1]], ax)
         out = out + jnp.diff(F, axis=ax) / d[ax]
     return out
+
+
+def zsolve(rhs, lo, dg, hi):
+    """Solve, in every column, lo_k x_(k-1) + dg_k x_k + hi_k x_(k+1) = rhs_k along the last axis (Thomas algorithm)."""
+    lo, dg, hi = jnp.broadcast_arrays(lo, dg, hi, rhs)[:3]
+    m = jnp.arange(rhs.shape[-1])
+    return tridiagonal_solve(jnp.where(m > 0, lo, 0.0), dg, jnp.where(m < rhs.shape[-1] - 1, hi, 0.0), rhs[..., None])[..., 0]
+
+
+def _up(a):  # value of the cell above (zero above the top)
+    return jnp.pad(a[..., 1:], [(0, 0)] * (a.ndim - 1) + [(0, 1)])
+
+
+def _dn(a):  # value of the cell below (zero below the bottom)
+    return jnp.pad(a[..., :-1], [(0, 0)] * (a.ndim - 1) + [(1, 0)])
+
+
+def zdiffusion(kf, dz):
+    """Lower and upper coefficients of d/dz(k d/dz) in flux form: kf the face coefficients (k/distance) between the
+    nz cells, no flux through the top and bottom faces. The diagonal is minus their sum."""
+    z = jnp.zeros_like(kf[..., :1])
+    return jnp.concatenate([z, kf], -1) / dz, jnp.concatenate([kf, z], -1) / dz
 
 
 def ssprk3(euler, s, dt):
@@ -368,17 +396,21 @@ class Pool:
     file of anode maps that replaces the Gaussian spots and supplies the gas shear. The top and the side wall
     radiate; the top also loses heat by evaporation through an argon film ``film`` thick (None: off, 0: vacuum).
     ``maps_period`` turns the maps clockwise by a quarter turn every quarter of that period (stepped stirring).
-    ``ny``, ``slip_y`` and ``walls`` set up quasi-two-dimensional side-heated cavities for benchmarks.
+    ``ny``, ``slip_y`` and ``walls`` set up quasi-two-dimensional side-heated cavities for benchmarks (``slip_y`` True: free-slip
+    walls in y; a tuple of axes: free-slip walls normal to each).
+    ``alloy=(A, B)`` makes the scalar c the mass fraction of B (elements of ``metal.ELEMENTS``): solidus and liquidus of
+    the ideal-solution lens, latent heat and density mixed by mass and volume, solutal buoyancy, Butler surface tension,
+    species evaporation, and diffusion of the liquid composition. Without it c is a passive tracer.
     Properties default to :mod:`alloybot.metal`.
     """
 
     def __init__(self, R, H, el, currents, n=40, tau=None, flow=True, D=5e-9, margin=1.1, frozen=False, sweeps=2, top=1.0,
-                 forces=("lorentz", "marangoni", "buoyancy", "shear"), maps=None, film=1e-3, ny=None, slip_y=False, walls=None, maps_period=None, **over):
+                 forces=("lorentz", "marangoni", "buoyancy", "shear"), maps=None, film=1e-3, ny=None, slip_y=False, walls=None, maps_period=None, alloy=None, **over):
         v = self.v = {**M.V, **over}
         if "emissivity" in over and "emissivity_liquid" not in over:  # one value given: use it for both phases
             v["emissivity_liquid"] = over["emissivity"]
         g, gu = grid(R, H, n, margin, top, ny=ny), grid(R, H, n, margin, ny=ny)
-        self.walls, self.slip_y = walls, slip_y
+        self.walls, self.slip = walls, ((1,) if slip_y is True else tuple(slip_y or ()))
         self.g = g
         self.d, self.df = (g["d"][0], g["d"][1], jnp.asarray(g["d"][2])), (g["df"][0], g["df"][1], jnp.asarray(g["df"][2]))
         self.metal, self.flow, self.frozen, self.on = jnp.asarray(g["metal"], float), flow, frozen, {k: float(k in forces) for k in ("lorentz", "marangoni", "buoyancy", "shear")}
@@ -411,21 +443,42 @@ class Pool:
         self.side = jnp.asarray(edge * (np.pi / 4) / g["d"][0])  # area per volume; pi/4 undoes the staircase
         self.hs = v["cp_sol"] * v["T_sol"]
         self.hl = self.hs + v["latent"] + 0.5 * (v["cp_sol"] + v["cp_liq"]) * (v["T_liq"] - v["T_sol"])
+        self.alloy = alloy
+        if alloy:  # lens tabulated in temperature between the two melting points, as mass fractions of B
+            Tt = np.linspace(*sorted(M.ELEMENTS[e][0] for e in alloy), 801)[1:-1]
+            mass = lambda x: x * M.ELEMENTS[alloy[1]][2] / (x * M.ELEMENTS[alloy[1]][2] + (1 - x) * M.ELEMENTS[alloy[0]][2])
+            cl, cs = (np.clip(mass(np.asarray(a, float)), 0, 1) for a in M.lens(Tt, *alloy))
+            o = slice(None, None, 1 if cl[-1] > cl[0] else -1)  # increasing composition, for the inverse tables
+            self.lens = tuple(jnp.asarray(a) for a in (Tt, cl, cs[o], Tt[o], cl[o], Tt[o]))
+
+    def _phase(self, c):
+        """Specific enthalpies at the solidus and liquidus, and the solidus and liquidus temperatures, of composition c."""
+        v = self.v
+        if not self.alloy or c is None:
+            return self.hs, self.hl, v["T_sol"], v["T_liq"]
+        Tsol, Tliq = jnp.interp(c, *self.lens[2:4]), jnp.interp(c, *self.lens[4:6])
+        hs = v["cp_sol"] * Tsol
+        L = sum(w * M.ELEMENTS[e][1] / M.ELEMENTS[e][2] for w, e in ((1 - c, self.alloy[0]), (c, self.alloy[1])))
+        return hs, hs + L + 0.5 * (v["cp_sol"] + v["cp_liq"]) * (Tliq - Tsol), Tsol, Tliq
 
     def phase(self, t):
         """Index of the quarter turn of the anode maps at time t (0 when they do not turn)."""
         return 0 if not self.period else (jnp.floor(4 * t / self.period).astype(int) % 4)
 
-    def thermo(self, h):
-        """Temperature and liquid fraction from the specific enthalpy."""
-        v = self.v
-        f = jnp.clip((h - self.hs) / (self.hl - self.hs), 0.0, 1.0)
-        T = jnp.where(h < self.hs, h / v["cp_sol"], jnp.where(h < self.hl, v["T_sol"] + f * (v["T_liq"] - v["T_sol"]), v["T_liq"] + (h - self.hl) / v["cp_liq"]))
+    def thermo(self, h, c=None):
+        """Temperature and liquid fraction from the specific enthalpy (and the composition, with ``alloy``)."""
+        v, (hs, hl, Tsol, Tliq) = self.v, self._phase(c)
+        f = jnp.clip((h - hs) / (hl - hs), 0.0, 1.0)
+        T = jnp.where(h < hs, h / v["cp_sol"], jnp.where(h < hl, Tsol + f * (Tliq - Tsol), Tliq + (h - hl) / v["cp_liq"]))
         return T, f * self.metal
 
-    def enthalpy(self, T):
-        v = self.v
-        return jnp.where(T < v["T_sol"], v["cp_sol"] * T, self.hl + v["cp_liq"] * (T - v["T_liq"]))
+    def enthalpy(self, T, c=None):
+        v, (hs, hl, Tsol, Tliq) = self.v, self._phase(c)
+        return jnp.where(T < Tsol, v["cp_sol"] * T, hl + v["cp_liq"] * (T - Tliq))
+
+    def x_top(self, c):
+        """Mole fraction of B in the top cells (alloy runs)."""
+        return M.mole_fraction(c[..., -1], *self.alloy)
 
     def init(self, T0=300.0):
         n = self.g["n"]
@@ -433,7 +486,7 @@ class Pool:
         uf = (jnp.zeros((n[0] + 1, n[1], n[2])), jnp.zeros((n[0], n[1] + 1, n[2])), jnp.zeros((n[0], n[1], n[2] + 1)))
         return dict(U=jnp.zeros((3, *n)), uf=uf, p=z, h=self.enthalpy(T0 + z), c=z, t=jnp.zeros(()))
 
-    def force(self, T, f, t, par=None):
+    def force(self, T, f, t, par=None, c=None):
         """Lorentz, buoyancy and surface-stress force density, N/m^3, and its parts: Lorentz, buoyancy, Marangoni and gas
         shear (the last two as force densities on the top cells)."""
         v, (dx, dy, dz), on = self.v, (self.d[0], self.d[1], self.d[2][-1]), self.on
@@ -441,10 +494,15 @@ class Pool:
         ph = self.phase(t)
         lor = on["lorentz"] * jnp.cross(jnp.tensordot(I, self.Jb[ph], 1), jnp.tensordot(I, self.Bb[ph], 1), axis=0)
         buo = on["buoyancy"] * v["rho"] * v.get("gravity", M.G) * v["beta"] * (T - v["T_liq"]) * f
-        Ts, gT = self.surface(T, self.conductivity(T, f), t, par=par)[0], on["marangoni"] * v["dgamma_dT"] * (1.0 if par is None else par["dgamma_dT"])
+        Ts, gT = self.surface(T, self.conductivity(T, f), t, par=par, c=c)[0], on["marangoni"] * v["dgamma_dT"] * (1.0 if par is None else par["dgamma_dT"])
         if v.get("sulphur") is not None:  # temperature-dependent d gamma/dT of a sulphur-bearing steel (Sahoo et al. 1988)
             gT = gT / v["dgamma_dT"] * M.dgamma_dT_sahoo(Ts, v["sulphur"])
         mar = jnp.stack([gT * jnp.gradient(Ts, dx, axis=0), gT * jnp.gradient(Ts, dy, axis=1)])
+        if self.alloy:  # solutal and thermal: the gradient of the Butler surface tension; solutal buoyancy by volume mixing
+            gam = M.butler(Ts, self.x_top(c), *self.alloy)
+            mar = on["marangoni"] * jnp.stack([jnp.gradient(gam, dx, axis=0), jnp.gradient(gam, dy, axis=1)])
+            rho_c = 1 / ((1 - c) / M.ELEMENTS[self.alloy[0]][3] + c / M.ELEMENTS[self.alloy[1]][3])
+            buo = buo - on["buoyancy"] * v.get("gravity", M.G) * (rho_c - v["rho"]) * f
         gas = self.tau(t) * on.get("shear", 1.0) if self.tau is not None else 0 * mar
         fl = f[..., -1] * jnp.roll(f[..., -1], 1, 0) * jnp.roll(f[..., -1], -1, 0) * jnp.roll(f[..., -1], 1, 1) * jnp.roll(f[..., -1], -1, 1)
         sx, sy = (mar + gas) * fl / dz
@@ -460,13 +518,21 @@ class Pool:
         ks = v["k_300"] + (v["k_sol"] - v["k_300"]) * jnp.clip((T - 300) / (v["T_sol"] - 300), 0, 1)
         return jnp.where(self.metal > 0, ks + f * (v["k_liq"] - ks), 0.0)
 
-    def loss(self, Ts):
-        """Radiation plus evaporation from a surface at Ts, W/m^2."""
-        v = self.v
-        out = M.radiation(Ts, v)
-        return out if self.film is None else out + M.evaporation(Ts, self.film or None, species=v.get("vapour"))[1]
+    def vapour(self, c):
+        """Vapour table (metal.VAPOUR layout) of the top cells: the alloy's own species with the local activities (Raoult,
+        times metal.V['gamma_Al'] for Al in Ti; elements without a vapour fit are left out), or v['vapour']."""
+        if not self.alloy or c is None:
+            return self.v.get("vapour")
+        x = self.x_top(c)
+        act = {self.alloy[0]: 1 - x, self.alloy[1]: x * (self.v["gamma_Al"] if self.alloy == ("Ti", "Al") else 1.0)}
+        return {e: (*M.VAPOUR[e][:3], act[e]) for e in self.alloy if e in M.VAPOUR}
 
-    def surface(self, T, k, t, iterations=40, par=None):
+    def loss(self, Ts, c=None):
+        """Radiation plus evaporation from a surface at Ts, W/m^2."""
+        out = M.radiation(Ts, self.v)
+        return out if self.film is None else out + M.evaporation(Ts, self.film or None, species=self.vapour(c))[1]
+
+    def surface(self, T, k, t, iterations=40, par=None, c=None):
         """Temperature on the top face, the arc flux and the loss there.
 
         The face lies half a cell above the top cell centre: Ts = T_top + (q_arc - loss(Ts)) dz/(2 k). The residual is
@@ -476,11 +542,11 @@ class Pool:
         bisected root carries the derivative (implicit function theorem); ``diagnose`` reports the relative residual.
         """
         arc = jnp.tensordot(self.currents(t), self.qb[self.phase(t)], 1) * (1.0 if par is None else par["current"] * par["arc_efficiency"])
-        c = 0.5 * self.d[2][-1] / jnp.maximum(k[..., -1], 1e-9)
-        res = lambda x: x - T[..., -1] - (arc - self.loss(x)) * c
+        c, comp = 0.5 * self.d[2][-1] / jnp.maximum(k[..., -1], 1e-9), c
+        res = lambda x: x - T[..., -1] - (arc - self.loss(x, comp)) * c
         # bracket: below, T_top - loss(T_top) c (residual <= 0 there since the loss increases with temperature); above, the
         # loss-free value capped at T_boil + 500 K (residual >= 0)
-        lo = T[..., -1] - self.loss(T[..., -1]) * c
+        lo = T[..., -1] - self.loss(T[..., -1], comp) * c
         hi = jnp.maximum(jnp.minimum(T[..., -1] + arc * c, M.T_BOIL + 500.0), T[..., -1])
 
         def bisect(i, b):
@@ -501,35 +567,64 @@ class Pool:
         # at its own temperature, which keeps coarse top cells positive.
         return Ts, arc, (arc - (Ts - T[..., -1]) / c) * self.metal[..., -1]
 
-    def fluxes(self, T, k, t, par=None):
-        """Arc heating, radiation plus evaporation, and hearth loss, W/m^2, on the top and base faces."""
+    def fluxes(self, T, k, t, par=None, slopes=False, c=None):
+        """Arc heating, radiation plus evaporation, and hearth loss, W/m^2, on the top and base faces. With ``slopes``
+        also the derivatives of the top-cell gain arc - rad and of the base loss with respect to the end-cell temperatures."""
         v = self.v
-        _, arc, rad = self.surface(T, k, t, par=par)
+        Ts, arc, rad = self.surface(T, k, t, par=par, c=c)
         # contact conductance: the solid-contact value, rising to ``h_liquid`` where the bottom cell is molten; in series
         # with the crucible seat (``R_seat`` m2K/W) and half the bottom cell
         f0 = jnp.clip((T[..., 0] - v["T_sol"]) / (v["T_liq"] - v["T_sol"]), 0.0, 1.0)
         h = v["h_contact"] + f0 * (v.get("h_liquid", v["h_contact"]) - v["h_contact"])
-        base = (T[..., 0] - v["T_water"]) / (1 / (h * (1.0 if par is None else par["h_contact"])) + v.get("R_seat", 0.0) + 0.5 * self.d[2][0] / jnp.maximum(k[..., 0], 1e-9)) * self.metal[..., 0]
-        return arc, rad, base
+        Rb = 1 / (h * (1.0 if par is None else par["h_contact"])) + v.get("R_seat", 0.0) + 0.5 * self.d[2][0] / jnp.maximum(k[..., 0], 1e-9)
+        base = (T[..., 0] - v["T_water"]) / Rb * self.metal[..., 0]
+        if not slopes:
+            return arc, rad, base
+        # the face balance Ts = T_top + (arc - loss(Ts)) c gives d(gain)/d T_top = -L'/(1 + L' c), L' = d loss/d Ts
+        h, Lp = 0.5 * self.d[2][-1] / jnp.maximum(k[..., -1], 1e-9), jax.jvp(lambda x: self.loss(x, c), (Ts,), (jnp.ones_like(Ts),))[1]
+        return arc, rad, base, -Lp / (1 + Lp * h) * self.metal[..., -1], self.metal[..., 0] / Rb
+
+    newton = 2  # Newton iterations of the implicit vertical conduction (tridiagonal Jacobian in each column)
+
+    def conduct_z(self, h, k, t, par, dt, c=None):
+        """Backward-Euler step of vertical conduction with the arc, radiation, evaporation and hearth fluxes on the end
+        cells: rho (h' - h) = dt [d/dz(k dT'/dz) + top gain(T'_top)/dz_top - base loss(T'_0)/dz_0], T' = T(h'). Newton on
+        h' with the piecewise-linear T(h); k is taken at the start of the stage. Conservative: the column energy changes by
+        dt times the end fluxes of the last linearisation."""
+        v, dz, rho = self.v, self.d[2], self.v["rho"]
+        lo, hi = zdiffusion(_harm(k[..., :-1], k[..., 1:]) / self.df[2], dz)
+        top, bot = (jnp.arange(len(dz)) == len(dz) - 1) / dz, (jnp.arange(len(dz)) == 0) / dz
+        h1, (hs, hl, Tsol, Tliq) = h, self._phase(c)
+        for _ in range(self.newton):
+            T = self.thermo(h1, c)[0]
+            sl = jnp.where(h1 < hs, 1 / v["cp_sol"], jnp.where(h1 < hl, (Tliq - Tsol) / (hl - hs), 1 / v["cp_liq"]))
+            arc, rad, base, dG, dB = self.fluxes(T, k, t, par, slopes=True, c=c)
+            div = hi * (_up(T) - T) - lo * (T - _dn(T)) + (arc - rad)[..., None] * top - base[..., None] * bot
+            res = rho * (h1 - h) - dt * div
+            dg = rho + dt * sl * (lo + hi - dG[..., None] * top + dB[..., None] * bot)
+            h1 = h1 - zsolve(res, -dt * lo * _dn(sl), dg, -dt * hi * _up(sl))
+        return h1
 
     def euler(self, s, dt):
         v, d, df = self.v, self.d, self.df
         rho, nu = v["rho"], v["mu"] / v["rho"]
-        T, f = self.thermo(s["h"])
+        T, f = self.thermo(s["h"], s["c"])
         k = self.conductivity(T, f)
         par = s.get("par")
-        arc, rad, base = self.fluxes(T, k, s["t"], par)
-        q = diffuse(T, k, d, df).at[..., -1].add((arc - rad) / d[2][-1]).at[..., 0].add(-base / d[2][0])
+        q = diffuse(T, k, d, df, (0, 1))  # vertical conduction and the top and base fluxes: implicit, conduct_z
         if self.walls is not None:  # walls x = -L, +L held at the given temperatures (side-heated cavity)
             q = q.at[0].add(k[0] * (self.walls[0] - T[0]) / (0.5 * d[0] ** 2)).at[-1].add(k[-1] * (self.walls[1] - T[-1]) / (0.5 * d[0] ** 2))
         q = q - self.side * M.radiation(T, v)
         U, uf, p = s["U"], s["uf"], s["p"]
         if self.flow:
-            F, _ = self.force(T, f, s["t"], par)
+            F, _ = self.force(T, f, s["t"], par, s["c"])
             bcs = [((-1.0, -1.0),) * 2 + ((-1.0, 1.0),)] * 2 + [((-1.0, -1.0),) * 3]
-            if self.slip_y:  # free-slip, impermeable walls at the two y faces
-                bcs = [tuple((1.0, 1.0) if (ax == 1 and i != 1) else b for ax, b in enumerate(bcs[i])) for i in range(3)]
-            Us = jnp.stack([U[i] + dt * (-advect(U[i], uf, d) + nu * laplacian(U[i], bcs[i], d, df) + (F[i] - _cavg(_fgrad(p, i, df[i]), i)) / rho) for i in range(3)])
+            # free-slip, impermeable walls normal to the axes in ``slip``
+            bcs = [tuple((1.0, 1.0) if (ax in self.slip and i != ax) else b for ax, b in enumerate(bcs[i])) for i in range(3)]
+            Us = [U[i] + dt * (-advect(U[i], uf, d) + nu * laplacian(U[i], bcs[i], d, df, (0, 1)) + (F[i] - _cavg(_fgrad(p, i, df[i]), i)) / rho) for i in range(3)]
+            lo, hi = zdiffusion(1 / df[2], d[2])  # vertical viscous term implicit; ghost = bc * edge value on the two faces
+            ends = lambda b: (1 - b[0]) * (jnp.arange(len(d[2])) == 0) / d[2][0] ** 2 + (1 - b[1]) * (jnp.arange(len(d[2])) == len(d[2]) - 1) / d[2][-1] ** 2
+            Us = jnp.stack([zsolve(Us[i], -dt * nu * lo, 1 + dt * nu * (lo + hi + ends(bcs[i][2])), -dt * nu * hi) for i in range(3)])
             damp = self.damping(f, dt)
             gate = [_fmin(damp, i) for i in range(3)]
             Us = Us * damp
@@ -543,8 +638,23 @@ class Pool:
             U, uf2 = Us, tuple(uf2)
         else:
             uf2 = uf
-        h = s["h"] if self.frozen else s["h"] + dt * (-advect(s["h"], uf, d) + q / rho)
-        c = s["c"] + dt * (-advect(s["c"], uf, d) + diffuse(s["c"], self.D * f, d, df))
+        h = s["h"] if self.frozen else self.conduct_z(s["h"] + dt * (-advect(s["h"], uf, d) + q / rho), k, s["t"], par, dt, s["c"])
+        c = s["c"] + dt * -advect(s["c"], uf, d)
+        if not self.alloy:  # passive tracer diffusing in the liquid; vertical part implicit
+            lo, hi = zdiffusion(_harm(self.D * f[..., :-1], self.D * f[..., 1:]) / df[2], d[2])
+            c = zsolve(c + dt * diffuse(s["c"], self.D * f, d, df, (0, 1)), -dt * lo, 1 + dt * (lo + hi), -dt * hi)
+        else:  # mixture composition; the flux follows the liquid composition: c where molten, the liquidus value at T elsewhere
+            lam = (f >= 1.0) * 1.0
+            mu_ = (1 - lam) * jnp.clip(jnp.interp(T, self.lens[0], self.lens[1]), 0.0, 1.0)
+            kc = self.D * (f + 1e-12) * self.metal  # face coefficient: arithmetic mean of D f between metal cells, so a
+            mean = lambda a, b: jnp.where((a > 0) & (b > 0), 0.5 * (a + b), 0.0)  # liquid-solid face carries D/2
+            lo, hi = zdiffusion(mean(kc[..., :-1], kc[..., 1:]) / df[2], d[2])
+            c = c + dt * (diffuse(lam * s["c"] + mu_, kc, d, df, (0, 1), mean) + hi * (_up(mu_) - mu_) - lo * (mu_ - _dn(mu_)))
+            if self.film is not None:  # evaporation removes each species from the top cells
+                J = M.evaporation(self.surface(T, k, s["t"], par=par, c=s["c"])[0], self.film or None, species=self.vapour(s["c"]))[0]
+                JA, JB = (J.get(e, 0.0) for e in self.alloy)
+                c = c.at[..., -1].add(-dt * (JB - s["c"][..., -1] * (JA + JB)) / (rho * d[2][-1]) * self.metal[..., -1])
+            c = zsolve(c, -dt * lo * _dn(lam), 1 + dt * (lo + hi) * lam, -dt * hi * _up(lam))
         out = dict(U=U, uf=uf2, p=p, h=h, c=c, t=s["t"] + dt)
         return out if par is None else dict(out, par=par)
 
@@ -557,17 +667,22 @@ class Pool:
         """``steps`` SSP-RK3 steps, each with the step ``timestep`` allows for the current state, stopping at ``end``."""
         def step(i, x):
             dn, rem = scale * self._dt(x), end - x["t"]  # ``scale`` is traced: halving it on a retry really halves the step
-            # land on ``end`` without a sliver step: the incremental pressure scales as 1/dt and a tiny last step poisons it
+            # land on ``end`` without a sliver step: the incremental pressure scales as 1/dt and a tiny last step poisons it.
+            # A remainder below 1e-6 of the step is rounding of t (one ulp is 3.6e-15 s at t = 30 s) and is not stepped
             dt = jnp.where(rem <= dn, rem, jnp.where(rem < 2 * dn, 0.5 * rem, dn))
-            return jax.lax.cond(dt > 1e-15, lambda y: ssprk3(self.euler, y, dt), lambda y: y, x)
+            return jax.lax.cond(dt > 1e-6 * dn, lambda y: ssprk3(self.euler, y, dt), lambda y: y, x)
         return jax.lax.fori_loop(0, steps, step, s)
 
     dt_scale = 1.0  # multiplies every step chosen by ``timestep`` (edge-case checks halve and double it)
 
     def _dt(self, s, cfl=0.3):
-        v, dm = self.v, min(float(np.min(np.asarray(x))) for x in self.d)
-        T, f = self.thermo(s["h"])
-        a = jnp.max(jnp.abs(self.force(T, f, s["t"])[0]) * (f > 0) / jnp.stack([jnp.asarray(x) + 0 * T for x in self.d])) / v["rho"] + 1e-9
+        v, dm = self.v, min(self.d[0], self.d[1])  # vertical diffusion is implicit: only the horizontal widths limit
+        T, f = self.thermo(s["h"], s["c"])
+        F, (lor, buo, mar, gas) = self.force(T, f, s["t"], c=s["c"])
+        # acceleration from rest: body forces per cell width; the surface stress acts through the implicit viscous term, so
+        # it is spread over a layer dx thick (on a uniform grid this is the stress on the top cell)
+        body = jnp.max(jnp.abs(F - jnp.zeros_like(F).at[:2, :, :, -1].set(mar + gas)) * (f > 0) / jnp.stack([jnp.asarray(x) + 0 * T for x in self.d]))
+        a = jnp.maximum(body, jnp.max(jnp.abs(mar + gas)) * self.d[2][-1] / dm**2) / v["rho"] + 1e-9
         rate = sum(jnp.max(jnp.abs(s["U"][i]) / self.d[i]) for i in range(3)) + 1e-6
         return jnp.minimum(jnp.minimum(cfl / rate, jnp.sqrt(cfl / a)), min(0.1 * dm**2 * v["rho"] * v["cp_liq"] / v["k_liq"], 0.1 * dm**2 * v["rho"] / v["mu"]))
 
@@ -580,11 +695,11 @@ class Pool:
 
         A chunk that ends non-finite is repeated with half the step (up to three times); ``retries`` counts them."""
         end, scale0 = float(s["t"]) + time, self.dt_scale
-        while float(s["t"]) < end - 1e-12:
+        while float(s["t"]) < end - 1e-6 * self.dt_scale * self.timestep(s):
             left = int(np.ceil((end - float(s["t"])) / (self.dt_scale * self.timestep(s)))) + 1
             new = self.march(s, min(chunk, max(1, left)), end, self.dt_scale)
             floor = min(0.0, self.v["T_water"] - 500.0)  # no physical run gets below 0 K; slab tests use shifted scales
-            bad = not np.isfinite(float(jnp.sum(new["h"])) + float(jnp.sum(new["U"]))) or float(jnp.min(jnp.where(self.metal > 0, self.thermo(new["h"])[0], 1e30))) < floor
+            bad = not np.isfinite(float(jnp.sum(new["h"])) + float(jnp.sum(new["U"]))) or float(jnp.min(jnp.where(self.metal > 0, self.thermo(new["h"], new["c"])[0], 1e30))) < floor
             if bad:
                 if self.dt_scale < scale0 / 8:
                     raise FloatingPointError(self.report_bad(s, new))
@@ -604,7 +719,7 @@ class Pool:
             idx = np.argwhere(~np.isfinite(a))
             if len(idx):
                 msg.append(f"{k} non-finite in {len(idx)} cells, first at index {tuple(idx[0])}")
-        T = np.asarray(self.thermo(new["h"])[0])
+        T = np.asarray(self.thermo(new["h"], new["c"])[0])
         neg = np.argwhere((T < 0) & (np.asarray(self.metal) > 0))
         if len(neg):
             msg.append(f"negative temperature in {len(neg)} cells, first at index {tuple(neg[0])}")
@@ -613,20 +728,25 @@ class Pool:
         return "; ".join(msg)
 
     def diagnose(self, s):
-        T, f = self.thermo(s["h"])
+        T, f = self.thermo(s["h"], s["c"])
         liq, m = f > 0.99, self.metal > 0
         speed = jnp.sqrt((s["U"] ** 2).sum(0))
         cm = jnp.sum(s["c"] * liq) / jnp.maximum(jnp.sum(liq), 1)
         leak = max(float(jnp.max(jnp.abs(s["uf"][i]) * (_fmin(f, i) < 1e-6))) for i in range(3))
-        P = [float(x.sum() * self.d[0] * self.d[1]) for x in self.fluxes(T, self.conductivity(T, f), s["t"])]
-        Ts = self.surface(T, self.conductivity(T, f), s["t"])[0]
+        P = [float(x.sum() * self.d[0] * self.d[1]) for x in self.fluxes(T, self.conductivity(T, f), s["t"], c=s["c"])]
+        Ts = self.surface(T, self.conductivity(T, f), s["t"], c=s["c"])[0]
         newton_residual = float(self._newton_residual)  # relative residual of the face balance before the last Newton step
         dV = self.d[0] * self.d[1] * self.d[2]
         P_side = float((self.side * M.radiation(T, self.v) * dV).sum())
+        top = self.metal[..., -1] > 0
+        al = M.evaporation(Ts, self.film or None, species=self.vapour(s["c"]))[0].get("Al", 0.0) if self.film is not None else 0.0
+        sd = lambda w: float(jnp.sqrt(jnp.sum(w * dV * (s["c"] - jnp.sum(w * dV * s["c"]) / jnp.sum(w * dV)) ** 2) / jnp.maximum(jnp.sum(w * dV), 1e-30)))
         return dict(t=float(s["t"]), P_arc=P[0], P_rad=P[1], P_hearth=P[2], P_side=P_side, H_total=float((s["h"] * self.metal * dV).sum() * self.v["rho"]),
                     melt_fraction=float((f * dV).sum() / (self.metal * dV).sum()), u_surface=float(jnp.max(speed[..., -1] * liq[..., -1])), T_max=float(jnp.max(jnp.where(m, T, 0))),
                     T_surf_mean=float((Ts * self.metal[..., -1]).sum() / self.metal[..., -1].sum()), T_surf_max=float(jnp.max(jnp.where(self.metal[..., -1] > 0, Ts, 0))), surface_residual=newton_residual,
+                    al_loss_kg_s=float((al * top).sum() * self.d[0] * self.d[1]), hot_fraction=float(((Ts > T_RECOIL) * top).sum() / top.sum()),
                     u_max=float(jnp.max(speed * liq)), u_rms=float(jnp.sqrt(jnp.sum(speed**2 * liq) / jnp.maximum(jnp.sum(liq), 1))),
                     cov=float(jnp.sqrt(jnp.sum((s["c"] - cm) ** 2 * liq) / jnp.maximum(jnp.sum(liq), 1)) / jnp.maximum(cm, 1e-30)),
+                    c_mean=float(jnp.sum(self.metal * dV * s["c"]) / jnp.sum(self.metal * dV)), c_sd=sd(self.metal), c_sd_liquid=sd(liq * 1.0),
                     skull_mean=float(((1 - f) * self.metal * self.d[2]).sum() / self.metal[..., 0].sum()), leak=leak,
                     div=float(max(jnp.max(jnp.abs(sum(jnp.diff(s["uf"][i], axis=i) / self.d[i] for i in range(3)))), 0.0)))
