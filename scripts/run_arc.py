@@ -42,7 +42,8 @@ def single(current, gap=10e-3, fine=2e-4, core=3e-3, coarse=3.5e-4, below=1.5e-3
 
 def pair(spacing, current=100.0, gap=5e-3, fine=2e-4, **kw):  # two vertical cathodes, `current` each
     tips = ((-spacing / 2, 0.0, gap), (spacing / 2, 0.0, gap))
-    return Arc(edges=grid(fine, 0.016, spacing / 2 + 3e-3, gap + 0.004, gap, 3.5e-4), tips=tips, axes=((0, 0, 1.0),) * 2, currents=(current, current), **kw)
+    half = max(0.016, spacing / 2 + 8e-3)
+    return Arc(edges=grid(fine, half, spacing / 2 + 3e-3, gap + 0.004, gap, 3.5e-4), tips=tips, axes=((0, 0, 1.0),) * 2, currents=(current, current), **kw)
 
 
 def resume(cfg, path):
@@ -71,7 +72,7 @@ CASES = {
     "hsu200tip": lambda **k: single(200.0, **{"core": 0.8e-3, "below": 1.0e-3, "above": 0.5e-3, "half": 0.012, "top": 8e-3, **k}),  # tip refinement study
     "hsu100tip": lambda **k: single(100.0, **{"core": 0.8e-3, "below": 1.0e-3, "above": 0.5e-3, "half": 0.012, "top": 8e-3, **k}),
     "single460": lambda **k: single(460.0, **{"gap": 5e-3, **k}), "single140": lambda **k: single(140.0, **{"gap": 5e-3, **k}),
-    "pair4": lambda **k: pair(4e-3, **k), "pair6": lambda **k: pair(6e-3, **k), "pair9": lambda **k: pair(9e-3, **k),
+    "pair": lambda **k: pair(**k), "pair4": lambda **k: pair(4e-3, **k), "pair6": lambda **k: pair(6e-3, **k), "pair9": lambda **k: pair(9e-3, **k),
     "alloybot_4x115": lambda **k: alloybot((115.0,) * 4, **k),
     "alloybot_stir": lambda **k: alloybot((20.0, 50.0, 40.0, 30.0), **k),  # 50 A top left, then 20, 30, 40 clockwise, seen from above
     "alloybot_3x115": lambda **k: alloybot((115.0, 115.0, 115.0, 0.0), **k),  # one electrode without current

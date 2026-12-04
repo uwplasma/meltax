@@ -71,7 +71,7 @@ class Arc:
     rod_radius: float = 1.6e-3  # m
     cone_half_angle: float = 30.0  # degrees
     lead_length: float = 0.1  # m of rod carried as a filament
-    rod_spread: bool = False  # "plane": smooth each rod filament over the radius sqrt(I / (pi j_max)) of the current it hands to the gas
+    rod_spread: bool = False  # "plane", "cone", "surface": smooth each rod filament over the radius sqrt(I / (pi j_max)) of the current it hands to the gas
     j_max: float = 1.2e8  # A/m^2, cathode current density on the rod axis
     cathode: str = "plane"  # where the current leaves the gas: "plane", "cone", "surface" or "thermionic" (see setup)
     cutoff_radius: float = 3.0e-3  # m, outer radius of the current density on the tip plane (Hsu et al., Eq. 10)
@@ -90,6 +90,7 @@ class Arc:
     t_init: float = 12000.0  # K on the axis of the initial hot channel
     r_init: float = 1.0e-3  # m, radius of the initial hot channel
     cfl: float = 0.4
+    upwind: int = 2  # order of the convective fluxes (1: first-order upwind, for numerical-diffusion checks)
     dT_max: float = 200.0  # K, largest temperature change per pseudo-time step
     em_every: int = 25  # flow steps between updates of the potential and the magnetic field
     rtol: float = 1e-6  # of the pressure and potential solves
@@ -167,22 +168,22 @@ def _diffusion(q, k, w, z_wall, gas=None, potential=None):
     return out
 
 
-def _upwind(q, flux, w, ax, lo=None, hi=None):
-    """Second-order (van Leer limited) upwind value of q on the n + 1 faces of axis ax."""
+def _upwind(q, flux, w, ax, lo=None, hi=None, order=2):
+    """Second-order (van Leer limited) upwind value of q on the n + 1 faces of axis ax; order=1: first-order upwind."""
     qp, wp, n = _pad(q, ax, lo, hi, 2), _wpad(w[ax], ax, 2), q.shape[ax]
     grad = jnp.diff(qp, axis=ax) / (0.5 * (_cut(wp, ax, 0, -1) + _cut(wp, ax, 1, 0)))
     gm, g0, gp = (_cut(grad, ax, i, i + n + 1) for i in range(3))
 
     def slope(a, b):
-        return jnp.where(a * b > 0, 2 * a * b / jnp.where(a * b > 0, a + b, 1.0), 0.0)
+        return jnp.where(a * b > 0, 2 * a * b / jnp.where(a * b > 0, a + b, 1.0), 0.0) * (order > 1)
     left = _cut(qp, ax, 1, n + 2) + 0.5 * _cut(wp, ax, 1, n + 2) * slope(gm, g0)
     right = _cut(qp, ax, 2, n + 3) - 0.5 * _cut(wp, ax, 2, n + 3) * slope(gp, g0)
     return jnp.where(flux > 0, left, right)
 
 
-def _advection(q, F, w, ghost=None):
+def _advection(q, F, w, ghost=None, order=2):
     """div(F q) - q div(F): rho u.grad(q) for a solenoidal mass flux F."""
-    return sum((jnp.diff(F[ax] * _upwind(q, F[ax], w, ax, None if ax == 2 else ghost, ghost), axis=ax)
+    return sum((jnp.diff(F[ax] * _upwind(q, F[ax], w, ax, None if ax == 2 else ghost, ghost, order), axis=ax)
                 - q * jnp.diff(F[ax], axis=ax)) / _r(w[ax], ax) for ax in range(3))
 
 
@@ -263,7 +264,7 @@ def setup(cfg: Arc):
         top = tip + cfg.lead_length * axis
         # A filament's field grows as 1/r down to `core`; below the tip plane that adds a grid-dependent pinch unless the
         # rod current is spread over the radius of the current it delivers (rod_spread).
-        c = max(core, np.sqrt(abs(current) / (np.pi * cfg.j_max))) if cfg.rod_spread and cfg.cathode == "plane" and current else core
+        c = max(core, np.sqrt(abs(current) / (np.pi * cfg.j_max))) if cfg.rod_spread and cfg.cathode != "thermionic" and current else core
         # A conducting rod carries its current inside the grid, where magnetic_field() already counts it: the filament
         # then starts where the current leaves the rod (its last cells in the domain), not at the tip.
         start = tip + axis * (s[bodies[-1]].max() if cfg.cathode == "thermionic" else 0.0)
@@ -406,7 +407,7 @@ def energy_terms(cfg, geo, T, F, em, pr):
     k = jnp.where(g > 0, pr["k"], 174.0 * (T / 300.0) ** -0.28 if cfg.cathode == "thermionic" else BIG)  # tungsten, W/(m K)
     surface = cathode_surface(cfg, geo, T, em["Jf"])[0] if cfg.cathode == "thermionic" else 0.0 * T
     return dict(cathode=surface, joule=em["joule"] * em["sigma"] / _sigma(cfg, geo, pr, T), radiation=-4 * jnp.pi * cfg.radiation_scale * pr["nec"] * g,
-                electron=electron, conduction=_diffusion(T, k, w, geo["anode_T"], *((g, pr["kint"]) if cfg.cathode == "thermionic" else ())), advection=-g * _advection(pr["h"], F, w, h_in))
+                electron=electron, conduction=_diffusion(T, k, w, geo["anode_T"], *((g, pr["kint"]) if cfg.cathode == "thermionic" else ())), advection=-g * _advection(pr["h"], F, w, h_in, cfg.upwind))
 
 
 def step(cfg: Arc, geo, s: State, em):
@@ -435,7 +436,7 @@ def step(cfg: Arc, geo, s: State, em):
     for i in range(3):  # predictor without the pressure gradient
         extra = sum(_ddx(pr["mu"] * _ddx(s.u[j], i, w, "odd" if i == 2 else None, None), j, w, None, None) for j in range(3))
         extra = extra - _ddx(2.0 / 3.0 * pr["mu"] * div_u, i, w, None, None)
-        rhs = -_advection(s.u[i], s.F, w) + _diffusion(s.u[i], mu, w, 0.0) + extra + em["force"][i]
+        rhs = -_advection(s.u[i], s.F, w, order=cfg.upwind) + _diffusion(s.u[i], mu, w, 0.0) + extra + em["force"][i]
         rhs = rhs - (rho - rho_inf) * cfg.gravity * (i == 2)
         u_hat.append(g * (s.u[i] + dt * rhs / rho))
     F_hat = [_to_faces(rho * u_hat[ax], w, ax) * (_centre(_pad(g, ax, 0.0 if ax == 2 else None), ax) >= 1.0) for ax in range(3)]
