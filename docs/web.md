@@ -198,6 +198,14 @@ isosurface view in the scene in place of the schematic cones.
 **Deploy.** Push to main: `.github/workflows/pages.yml` runs the full build, the smoke test and the Pages upload; a
 failing smoke test stops the deploy. Asset URLs carry the build id, so visitors never mix an old page with new data.
 
+**Caching.** GitHub Pages serves `index.html` with a ten-minute cache, so a returning visitor can see the previous page
+for up to ten minutes after a deploy. Scripts and data are versioned with the build id, and a page that finds newer
+data than itself reloads once, so old and new never mix.
+
+**Posterior members.** `posterior_samples()` takes the design study's joint members when a `results/design/*sample*.json`
+file exists (thinned to 64) and the page then draws every interval in posterior mode from them; without that file it
+falls back to independent draws from the marginals of `posterior.json`, and the intervals come from one-at-a-time changes.
+
 **Known gaps.** The time to full melt still takes `design.summarize`'s definition (first crossing of 0.965); the
 posterior members are independent draws from the marginals (correlations not kept); "Plan a melt" uses the panel's
 currents and geometry and only Ti-6Al-4V; the stepping period and rod diameter do not enter the reduced models; Al and

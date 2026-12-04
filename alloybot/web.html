@@ -49,7 +49,7 @@ nav.links{display:flex;gap:14px;margin-left:auto;font-size:14px}nav.links a{colo
 .row label{font-size:13.5px;display:flex;gap:6px;align-items:baseline;min-width:0}.row label span.t{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .row .num{display:flex;align-items:center;gap:4px}.row input[type=number]{width:64px;padding:2px 4px;border:1px solid var(--line);border-radius:6px;background:var(--panel);text-align:right}
 .row .u{font-size:12px;color:var(--mute);min-width:20px}.row input[type=range]{grid-column:1/-1;width:100%;accent-color:var(--accent);margin:0}
-.row.out{background:var(--warn-bg);border-radius:6px;padding:3px 6px}.row .noeff{grid-column:1/-1;font-size:11.5px;color:var(--mute);font-style:italic}.row .why{grid-column:1/-1;font-size:11.5px;color:var(--warn)}
+.row.out{background:var(--warn-bg);border-radius:6px;padding:3px 6px}.geo{font-size:12.5px;background:var(--warn-bg);border-radius:6px;padding:6px 8px;margin:4px 0}.row .noeff{grid-column:1/-1;font-size:11.5px;color:var(--mute);font-style:italic}.row .why{grid-column:1/-1;font-size:11.5px;color:var(--warn)}
 .tag{font-size:10.5px;padding:0 6px;border-radius:99px;background:var(--chip);color:var(--mute);white-space:nowrap;text-transform:lowercase}
 .tag.published,.tag.literature,.tag.inferred{color:var(--good)}.tag.assumed,.tag.estimated,.tag.not.published{color:var(--warn)}
 details.adv summary{cursor:pointer;font-size:13.5px;font-weight:600}
@@ -244,7 +244,7 @@ const NOEFFECT={period:"No effect on the estimates in the present models (they s
 const ROWS={};
 function buildInputs(){
   for(const[n,c]of Object.entries(M.presets))$("presets").append(el("button",{onclick:()=>{c.forEach((v,i)=>P["I"+(i+1)]=v);P.period=n.includes("stepped")?1:0;changed()},text:n}));
-  for(const[g,ks]of INPUT_GROUPS){if(ks.includes("n")&&!SERVER)continue;$("inputs").append(el("h3",{text:g}));for(const k of ks){ROWS[k]=rowFor(k,M.params[k],()=>P[k],v=>{P[k]=k==="n"?Math.round(v):v;changed()});$("inputs").append(ROWS[k])}}
+  for(const[g,ks]of INPUT_GROUPS){if(ks.includes("n")&&!SERVER)continue;$("inputs").append(el("h3",{text:g}));if(g==="Geometry")$("inputs").append(el("div",{id:"footnote",class:"geo"}));for(const k of ks){ROWS[k]=rowFor(k,M.params[k],()=>P[k],v=>{P[k]=k==="n"?Math.round(v):v;changed()});$("inputs").append(ROWS[k])}}
   for(const k in M.unknown){ROWS["u."+k]=rowFor(k,M.unknown[k],()=>U[k],v=>{U[k]=v;changed()},true);$("unknowns").append(ROWS["u."+k])}
   const k="I1";ROWS.cur=rowFor(k,{...M.params.I1,label:"Current"},()=>P["I"+(SEL+1)],v=>{P["I"+(SEL+1)]=v;changed()});$("elrow").append(ROWS.cur)}
 function currents(){const I=[1,2,3,4].map(k=>P["I"+k]);if(!PLAY||!(P.period>0))return I;return I.map((_,k)=>I[(k+STEP)%4])}
@@ -298,8 +298,8 @@ function renderCards(){
       d.textContent=Math.abs(rel)<1e-9?"same as pinned":`${rel>0?"+":""}${fmt(100*rel,2)} % vs pinned (${fmt(p)})`}else d.hidden=true}
   $("headline").replaceChildren(...HEAD.map(k=>{const o=M.outputs[k],r=R.outputs[k],na=undefinedState(k);return el("div",{class:"hl","data-k":k},el("small",{text:o.label}),el("b",{text:na||fmt(SHOWN[k]??r.value)}),el("i",{text:na?"":UNIT(o.unit)}),
     el("small",{class:"tags",text:`${na?"":`${fmt(r.lo)}–${fmt(r.hi)} · `}${o.provenance}${GREY.has(k)?" · not yet credible":o.preliminary?" · preliminary":""}`}))}));if(!HEAD.some(undefinedState))tweenHead()}
-const ARCK=new Set(["E_col","a_col","p_pinch","u_jet","F_four","F_one","volts","P_anode","landed","q_peak","P_electrode","u_L","u_L_one","u_M"]);
-function undefinedState(k){const st=R.state;if(!st.arc&&ARCK.has(k))return"no arc";if(k==="t_full"&&!st.melted)return"does not fully melt";if(["superheat","t_mix"].includes(k)&&!st.liquid)return"no liquid pool";return""}
+const ARCK=new Set(["arc_period","E_col","a_col","p_pinch","u_jet","F_four","F_one","volts","P_anode","landed","q_peak","P_electrode","u_L","u_L_one","u_M"]);
+function undefinedState(k){const st=R.state;if(!st.arc&&ARCK.has(k))return"no arc";if(k==="t_full"&&!st.melted)return"does not fully melt";if(["superheat","t_mix"].includes(k)&&!st.liquid)return"no liquid pool";if(k==="arc_period"&&(P.gap<4||P.gap>6))return"no prediction at this gap";return""}
 function renderWarns(w){const st=R.state,extra=[...(st.boiling?[{text:"Outside validity: the melt surface reaches the boiling point; the evaporation law that limits it is under review."}]:[]),
     ...(st.al_clamped?[{text:"The Al loss reached the Al in the button and is clamped; the evaporation law is under review."}]:[]),...(st.arc?[]:[{text:"No current: no arc, the button stays cold."}])];
   $("validity").hidden=!st.boiling;
@@ -328,7 +328,8 @@ function changed(){writeHash();for(const k in ROWS)ROWS[k].show?.();drawDial();c
 const PINS0={h_contact:[3e2,1e4],h_liquid:[1e4,1e5]}; // prior ranges of the two contact states (design.PRIOR)
 function postRanges(){const q=M.posterior?.params;if(!q)return[{},PINS0];const rg={};for(const k in M.unknown)if(q[k])rg[k]=[q[k].p05,q[k].p95];return[rg,{h_contact:[q.h.p05,q.h.p95],h_liquid:[q.h_liquid.p05,q.h_liquid.p95]}]}
 function ranges(){if(POST&&M.posterior)return postRanges();const pr={};for(const k in M.unknown)pr[k]=[M.unknown[k].lo,M.unknown[k].hi];return[pr,PINS0]}
-function compute(){GEN++;setTimeout(ensembleIntervals,200);let[p,w]=T.validate(P);if(!SERVER)w=w.filter(x=>x.key!=="n");Object.assign(P,p);R=T.instant(P,U,...ranges());renderCards();renderWarns(w);drawScene();
+function footNote(){const rf=Math.abs(P.r_tip-P.gap*Math.tan(P.tilt*Math.PI/180));$("footnote").innerHTML=`<b>Geometry is the main unknown.</b> The rod axes meet the button on a ring of ${fmt(rf,2)} mm radius (set by tilt, tip height and tip radius; the design model has no separate input for it). At 2.5 mm the four arc feet merge into one hot region, while photographs of AlloyBot show four separate arcs; the resolved 3-D runs at this geometry keep the hot spot near boiling, so the spot temperature and Al loss here are lower bounds.`}
+function compute(){GEN++;footNote();setTimeout(ensembleIntervals,200);let[p,w]=T.validate(P);if(!SERVER)w=w.filter(x=>x.key!=="n");Object.assign(P,p);R=T.instant(P,U,...ranges());renderCards();renderWarns(w);drawScene();
   drawVs();drawCycle();clearTimeout(sparkTimer);sparkTimer=setTimeout(()=>{drawSparks();drawStrip();drawMap();drawExplore();pickRun();if(!$("diag").hidden)runDiag()},150)}
 // ------------------------------------------------------------ conductance strip, one-vs-four, operating map
 function drawStrip(){const n=13,lo=100,hi=1e5;later(Array.from({length:n},(_,i)=>()=>{const h=lo*(hi/lo)**(i/(n-1)),o=T.nominalOutputs({...P,h_contact:h},U);return[h,o.melt,o.T_spot]}),pts=>stripDraw(pts,lo,hi))}
@@ -528,7 +529,7 @@ function planMelt(){const g=+$("plan-mass").value,rho=M.const.V.rho,vol=g*1e-3/r
     $("plan-out").innerHTML=`<p>${fmt(g)} g of ${esc($("plan-alloy").value)} = ${fmt(vol)} cm³, at ${esc(IS())}, other inputs from the panel.</p><ul class="lim">
       <li><b>Arc time for a melt-through in 9 of 10 members:</b> ${isFinite(rec)?`${Math.ceil(rec/5)*5} s (time to full melt ${fmt(wq(tf,w,0.5))} s [${fmt(wq(tf,w,0.16))}, ${fmt(wq(tf,w,0.84))}])`:"not reached within 150 s: raise the current or flip the button"}</li>
       <li><b>Probability of a melt-through at your arc time (${fmt(P.t_melt)} s):</b> ${fmt(100*pAt(P.t_melt))} %</li>
-      <li><b>Melts to homogeneity:</b> ${fmt(wq(fl,w,0.5))} [${fmt(wq(fl,w,0.16))}, ${fmt(wq(fl,w,0.84))}] <span class="prov">compartment estimate; the 3-D flip sequence is pending</span></li></ul>
+      <li><b>Melts to homogeneity (placeholder):</b> ${fmt(wq(fl,w,0.5))} [${fmt(wq(fl,w,0.16))}, ${fmt(wq(fl,w,0.84))}] <span class="prov">placeholder compartment estimate until the 3-D flip runs land</span></li></ul>
       <p style="font-size:12px;color:var(--mute)">Members drawn from the posterior marginals (results/design/posterior.json; correlations between inputs not kept). <span class="prelim">preliminary</span></p>`;
     $("plan-go").dataset.vol=base.volume})}
 const MFIELDS=[["T_cool10","Surface 10 s after arc-off","K",50],["T_cool30","Surface 30 s after arc-off","K",30],["P_hearth","Hearth cooling-water power at arc-off","W",300],["skull","Skull thickness","mm",0.3],["t_full","Time to full melt","s",2]];
@@ -544,9 +545,9 @@ function measUpdate(){const obs=MFIELDS.map(([k,,,])=>[k,parseFloat($("mv-"+k).v
     $("meas-out").innerHTML=(ess<8?`<p class="warns"><span>⚠ The effective sample size collapsed to ${fmt(ess,2)}: the measurement is hard to reconcile with the posterior (or its uncertainty is too small); the updated intervals are unreliable.</span></p>`:"")+
       `<p>Updated posterior (median [5, 95 %]): solid contact ${q("h")} W/m²K, liquid contact ${q("h_liquid")} W/m²K, arc heat per ampere ${q("qa")}, convection multiplier ${q("nu")}. Every interval on the page now comes from the reweighted members; Reset returns to the published-observation posterior.</p>`;
     compute()})}
-function ensembleIntervals(){if(!ENS)return;const g=GEN,S=ENS.members;
+function ensembleIntervals(){const E=ENS||(POST&&M.posterior_joint&&samples(64).length?{members:samples(64),weights:samples(64).map(()=>1/64)}:null);if(!E)return;const g=GEN,S=E.members,Wt=E.weights;
   later(S.map(m=>()=>{const[p,u]=memberInputs(m);return T.reduced(T.si(T.validate(p)[0]),u)}),res=>{if(g!==GEN)return;for(const k in M.outputs){const sc=M.outputs[k].scale,xs=res.map(r=>r[k]*sc),o=R.outputs[k];
-      o.lo=Math.min(wq(xs,ENS.weights,0.05),o.value);o.hi=Math.max(wq(xs,ENS.weights,0.95),o.value);o.drivers=[]}renderCards();drawCycle()})}
+      o.lo=Math.min(wq(xs,Wt,0.05),o.value);o.hi=Math.max(wq(xs,Wt,0.95),o.value);o.drivers=[]}renderCards();drawCycle()})}
 function meltLog(){const L=[],q=v=>/[",\n]/.test(String(v))?`"${String(v).replace(/"/g,'""')}"`:v;
   L.push(["# AlloyBot furnace model melt log"],["# link",location.href],["# page code commit",STATUS.commit],["# model tables commit",M.data_commit],["# exported",new Date().toISOString()],
     ["# intervals",ENS?`posterior reweighted with your measurement, effective sample size ${fmt(ENS.ess,2)}`:POST?"posterior from the published observations, 5-95 %":"prior ranges"],[]);

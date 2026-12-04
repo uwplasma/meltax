@@ -61,7 +61,7 @@ def site_meta(old=None):
                 unknown={k: dict(nominal=n, lo=lo, hi=hi, label=l, unit=u, source=src) for k, (n, lo, hi, l, u, src) in W.UNKNOWN.items()},
                 outputs={k: dict(label=l, unit=u, scale=sc, provenance=pv, preliminary=pr, formula=f, tex=tex, group=gr, spark=sp)
                          for k, (l, u, sc, pv, pr, f, tex, gr, sp) in W.OUTPUTS.items()},
-                presets=W.PRESETS, alloys=W.ALLOYS, posterior=W.posterior(), posterior_samples=posterior_samples(), model_error=model_error(),
+                presets=W.PRESETS, alloys=W.ALLOYS, posterior=W.posterior(), posterior_samples=posterior_samples(), posterior_joint=bool(joint_samples(2)), model_error=model_error(),
                 const=dict(V=M.V, VAPOUR={k: list(v) for k, v in M.VAPOUR.items()}, R_GAS=M.R_GAS, SB=M.SB, MU0=M.MU0, T_BOIL=M.T_BOIL, X_Al=M.X["Al"], A_MERGED=W.A_MERGED), **tables)
 
 
@@ -154,12 +154,29 @@ def git_head(*paths):
     return subprocess.run(["git", "log", "-1", "--format=%h", "--", *paths], cwd=ROOT, capture_output=True, text=True).stdout.strip() or "unknown"
 
 
+def joint_samples(n=64):
+    """Joint posterior members exported by the design study (results/design/*samples*.json: a list of dicts or a dict
+    of equal-length lists), thinned evenly to n; None when they are not there."""
+    files = sorted((W.RESULTS / "design").glob("*sample*.json"))
+    if not files:
+        return None
+    d = json.loads(files[0].read_text())
+    d = d.get("samples", d) if isinstance(d, dict) and not all(isinstance(v, list) for v in d.values()) else d
+    rows = d if isinstance(d, list) else [dict(zip(d, vals)) for vals in zip(*d.values())]
+    keep = {"h", "h_liquid", "nu", "qa", "eta", "film", "spot", "chi", "emissivity", "tilt", "gap", "r_tip", "pressure"}
+    idx = np.linspace(0, len(rows) - 1, min(n, len(rows))).astype(int)
+    return [{k: float(v) for k, v in rows[i].items() if k in keep} for i in idx]
+
+
 def posterior_samples(n=64, seed=5):
     """Members for the browser's importance reweighting: Latin-hypercube draws from the posterior marginals of
     results/design/posterior.json (piecewise linear between the prior bounds and the 5/16/50/84/95 % points, in the
     logarithm for log-uniform priors). Correlations between inputs are not kept."""
     from alloybot import design as Dm
 
+    joint = joint_samples(n)
+    if joint:
+        return joint
     po = W.posterior()
     if po is None:
         return []
@@ -236,7 +253,7 @@ def status():
     docs = [dict(name=f"results/{f}", text=public_markdown(rd(f))) for f in ("STATUS.md", "design/README.md", "design/validation.md", "arc/README.md", "pool/README.md", "pool/validation.md") if rd(f)]
     limits = ["Arc fields are being recomputed after the December 2026 audit; no arc field is shown and arc numbers here are closed-form estimates.",
               "The arc heat per ampere (taken from the arc model), the anode share of the power and the hot-spot excess are not measured on AlloyBot; with the contact conductance they set most of the uncertainty.",
-              "Hot-spot temperatures and the Al loss of the melt-pool model are being corrected (they run too hot at the arc spots).",
+              "Geometry is the main unknown: the rod axes meet the button 2.5 mm from its centre, so the four arc feet merge, while photographs show four separate arcs. The resolved 3-D runs keep the hot spot near boiling (3502, 3542, 3547 K): the reduced model's spot temperature (about 2800 K) and its Al loss are lower bounds for the assumed geometry.",
               "Geometry (tilt, tip height and radius, rod size), pressure and the contact conductance are assumptions or estimates from photographs.",
               "The 3-D library uses coarse grids (24 cells): surface speeds and mixing times are not grid-converged.",
               "The mixing time is a lower bound from chaotic stirring; homogenisation is limited by the unmelted skull. The stepping period and the rod diameter do not enter the reduced models.",

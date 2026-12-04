@@ -76,6 +76,8 @@ UNKNOWN = {
     "T_jet": (17e3, 15e3, 21e3, "peak arc temperature", "K", "4 x 115 A runs 16.8-17.7 kK; Hsu 200 A 21.2 kK"),
     "j_max": (1.2e8, 6e7, 2.4e8, "cathode current density", "A/m2", "Hsu et al. 1983; assumption for 3.2 mm rods (results/arc/ASSUMPTIONS.md)"),
     "sigma_j": (*M.P["sigma_j"][:3], "anode current radius", "m", M.P["sigma_j"][3]),
+    "arc_period_115": (2.0e-3, 1.78e-3, 2.07e-3, "period of the furnace arc cycle at 115 A per electrode", "s",
+                       "time-marched 4 x 115 A arc model: 2.07, 1.92, 1.78 ms on 0.4, 0.3, 0.2 mm grids, about 1/I (3.0 ms at 4 x 80 A); results/arc/README.md"),
 }
 # output: label, unit, display scale from SI, provenance, preliminary, formula (text), formula (TeX), group, sparkline input
 G_ARC, G_HEAT, G_MELT, G_FLOW, G_EVAP = "Arc", "Heat to the button", "Melt", "Flow and mixing", "Evaporation"
@@ -86,6 +88,9 @@ OUTPUTS = {
     "u_jet": ("Cathode jet speed", "m/s", 1.0, "formula", True, "Maecker jet from the pinch pressure, gas density at the peak arc temperature (theory.jet_speed)", r"v=\sqrt{2p_c/\rho(T_{\rm jet})}", G_ARC, "scale"),
     "F_four": ("Gas thrust of the arcs, merged on the foot ring", "mN", 1e3, "formula", False, "spots on the arc-foot ring merging into one 3.7 mm column (theory.merged_ring_thrust)", r"F=\frac{\mu_0I^2}{4\pi}\Big[\ln\frac{a_m}{R_r}-\frac14+\frac1N\Big(\ln\frac{R_r}{a_c}+\frac14\Big)-\frac{\ln N}{N}\Big]", G_ARC, "scale"),
     "F_one": ("Gas thrust of one arc carrying all the current", "mN", 1e3, "formula", False, "the same total current through one electrode (theory.merged_ring_thrust, N = 1)", r"F_1=\frac{\mu_0I^2}{4\pi}\ln\frac{a_m}{a_c(I)}", G_ARC, "scale"),
+    "arc_period": ("Arc voltage oscillation period (provisional)", "ms", 1e3, "3-D arc model", True,
+                   "provisional: the time-marched four-arc model settles into a bounded cycle, about 0.5 kHz, period about 1/I, unchanged by domain, time step and anode temperature but absent with first-order upwinding; finer grids are running (results/arc/README.md). Measurable as the voltage spectrum of each supply; runs only near a 5 mm gap (steady at 3 mm, 15 ms at 8 mm)",
+                   r"\tau\approx\tau_{115}\,(115\,{\rm A}/\bar I)", G_ARC, "scale"),
     "volts": ("Arc voltage, current-weighted", "V", 1.0, "reduced model", True, "anode heat per ampere over the anode share eta (design.arc)", r"V=\frac{Q(I)}{\eta I}", G_ARC, "scale"),
     "P_anode": ("Arc heat at the anode, all electrodes", "W", 1.0, "reduced model", True, "fit to the arc-model anode heat, q115 (I/115 A)^b (gap/5 mm)^g x qa (design.arc_fit)", r"Q=\sum_k I_k\,q_{115}(I_k/115)^{b}(g/5\,{\rm mm})^{\gamma}q_a", G_HEAT, "scale"),
     "landed": ("Arc heat landing on the button", "W", 1.0, "reduced model", True, "two-Gaussian spread of the anode map at the arc feet, the part over the button (design.arc)", r"P=Q\,[w f(R,r_f,s_1)+(1-w)f(R,r_f,s_2)]", G_HEAT, "volume"),
@@ -99,7 +104,7 @@ OUTPUTS = {
     "skull": ("Skull at arc-off", "mm", 1e3, "reduced model", False, "solid layer left on the hearth (design.column)", r"s=\sum(1-f_i)\Delta z", G_MELT, "h_contact"),
     "superheat": ("Mean liquid superheat at arc-off", "K", 1.0, "reduced model", True, "liquid-weighted temperature over the liquidus (design.column)", r"\bar T_\ell-T_{\rm liq}", G_MELT, "scale"),
     "T_top": ("Melt surface temperature at arc-off", "K", 1.0, "reduced model", True, "top cell of the column (design.column)", r"T_{\rm top}", G_MELT, "scale"),
-    "T_spot": ("Hot-spot temperature at arc-off", "K", 1.0, "reduced model", True, "surface plus the spot excess, held at the boiling point (design.column)", r"T_s=\min(T+\chi_s\Delta T,\,T_b)", G_MELT, "scale"),
+    "T_spot": ("Hot-spot temperature at arc-off (lower bound)", "K", 1.0, "reduced model", True, "surface plus the boundary-layer spot excess, held at the boiling point (design.column). A lower bound for the assumed geometry: the resolved 3-D runs keep the hot spot near boiling (3502, 3542, 3547 K)", r"T_s=\min(T+\chi_s\Delta T,\,T_b)", G_MELT, "scale"),
     "T_cool10": ("Surface 10 s after arc-off", "K", 1.0, "reduced model", False, "cooling of the top cell (design.summarize)", r"T_{\rm top}(t_{\rm off}+10\,{\rm s})", G_MELT, "volume"),
     "T_cool30": ("Surface 30 s after arc-off", "K", 1.0, "reduced model", False, "cooling of the top cell (design.summarize)", r"T_{\rm top}(t_{\rm off}+30\,{\rm s})", G_MELT, "volume"),
     "u_L": ("Lorentz speed in the melt", "m/s", 1.0, "formula", True, "the larger of the merged-column and the separate-spot estimate (theory.lorentz_speed_ring, as in design.predict)", r"u_L=\frac{I}{2\pi a_{\rm eff}}\sqrt{\mu_0/\rho},\ a_{\rm eff}^2=\sigma_j^2+r_f^2/2", G_FLOW, "scale"),
@@ -107,7 +112,7 @@ OUTPUTS = {
     "u_M": ("Marangoni surface speed", "m/s", 1.0, "formula", False, "thermocapillary flow under the peak heat flux (theory.marangoni_speed, as in design.summarize)", r"u_M=\sqrt{|\gamma_T|\,q\sqrt{\alpha\nu}/(\mu k)}", G_FLOW, "scale"),
     "t_mix": ("Mixing time of the liquid, lower bound", "s", 1.0, "formula", False, "chaotic stirring at the Marangoni speed over the liquid size (design.summarize); homogenisation is limited by the skull, not by this", r"t\ge\frac{L}{2u}\ln\frac{uL}{D}", G_FLOW, "scale"),
     "flips": ("Melts to homogeneity (compartment estimate)", "melts", 1.0, "reduced model", True, "each melt mixes melt fraction x (1 - exp(-t_liquid/t_mix)); melts to bring the unmixed part below 1 % (design.summarize); the 3-D flip sequence is pending", r"n=\ln 0.01/\ln(1-f(1-e^{-t_\ell/t_m}))", G_FLOW, "volume"),
-    "al_mg": ("Al lost per melt (not yet credible)", "mg", 1.0, "reduced model", True, "evaporation through the argon film, integrated over the cycle (design.summarize); evaporation law under review", r"\int\dot m_{\rm Al}\,dt", G_EVAP, "pressure"),
+    "al_mg": ("Al lost per melt (lower bound, not yet credible)", "mg", 1.0, "reduced model", True, "evaporation through the argon film, integrated over the cycle (design.summarize); a lower bound for the assumed geometry, since the resolved 3-D runs keep the hot spot near boiling; evaporation law under review", r"\int\dot m_{\rm Al}\,dt", G_EVAP, "pressure"),
     "d_al_wt": ("Al change per melt (not yet credible)", "wt.%", 1.0, "reduced model", True, "Al lost minus 6 % of the total mass lost, over the button mass (design.summarize); evaporation law under review", r"100\,(m_{\rm Al}-0.06\,m)/M", G_EVAP, "pressure"),
 }
 GREY = ("al_mg", "d_al_wt")
@@ -225,7 +230,9 @@ def reduced(s, u):
     d["t_mix"] = d["t_mix"] if math.isfinite(d["t_mix"]) else 0.0  # no arc, no stirring  # design.summarize: inf when the button never melts through
     d["al_clamped"], d["boiling"] = bool(d["loss_capped"]), bool(d["boils"])
     if Itot < 1e-9:  # no arc
-        return dict(d, E_col=0.0, a_col=0.0, p_pinch=0.0, u_jet=0.0, F_four=0.0, F_one=0.0, u_L=0.0, u_L_one=0.0, boils=bool(d["boils"]))
+        return dict(d, E_col=0.0, a_col=0.0, p_pinch=0.0, u_jet=0.0, F_four=0.0, F_one=0.0, u_L=0.0, u_L_one=0.0, arc_period=0.0, boils=bool(d["boils"]))
+    Ibar = Itot / max(nact, 1)
+    d["arc_period"] = u["arc_period_115"] * 115.0 / Ibar  # provisional arc-model cycle, about 1/I
     return dict(d, E_col=E, a_col=T.column_radius(Imax, gc["sigma"], gc["nec"]), p_pinch=p_c, u_jet=T.jet_speed(Imax, None, gj["rho"], j_max=u["j_max"]),
                 F_four=F4, F_one=F1, u_L=max(T.lorentz_speed_ring(Itot, max(nact, 1), u["sigma_j"], r_f, v["rho"]), T.lorentz_speed(Itot / max(nact, 1), u["sigma_j"], v["rho"])), u_L_one=T.lorentz_speed(Itot, u["sigma_j"], v["rho"]),
                 boils=bool(d["boils"]))
