@@ -106,7 +106,7 @@
     for (const name in D.unknown) for (const x of (ranges[name] || [D.unknown[name].lo, D.unknown[name].hi])) {
       const f = reduced(s, { ...u0, [name]: x }); runs.push(f); for (const k in D.outputs) dev[k].push([name, f[k] - f0[k]]); }
     for (const name in pin) for (const x of pin[name]) {
-      const q = { ...p, [name]: x }; if (name === "h_contact" && p.h_liquid === p.h_contact) q.h_liquid = x; // one contact value: vary both
+      const q = { ...p, [name]: x };
       const f = reduced(si(q), u0); runs.push(f); for (const k in D.outputs) dev[k].push([name, f[k] - f0[k]]); }
     const out = {};
     for (const k in D.outputs) { const o = D.outputs[k], sc = o.scale;

@@ -46,8 +46,8 @@ PARAMS.update({
     "rod": ("Rod diameter", "mm", 3.2, (1.0, 6.4), (2.4, 4.0), "assumed", "common welding rod, 60 deg cone; drawn in the scene; no effect on the estimates (enters only the arc model)", 1e-3),
     "pressure": ("Argon pressure", "kPa", 101.325, (50.0, 200.0), (50.0, 105.0), "assumed", "1 atm; sets the boiling point and the evaporation; the arc closed forms use 1 atm gas tables", 1e3),
     "volume": ("Button volume", "cm3", 3.4, (0.3, 60.0), (1.0, 25.0), "published", "1-5 cm3 basic crucible (3.4 shown), 25 cm3 large crucible", 1e-6),
-    "h_contact": ("Contact conductance, solid on copper", "W/m2K", 6.0e3, (100.0, 1e5), (M.P["h_contact"][1], M.P["h_contact"][2]), "inferred", "posterior median 6e3 [3.1e3, 8e3] from AlloyBot's published observations (results/design/ensemble.md); literature: " + M.P["h_contact"][3], 1.0),
-    "h_liquid": ("Contact conductance, liquid on copper", "W/m2K", 6.0e3, (100.0, 1e5), (1e3, 1e5), "assumed", "applies where the bottom is molten (two-state contact of pool.Pool); 1e4-1e5 for a liquid splat on metal (Wang & Matthys); defaults to the solid value", 1.0),
+    "h_contact": ("Solid contact conductance (skull on copper)", "W/m2K", 1.0e3, (100.0, 1e5), (1e3, 1e4), "inferred", "about 1e3 with the liquid value below passes all three AlloyBot observations in the two-state balance (results/STATUS.md, results/pool/HANDOFF.md); literature 1e3-1e4 after solid contact (Wang & Matthys, OSTI 462604)", 1.0),
+    "h_liquid": ("Liquid contact conductance (molten bottom on copper)", "W/m2K", 3.0e4, (100.0, 1e5), (1e4, 1e5), "inferred", "at least 3e4 with the solid value above passes the AlloyBot observations (results/STATUS.md); literature 1e4-1e5 for liquid metal on copper (Wang & Matthys)", 1.0),
     "emissivity": ("Emissivity of the solid", "1", M.V["emissivity"], (0.05, 1.0), (M.P["emissivity"][1], M.P["emissivity"][2]), "literature", M.P["emissivity"][3], 1.0),
     "emissivity_liquid": ("Emissivity of the liquid", "1", M.V["emissivity_liquid"], (0.05, 1.0), (M.P["emissivity_liquid"][1], M.P["emissivity_liquid"][2]), "literature", M.P["emissivity_liquid"][3], 1.0),
     "t_melt": ("Arc time per melt", "s", 20.0, (0.5, 600.0), (10.0, 150.0), "published", "2 min cycles in the vapour test; 20 s recommended for 3.4 cm3 (results/design/optimise.md); also the length of a 3-D run", 1.0),
@@ -193,10 +193,11 @@ def posterior():
 
 def ranges():
     """Unknown-input ranges and the inputs treated as unknown for the intervals: the posterior when it exists."""
+    pins = {"h_contact": (1e3, 1e4), "h_liquid": (1e4, 1e5)}  # literature ranges of the two contact states (Wang & Matthys)
     po = posterior()
     if po is None:
-        return {}, {"h_contact": (1e3, 1e5)}, {}
-    return {"film": (po["film_mm"][0] * 1e-3, po["film_mm"][2] * 1e-3)}, {"h_contact": (po["h"][0], po["h"][2])}, {"film": po["film_mm"][1] * 1e-3}
+        return {}, pins, {}
+    return {"film": (po["film_mm"][0] * 1e-3, po["film_mm"][2] * 1e-3)}, pins, {"film": po["film_mm"][1] * 1e-3}
 
 
 def design_params(s, u):
@@ -246,7 +247,7 @@ def _instant(key):
     p = dict(key)
     for name, xs in pins.items():  # inputs the observations constrain: varied over their posterior range
         for x in xs:
-            q = dict(p, **{name: x}, **({"h_liquid": x} if name == "h_contact" and p["h_liquid"] == p["h_contact"] else {}))
+            q = dict(p, **{name: x})
             sq = si(q)
             sq["alloy"] = p["alloy"]
             f = reduced(sq, u0)

@@ -218,6 +218,37 @@ def status():
                 )
 
 
+def smoke(root=SITE, port=8765):
+    """Load the built site in headless Chromium: no console errors, every diagnostics check passes, the self-check
+    against the Python reference cases within 1e-3. Exits non-zero otherwise (the deploy job runs this)."""
+    import functools
+    import http.server
+    import threading
+
+    from playwright.sync_api import sync_playwright
+
+    handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(root))
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", port), handler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    errors, bad = [], []
+    with sync_playwright() as p:
+        b = p.chromium.launch(args=["--use-gl=swiftshader", "--enable-unsafe-swiftshader"])
+        pg = b.new_page(viewport={"width": 1440, "height": 900})
+        pg.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
+        pg.on("pageerror", lambda e: errors.append(str(e)))
+        pg.goto(f"http://127.0.0.1:{port}/#diag")
+        pg.wait_for_selector("#diagout2 table", timeout=180000)
+        pg.wait_for_function("document.querySelector('#diagout table') !== null", timeout=180000)
+        rows = pg.eval_on_selector_all("#diagout2 tr", "rs => rs.slice(1).map(r => [...r.cells].map(c => c.textContent))")
+        bad = [r for r in rows if r[1] != "pass"]
+        worst = pg.evaluate("Math.max(...[...document.querySelectorAll('#diagout td:nth-child(2)')].map(td => +td.textContent))")
+        b.close()
+    srv.shutdown()
+    print(f"smoke: {len(rows)} checks, failing {bad}, self-check worst {worst:.1e}, console errors {errors[:5]}")
+    if bad or errors or not len(rows) or worst > 1e-3:
+        raise SystemExit("smoke test failed")
+
+
 def privacy_check(root=SITE):
     bad = []
     for f in Path(root).rglob("*"):
@@ -231,18 +262,19 @@ def privacy_check(root=SITE):
 def build(heavy=True):
     """Write site/: index.html, web.js and data/{meta,status,reference}.json; then the privacy check."""
     DATA.mkdir(parents=True, exist_ok=True)
-    shutil.copy(ROOT / "alloybot" / "web.html", SITE / "index.html")
+    build_id = git_head()
+    (SITE / "index.html").write_text((ROOT / "alloybot" / "web.html").read_text().replace("__BUILD__", build_id))  # versioned asset URLs
     shutil.copy(ROOT / "alloybot" / "web.js", SITE / "web.js")
     (SITE / ".nojekyll").write_text("")
     if heavy or not (DATA / "meta.json").exists():
-        (DATA / "meta.json").write_text(json.dumps(site_meta(), separators=(",", ":")))
+        (DATA / "meta.json").write_text(json.dumps(dict(site_meta(), build=build_id), separators=(",", ":")))
         (DATA / "reference.json").write_text(json.dumps(reference_cases(), separators=(",", ":")))
     else:  # labels, ranges and formulas follow alloybot/web.py; the tables and reference cases need the full build
         old = json.loads((DATA / "meta.json").read_text())
         changed = subprocess.run(["git", "diff", "--quiet", str(old.get("data_commit")), "HEAD", "--", *MODEL_FILES], cwd=ROOT).returncode
         if changed:
             raise SystemExit(f"site tables were computed at {old.get('data_commit')} and the model changed since: run the full build")
-        (DATA / "meta.json").write_text(json.dumps(site_meta(old), separators=(",", ":")))
+        (DATA / "meta.json").write_text(json.dumps(dict(site_meta(old), build=build_id), separators=(",", ":")))
     (DATA / "status.json").write_text(json.dumps(status(), separators=(",", ":")))
     if (W.RESULTS / "design" / "measurements.json").exists():
         (DATA / "design_extras.json").write_text(json.dumps(design_extras(), separators=(",", ":")))
@@ -258,6 +290,8 @@ if __name__ == "__main__":
     if cmd == "library-run":
         library_run(sys.argv[2], sys.argv[3:])
         library_run(sys.argv[2], sys.argv[3:], dt_scale=0.5)
+    elif cmd == "smoke":
+        smoke()
     elif cmd == "library-pack":
         library_pack(sys.argv[2:])
         build(heavy=False)

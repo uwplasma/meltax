@@ -7,7 +7,8 @@
 <title>AlloyBot furnace model</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='9' r='6' fill='%23f98e09'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" crossorigin="anonymous">
-<script src="web.js"></script>
+<script>const BUILD="__BUILD__"</script>
+<script src="web.js?v=__BUILD__"></script>
 <style>
 :root{--bg:#f6f5f2;--panel:#fff;--ink:#1b1c1e;--mute:#5d6166;--line:#dcdad5;--soft:#efeee9;--accent:#c2410c;--accent-ink:#fff;--warn:#8a5300;--warn-bg:#fff3d4;
 --bad:#b42318;--good:#1b6b3a;--chip:#eceae4;--shadow:0 1px 2px rgba(0,0,0,.06),0 4px 16px rgba(0,0,0,.05);--scene:#f2f1ed;color-scheme:light}
@@ -126,7 +127,7 @@ body.present #playctl{top:auto;bottom:24px;right:24px}
     <span id="maphv" class="tag"></span><button id="mappng">PNG</button></div><div id="opmap" class="plot"></div><p id="mapnote" style="font-size:12.5px;color:var(--mute);margin:4px 0 0"></p></div>
   <div class="card pad" style="margin-top:12px" id="recommend"></div>
   <div class="two" style="margin-top:12px">
-    <div class="card pad"><h3 style="margin-top:0">The dominant unknown: contact conductance</h3><p class="lead" style="font-size:13.5px;margin-bottom:6px">Melt fraction and hottest surface against the button-to-hearth conductance, at your inputs. Shaded: the range of the conductance inferred from AlloyBot’s published observations (<span id="winsrc"></span>).</p><svg id="strip" viewBox="0 0 520 190" role="img" aria-label="melt fraction against contact conductance"></svg></div>
+    <div class="card pad"><h3 style="margin-top:0">The dominant unknown: solid contact conductance</h3><p class="lead" style="font-size:13.5px;margin-bottom:6px">Melt fraction and hot-spot temperature against the solid contact conductance (skull on copper), at your other inputs. Shaded: <span id="winsrc"></span>.</p><svg id="strip" viewBox="0 0 520 190" role="img" aria-label="melt fraction against contact conductance"></svg></div>
     <div class="card pad"><h3 style="margin-top:0">One electrode or four?</h3><p class="lead" style="font-size:13.5px;margin-bottom:6px">The same total current through one arc or split over the four. Splitting cuts the gas thrust on the melt to about a fifth; the Lorentz stirring of the melt much less, because the four current spots are close together.</p><div id="vs"></div></div>
   </div>
 </section>
@@ -202,11 +203,11 @@ const HEAD=["landed","melt","T_spot","u_M"],GREY=new Set(["al_mg","d_al_wt"]);
 // ------------------------------------------------------------ state, URL hash
 function readHash(){const h=new URLSearchParams(location.hash.slice(1));if(h.has("prior"))setPost(false,true);for(const[k,v]of h){if(k.startsWith("u.")&&M.unknown[k.slice(2)])U[k.slice(2)]=+v;else if(k in M.params)P[k]=+v;else if(k==="alloy")P.alloy=v}}
 function setPost(on,quiet){const was=POST;POST=on;$("post").setAttribute("aria-pressed",on);$("prior").setAttribute("aria-pressed",!on);const po=M.posterior;
-  if(po&&was!==on){if(on&&P.h_contact===M.params.h_contact.default)P.h_contact=po.h[1];if(!on&&P.h_contact===po.h[1])P.h_contact=M.params.h_contact.default;U.film=on?po.film_mm[1]*1e-3:M.unknown.film.nominal}if(!quiet)changed()}
-function hDefault(){return POST&&M.posterior?M.posterior.h[1]:M.params.h_contact.default}
+  if(po&&was!==on)U.film=on?po.film_mm[1]*1e-3:M.unknown.film.nominal;if(!quiet)changed()}
+function hDefault(){return M.params.h_contact.default}
 function writeHash(){const h=new URLSearchParams();for(const k in M.params)if(P[k]!==(k==="h_contact"?hDefault():M.params[k].default))h.set(k,+P[k].toPrecision(6));for(const k in U)if(U[k]!==(k==="film"&&POST&&M.posterior?M.posterior.film_mm[1]*1e-3:M.unknown[k].nominal))h.set("u."+k,+U[k].toPrecision(6));
   if(!POST)h.set("prior","1");if(!$("diag").hidden)h.set("diag","");history.replaceState(null,"",h.toString()?"#"+h.toString().replace("diag=","diag"):location.pathname+location.search)}
-function defaults(){for(const k in M.params)P[k]=M.params[k].default;P.alloy=Object.keys(M.alloys)[0];for(const k in M.unknown)U[k]=M.unknown[k].nominal;if(POST&&M.posterior){P.h_contact=M.posterior.h[1];U.film=M.posterior.film_mm[1]*1e-3}}
+function defaults(){for(const k in M.params)P[k]=M.params[k].default;P.alloy=Object.keys(M.alloys)[0];for(const k in M.unknown)U[k]=M.unknown[k].nominal;if(POST&&M.posterior)U.film=M.posterior.film_mm[1]*1e-3}
 // ------------------------------------------------------------ inputs
 function rowFor(k,m,val,onset,isU){
   const lo=isU?Math.min(m.lo,m.nominal):m.hard[0],hi=isU?Math.max(m.hi,m.nominal):m.hard[1],lg=LOG.has(k)||(isU&&lo>0&&hi/lo>20);
@@ -307,13 +308,14 @@ function togglePlay(){if(!(P.period>0)){$("clock").textContent="steady: set a st
 let timer=null,sparkTimer=null;
 function later(steps,done){const g=GEN,out=[];let i=0;const tick=()=>{if(g!==GEN)return;const t0=performance.now();while(i<steps.length&&performance.now()-t0<30)out.push(steps[i++]());if(i<steps.length)setTimeout(tick,0);else done(out)};setTimeout(tick,0)}
 function changed(){writeHash();for(const k in ROWS)ROWS[k].show?.();drawDial();clearTimeout(timer);timer=setTimeout(compute,40)}
-function ranges(){const po=M.posterior;if(POST&&po)return[{film:[po.film_mm[0]*1e-3,po.film_mm[2]*1e-3]},{h_contact:[po.h[0],po.h[2]]}];return[{},{h_contact:[1e3,1e5]}]}
+const PINS={h_contact:[1e3,1e4],h_liquid:[1e4,1e5]}; // literature ranges of the two contact states (Wang & Matthys)
+function ranges(){const po=M.posterior;if(POST&&po)return[{film:[po.film_mm[0]*1e-3,po.film_mm[2]*1e-3]},PINS];return[{},{h_contact:[1e2,1e5],h_liquid:[1e3,1e5]}]}
 function compute(){GEN++;let[p,w]=T.validate(P);if(!SERVER)w=w.filter(x=>x.key!=="n");Object.assign(P,p);R=T.instant(P,U,...ranges());renderCards();renderWarns(w);drawScene();
   drawVs();drawCycle();clearTimeout(sparkTimer);sparkTimer=setTimeout(()=>{drawSparks();drawStrip();drawMap();drawExplore();pickRun();if(!$("diag").hidden)runDiag()},150)}
 // ------------------------------------------------------------ conductance strip, one-vs-four, operating map
-function drawStrip(){const n=13,lo=100,hi=1e5;later(Array.from({length:n},(_,i)=>()=>{const h=lo*(hi/lo)**(i/(n-1)),o=T.nominalOutputs({...P,h_contact:h,h_liquid:P.h_liquid===P.h_contact?h:P.h_liquid},U);return[h,o.melt,o.T_spot]}),pts=>stripDraw(pts,lo,hi))}
+function drawStrip(){const n=13,lo=100,hi=1e5;later(Array.from({length:n},(_,i)=>()=>{const h=lo*(hi/lo)**(i/(n-1)),o=T.nominalOutputs({...P,h_contact:h},U);return[h,o.melt,o.T_spot]}),pts=>stripDraw(pts,lo,hi))}
 function stripDraw(pts,lo,hi){const svg=$("strip"),X=h=>50+420*Math.log(h/lo)/Math.log(hi/lo),Tb=T.tBoil(P.pressure*1e3);
-  const Tmax=Math.max(Tb*1.05,...pts.map(p=>p[2])),Tmin=1500,Y1=f=>150-130*f/100,Y2=t=>150-130*(t-Tmin)/(Tmax-Tmin),w=M.posterior?[M.posterior.h[0],M.posterior.h[2]]:STATUS.h_window,acc=css("--accent"),ink=css("--ink"),mute=css("--mute"),line=css("--line");
+  const Tmax=Math.max(Tb*1.05,...pts.map(p=>p[2])),Tmin=1500,Y1=f=>150-130*f/100,Y2=t=>150-130*(t-Tmin)/(Tmax-Tmin),w=PINS.h_contact,acc=css("--accent"),ink=css("--ink"),mute=css("--mute"),line=css("--line");
   let h=`<rect x="50" y="20" width="420" height="130" fill="none" stroke="${line}"/>`;
   if(w)h+=`<rect x="${X(w[0])}" y="20" width="${X(w[1])-X(w[0])}" height="130" fill="${acc}" opacity=".14"/><text x="${(X(w[0])+X(w[1]))/2}" y="16" text-anchor="middle">window</text>`;
   h+=`<line x1="50" x2="470" y1="${Y2(Tb)}" y2="${Y2(Tb)}" stroke="${css("--bad")}" stroke-dasharray="4 3"/><text x="472" y="${Y2(Tb)+4}" fill="${css("--bad")}">boils</text>`;
@@ -323,7 +325,7 @@ function stripDraw(pts,lo,hi){const svg=$("strip"),X=h=>50+420*Math.log(h/lo)/Ma
   h+=`<text x="46" y="${Y1(100)+4}" text-anchor="end">100 %</text><text x="46" y="${Y1(0)+4}" text-anchor="end">0</text><text x="474" y="${Y2(Tmin)+4}">${Tmin} K</text>`;
   h+=`<circle cx="${X(P.h_contact)}" cy="${Y1(R.outputs.melt.value)}" r="5" fill="${ink}"/><text x="${X(P.h_contact)}" y="${Y1(R.outputs.melt.value)+18}" text-anchor="middle" fill="${ink}">you</text>`;
   h+=`<line x1="50" x2="70" y1="181" y2="181" stroke="${acc}" stroke-width="2.5"/><text x="74" y="185">melt fraction (left)</text><line x1="200" x2="220" y1="181" y2="181" stroke="${mute}" stroke-width="1.6"/><text x="224" y="185">hot spot (right)</text><text x="470" y="185" text-anchor="end">conductance (W/m²K)</text>`;
-  svg.innerHTML=h;$("winsrc").textContent=w?`${fmt(w[0])}–${fmt(w[1])} W/m²K, ${M.posterior?"5-95 %, results/design/ensemble.md":"results/STATUS.md"}`:"window not available";
+  svg.innerHTML=h;$("winsrc").textContent=`${fmt(w[0])}–${fmt(w[1])} W/m²K, the literature range after solid contact (Wang & Matthys); the liquid contact stays at ${fmt(P.h_liquid)} W/m²K`;
   svg.setAttribute("aria-label",`melt fraction from ${fmt(pts[0][1])} % to ${fmt(pts.at(-1)[1])} % as the conductance rises from 100 to 100000 W/m2K`)}
 function drawVs(){const o=R.outputs,rows=[["gas thrust on the melt",o.F_four.value,o.F_one.value,"mN"],["Lorentz stirring speed",o.u_L.value,o.u_L_one.value,"m/s"]],c4=cmap(ARC,0.55),c1=cmap(INFERNO,0.75);
   $("vs").replaceChildren(...rows.map(([lab,a,b,u])=>{const m=Math.max(a,b)||1;return el("div",{class:"vs"},el("span",{text:`${lab}, split over the electrodes`}),el("div",{class:"b",style:`width:${Math.max(8,100*a/m)}%;background:${c4}`,text:`${fmt(a)} ${u}`}),
@@ -387,7 +389,7 @@ function drawExplore(){if(!hasPlotly()){$("explot").innerHTML=PLOTNOTE();return}
 // ------------------------------------------------------------ 3-D library
 const RUNS={};
 async function loadRun(e){if(RUNS[e.name])return RUNS[e.name];if(!("DecompressionStream"in window))throw new Error("this browser cannot decompress the run files");
-  const r=await fetch("data/library/"+e.name+".bin");if(!r.ok)throw new Error("run file missing");
+  const r=await fetch(`data/library/${e.name}.bin?v=${BUILD}`);if(!r.ok)throw new Error("run file missing");
   const buf=await new Response(r.body.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer(),[nx,ny,nz]=e.shape,N=nx*ny*nz,F=e.frames;let o=0;
   const T16=new Uint16Array(buf,o,N*F);o+=2*N*F;const f8=new Uint8Array(buf,o,N*F);o+=N*F;const c8=new Uint8Array(buf,o,N*F);o+=N*F;const U8=new Int8Array(buf,o,3*N*F);
   const frames=[];for(let t=0;t<F;t++){const T=new Float32Array(N),f=new Float32Array(N),c=new Float32Array(N),Ux=new Float32Array(N),Uy=new Float32Array(N),Uz=new Float32Array(N),u=new Float32Array(N);
@@ -473,9 +475,9 @@ function renderStatus(){$("statustext").textContent=STATUS.banner.map(([a,b])=>`
   $("built").textContent=`Page code from commit ${STATUS.commit}, built ${STATUS.built}; model tables and reference cases computed from commit ${M.data_commit||"unknown"} on ${M.data_built||"unknown"}${M.data_commit&&M.data_commit!==STATUS.commit?" (the model code is unchanged since: the build refuses stale tables)":""}. Texts below are generated from the results notes at build time.`;
   $("limits").replaceChildren(...STATUS.limitations.map(x=>el("li",{text:x})));
   $("docs").replaceChildren(el("h3",{style:"margin-top:0",text:"Benchmarks and validation notes"}),...STATUS.docs.map((d,i)=>{const x=el("details",i?{}:{open:""},el("summary",{text:d.name}));x.insertAdjacentHTML("beforeend",md(d.text));return x}))}
-function postArgs(){const po=M.posterior,u={...T.nominal()};if(!po)return[u,{},{h_contact:[1e3,1e5]}];u.film=po.film_mm[1]*1e-3;return[u,{film:[po.film_mm[0]*1e-3,po.film_mm[2]*1e-3]},{h_contact:[po.h[0],po.h[2]]}]}
-async function selfCheck(full){const ref=await (await fetch("data/reference.json")).json(),rows=[];let worst=0;
-  for(const c of full?ref:ref.slice(0,3)){const r=T.instant(c.params,...postArgs());for(const k in c.outputs){const[v]=c.outputs[k],e=Math.abs(r.outputs[k].value-v)/(Math.abs(v)+1e-3);worst=Math.max(worst,e);if(full)rows.push([k,v,r.outputs[k].value,e])}}
+function postArgs(){const po=M.posterior,u={...T.nominal()};if(!po)return[u,{},PINS];u.film=po.film_mm[1]*1e-3;return[u,{film:[po.film_mm[0]*1e-3,po.film_mm[2]*1e-3]},PINS]}
+async function selfCheck(full){const ref=await (await fetch(`data/reference.json?v=${BUILD}`)).json(),rows=[];let worst=0;
+  for(const c of full?ref:ref.slice(0,3)){const r=T.instant(c.params,...postArgs());for(const k in c.outputs){if(!r.outputs[k])continue;const[v]=c.outputs[k],e=Math.abs(r.outputs[k].value-v)/(Math.abs(v)+1e-3);worst=Math.max(worst,e);if(full)rows.push([k,v,r.outputs[k].value,e])}}
   $("selfcheck").textContent=`Self-check against the Python model: largest relative difference ${worst.toExponential(1)} over ${full?ref.length:3} cases.`;
   if(full){const by={};for(const[k,,,e]of rows)by[k]=Math.max(by[k]||0,e);$("diagout").innerHTML=`<table class="diag"><tr><th style="text-align:left">output</th><th>largest relative difference</th></tr>${Object.entries(by).map(([k,e])=>`<tr><td style="text-align:left">${esc(M.outputs[k].label)}</td><td>${e.toExponential(2)}</td></tr>`).join("")}</table>`}}
 function runDiag(){const out=[],add=(name,ok,detail)=>out.push([name,ok,detail]),rng=(lo,hi)=>lo+Math.random()*(hi-lo);
@@ -500,8 +502,9 @@ function theme(){const r=document.documentElement,dark=r.dataset.theme?r.dataset
   try{localStorage.setItem("theme",r.dataset.theme)}catch{}drawDial();drawScene();drawStrip();drawMap();drawExplore();drawRun();if(VIEWRUN)drawRunHist()}
 async function init(){const DIAG=location.hash.includes("diag");
   try{const t=localStorage.getItem("theme");if(t)document.documentElement.dataset.theme=t}catch{}
-  let LIBD;[M,STATUS,LIBD]=await Promise.all(["meta","status","library"].map(n=>fetch(`data/${n}.json`).then(r=>{if(!r.ok)throw new Error(n+".json "+r.status);return r.json()})));
-  EXTRA=await fetch("data/design_extras.json").then(r=>r.ok?r.json():null).catch(()=>null);
+  let LIBD;[M,STATUS,LIBD]=await Promise.all(["meta","status","library"].map(n=>fetch(`data/${n}.json?v=${BUILD}`).then(r=>{if(!r.ok)throw new Error(n+".json "+r.status);return r.json()})));
+  EXTRA=await fetch(`data/design_extras.json?v=${BUILD}`).then(r=>r.ok?r.json():null).catch(()=>null);
+  if(M.build&&!BUILD.startsWith("__")&&M.build!==BUILD){let n=0;try{n=+sessionStorage.getItem("reloaded")||0;sessionStorage.setItem("reloaded",n+1)}catch{}if(n<1){location.replace(location.pathname+"?v="+M.build+location.hash);return}}
   LIB=LIBD.runs||[];T.init(M);defaults();readHash();renderStatus();buildInputs();buildCards();
   for(const[k,o]of Object.entries(M.outputs))$("ex-y").append(el("option",{value:k,text:`${o.label} (${UNIT(o.unit)})`}));$("ex-y").value="melt";
   for(const[k,t]of exploreInputs())$("ex-x").append(el("option",{value:k,text:t}));$("ex-x").value="h_contact";

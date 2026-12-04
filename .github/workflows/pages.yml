@@ -23,6 +23,8 @@ jobs:
           python-version: "3.12"
       - run: pip install numpy scipy jax solvax
       - run: python scripts/build_site.py  # full build: tables and reference cases from the deployed code
+      - run: pip install playwright && python -m playwright install --with-deps chromium
+      - run: python scripts/build_site.py smoke  # the built page in Chromium: no console errors, all diagnostics pass
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
