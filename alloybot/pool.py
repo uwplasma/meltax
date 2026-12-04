@@ -517,7 +517,9 @@ class Pool:
     def march(self, s, steps, end):
         """``steps`` SSP-RK3 steps, each with the step ``timestep`` allows for the current state, stopping at ``end``."""
         def step(i, x):
-            dt = jnp.minimum(self.dt_scale * self._dt(x), end - x["t"])
+            dn, rem = self.dt_scale * self._dt(x), end - x["t"]
+            # land on ``end`` without a sliver step: the incremental pressure scales as 1/dt and a tiny last step poisons it
+            dt = jnp.where(rem <= dn, rem, jnp.where(rem < 2 * dn, 0.5 * rem, dn))
             return jax.lax.cond(dt > 1e-15, lambda y: ssprk3(self.euler, y, dt), lambda y: y, x)
         return jax.lax.fori_loop(0, steps, step, s)
 
@@ -535,13 +537,20 @@ class Pool:
         return float(self._dt(s, cfl))
 
     def run(self, s, time, chunk=200, log=None):
-        """Advance by ``time`` seconds in chunks of ``chunk`` steps, each step sized for the current state."""
-        end = float(s["t"]) + time
+        """Advance by ``time`` seconds in chunks of ``chunk`` steps, each step sized for the current state.
+
+        A chunk that ends non-finite is repeated with half the step (up to three times); ``retries`` counts them."""
+        end, scale0 = float(s["t"]) + time, self.dt_scale
         while float(s["t"]) < end - 1e-12:
             left = int(np.ceil((end - float(s["t"])) / (self.dt_scale * self.timestep(s)))) + 1
-            s = self.march(s, min(chunk, max(1, left)), end)
-            if not np.isfinite(float(jnp.sum(s["h"]))):
-                raise FloatingPointError(f"non-finite state at t = {float(s['t'])}")
+            new = self.march(s, min(chunk, max(1, left)), end)
+            if not np.isfinite(float(jnp.sum(new["h"])) + float(jnp.sum(new["U"]))):
+                if self.dt_scale < scale0 / 8:
+                    raise FloatingPointError(f"non-finite state at t = {float(new['t'])}")
+                self.dt_scale *= 0.5  # repeat the chunk with half the step
+                self.retries = getattr(self, "retries", 0) + 1
+                continue
+            s, self.dt_scale = new, scale0
             if log is not None:
                 log.append(self.diagnose(s))
         return s

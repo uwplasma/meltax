@@ -130,7 +130,7 @@ def simulate(name, button, nel, cur, n=32, t_melt=20.0, t_mix=10.0, T0=300.0, sa
     tm = np.array([m["t"] for m in mix]) - mix[0]["t"]
     below = np.nonzero(cov < 0.05)[0]
     tail = [m for m in mix if m["t"] > mix[-1]["t"] - 0.5 * t_mix]
-    res = dict(case=name, n=n, h_contact=pool.v["h_contact"], R=R, H=H, contact_area=float(np.asarray(pool.metal[..., 0]).sum() * pool.d[0] * pool.d[1]), grid=pool.g["n"], dx_mm=pool.d[0] * 1e3, dz_top_mm=float(pool.d[2][-1]) * 1e3, wall_s=time.time() - t0, final=mix[-1], profile=profile(pool, s),
+    res = dict(case=name, n=n, retries=getattr(pool, "retries", 0), h_contact=pool.v["h_contact"], R=R, H=H, contact_area=float(np.asarray(pool.metal[..., 0]).sum() * pool.d[0] * pool.d[1]), grid=pool.g["n"], dx_mm=pool.d[0] * 1e3, dz_top_mm=float(pool.d[2][-1]) * 1e3, wall_s=time.time() - t0, final=mix[-1], profile=profile(pool, s),
                time_mean={k: float(np.mean([m[k] for m in tail])) for k in ("u_max", "u_rms", "u_surface", "melt_fraction")},
                melt_history=[(m["t"], m["melt_fraction"], m["T_max"], m["u_max"], m["u_rms"]) for m in log],
                mixing_time_s=float(tm[below[0]]) if len(below) else None, cov_end=float(cov[-1]), cov_history=list(zip(tm.tolist(), cov.tolist())),
@@ -212,7 +212,7 @@ def tin(n=50, t_end=2500.0):
     print("tin n", n, " ".join("t=%g fL=%.3f" % (t, at(t)) for t in (100, 200, 450, 1000, 2000, 2500) if t <= t_end), "wall %.0f" % res["wall_s"], flush=True)
 
 
-def gradients(n=16, t_end=10.0, h_contact=1e4, eps=0.02, chunk=100, button="3.4cm3"):
+def gradients(n=16, t_end=10.0, h_contact=1e4, flow=1.0, eps=0.02, chunk=100, button="3.4cm3"):
     """Reverse-mode sensitivities of melt fraction and peak surface temperature at t_end, checked by central differences.
 
     Parameters are multiplicative factors (1 at the base point) on the contact conductance, the anode heat fraction,
@@ -223,7 +223,7 @@ def gradients(n=16, t_end=10.0, h_contact=1e4, eps=0.02, chunk=100, button="3.4c
 
     R, H = BUTTONS[button]
     t0 = time.time()
-    pool = P.Pool(R, H, P.electrodes(H), lambda t: jnp.full(4, 115.0), n=int(n), h_contact=float(h_contact))
+    pool = P.Pool(R, H, P.electrodes(H), lambda t: jnp.full(4, 115.0), n=int(n), h_contact=float(h_contact), flow=bool(flow))
     s, dts = pool.init(), []
     while float(s["t"]) < t_end:
         dts.append(pool.timestep(s))
@@ -257,7 +257,8 @@ def gradients(n=16, t_end=10.0, h_contact=1e4, eps=0.02, chunk=100, button="3.4c
     res = dict(n=int(n), t_end=t_end, dt=dt, steps=steps, h_contact=h_contact, melt_fraction=float(y0[0]), T_surface_max=float(y0[1]),
                reverse={k: np.asarray(jac[k]).tolist() for k in keys}, central_difference=fd, eps=eps, wall_s=time.time() - t0, wall_grad_s=t_grad,
                note="entries are d(output)/d(ln parameter): [d melt fraction, d T_surface_max (K)]")
-    (OUT / f"gradients_n{int(n)}_t{t_end:g}_h{h_contact:g}.json").write_text(json.dumps(res, indent=1))
+    res["flow"] = bool(flow)
+    (OUT / f"gradients_n{int(n)}_t{t_end:g}_h{h_contact:g}{'' if flow else '_noflow'}.json").write_text(json.dumps(res, indent=1))
     for k in keys:
         print("%-15s reverse dmelt %+.4f dTmax %+8.1f K | central %+.4f %+8.1f" % (k, *res["reverse"][k], *fd[k]), flush=True)
 
@@ -636,7 +637,7 @@ if __name__ == "__main__":
     elif cmd == "tin":  # python run_pool.py tin n [t_end]
         tin(*(float(a) for a in sys.argv[2:4]))
     elif cmd == "gradients":  # python run_pool.py gradients n t_end h_contact
-        gradients(int(sys.argv[2]), *(float(a) for a in sys.argv[3:5]))
+        gradients(int(sys.argv[2]), *(float(a) for a in sys.argv[3:6]))
     elif cmd == "furnace":  # python run_pool.py furnace NAME [n] [top]
         furnace(sys.argv[2], *sys.argv[3:5])
     elif cmd == "furnace_list":
