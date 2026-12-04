@@ -10,11 +10,15 @@ component on one screen is in [results/STATUS.md](results/STATUS.md).
 
 [![AlloyBot furnace model, presentation movie](docs/media/alloybot_twin_poster.png)](docs/media/alloybot_twin_720p.mp4)
 
-Presentation movie, first cut (86 s, six segments; [720p](docs/media/alloybot_twin_720p.mp4), [1080p](docs/media/alloybot_twin_1080p.mp4)).
-Every simulated panel is tagged preliminary. The arc panels show fields from before the arc stability fix
-(e5d964f) that had not converged, including the lopsided anode footprint; a second cut from the time-accurate
-runs is being rendered. How each segment is produced: [docs/media/README.md](docs/media/README.md).
-<!-- PENDING: replace by cut 2 when rendered -->
+Presentation movie, second cut (126 s; [720p](docs/media/alloybot_twin_720p.mp4), [1080p](docs/media/alloybot_twin_1080p.mp4)).
+It shows the assumed geometry, the four arcs as emitted light with current lines and entrained gas, the
+relaxation cycle of the arcs in slow motion with the voltage trace, the mean and fluctuating heat and current
+reaching the button, three electrode geometries, the melting button with the forces that stir it, stepped
+against steady currents, and the cooling curve after the arcs are switched off. Arc segments are tagged
+provisional: they come from time-accurate runs made just before the current arc code and their time-mean
+top views show a streak along one diagonal of the square domain that has not been explained. Melt segments are
+tagged preliminary. Inputs and commands for each segment: [docs/media/README.md](docs/media/README.md).
+<!-- PENDING: re-render the arc segments from the production runs; add the flip-and-remelt segment -->
 
 ## The web app
 
