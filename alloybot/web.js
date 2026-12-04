@@ -121,10 +121,9 @@
 
   // ---------------------------------------------------------------- port of alloybot/design.py (predict, column, arc)
   const sp = (x, w = 3.0) => w * (Math.max(x / w, 0) + Math.log1p(Math.exp(-Math.abs(x / w)))); // softplus, = w logaddexp(0, x/w)
-  function i0e(x) { // exp(-|x|) I0(x), Abramowitz & Stegun 9.8.1-9.8.2 (relative error < 2e-7)
-    const ax = Math.abs(x);
-    if (ax < 3.75) { const y = (x / 3.75) ** 2; return Math.exp(-ax) * (1 + y * (3.5156229 + y * (3.0899424 + y * (1.2067492 + y * (0.2659732 + y * (0.0360768 + y * 0.0045813)))))); }
-    const y = 3.75 / ax; return (0.39894228 + y * (0.01328592 + y * (0.00225319 + y * (-0.00157565 + y * (0.00916281 + y * (-0.02057706 + y * (0.02635537 + y * (-0.01647633 + y * 0.00392377)))))))) / Math.sqrt(ax); }
+  function i0e(x) { // exp(-|x|) I0(x) by its power series started at exp(-|x|): positive terms, full double precision
+    const ax = Math.abs(x), q = ax * ax / 4; let term = Math.exp(-ax), sum = term;
+    for (let k = 1; k < 2000; k++) { term *= q / (k * k); sum += term; if (term < 1e-17 * sum && k > ax) break; } return sum; }
   function captured2(R, rf, sig) { const G = D.dsn.leg; let s = 0; for (let i = 0; i < G.x.length; i++) { const r = 0.5 * R * (G.x[i] + 1); s += G.w[i] * r / sig ** 2 * Math.exp(-((r - rf) ** 2) / (2 * sig ** 2)) * i0e(r * rf / sig ** 2); } return 0.5 * R * s; }
   function button(volume) { const t = D.dsn.drop, lv = t.volume.map(Math.log), h = interp(Math.log(volume), lv, t.height); return [Math.sqrt(volume / (PI * h)), h]; }
   function tBoil(p) { const tab = D.const.VAPOUR; let T = 3500.0;
@@ -173,7 +172,7 @@
       const Tn = Float64Array.from(T);
       for (let it = 0; it < 6; it++) {
         res(Tn, dt, on, r); let rm = 0; for (let i = 0; i < n; i++) rm = Math.max(rm, Math.abs(r[i]));
-        if (rm * dt / (rho * dz * V.cp_liq) < 1e-11) break;
+        if (rm === 0) break;
         for (let i = 0; i < n; i++) { b[i] = rho * dz * den(Tn[i]) / dt + drad(Tn[i]) * 2 * dz / R + (i > 0 ? kf[i - 1] / dz : 0) + (i < n - 1 ? kf[i] / dz : 0); a[i] = i > 0 ? -kf[i - 1] / dz : 0; c[i] = i < n - 1 ? -kf[i] / dz : 0; }
         const e = 1e-3; b[n - 1] += (topLoss(Tn[n - 1] + e, spt) - topLoss(Tn[n - 1] - e, spt)) / (2 * e); b[0] += 1 / (1 / hc + Rseat + 0.5 * dz / k[0]);
         cp[0] = c[0] / b[0]; dp[0] = r[0] / b[0]; for (let i = 1; i < n; i++) { const m = b[i] - a[i] * cp[i - 1]; cp[i] = c[i] / m; dp[i] = (r[i] - a[i] * dp[i - 1]) / m; }
@@ -181,7 +180,7 @@
         let bv = Infinity;
         for (const f of STEPS) { for (let i = 0; i < n; i++) trial[i] = Tn[i] - f * Math.min(Math.max(dT[i], -500), 500); res(trial, dt, on, dp);
           let m = 0; for (let i = 0; i < n; i++) m = Math.max(m, Math.abs(dp[i])); if (m < bv) { bv = m; best.set(trial); }
-          if (f === 1.0 && m < 0.1 * rm) break; }
+        }
         Tn.set(best); }
       const [base, side] = res(Tn, dt, on, r); let err = 0; for (let i = 0; i < n; i++) err = Math.max(err, Math.abs(r[i])); err *= dt / (rho * dz * V.cp_liq);
       const [radt, ev, al, mt] = losses(Tn[n - 1], spt), Tp = spots(Tn[n - 1])[4]; let fs = 0, sk = 0, ft = 0, E = 0;

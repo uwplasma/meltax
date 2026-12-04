@@ -102,7 +102,14 @@ def reference_cases(n=8, seed=1):
             raw.update(I2=0.0, I3=0.0, I4=0.0)
         p, _ = W.validate(raw)
         r = W.instant(p)
-        out.append(dict(params=p, outputs={o["key"]: [o["value"], o["lo"], o["hi"]] for o in r["outputs"]}))
+        s_ = W.si(p)
+        s_["alloy"] = p["alloy"]
+        u0 = {k: v[0] for k, v in W.UNKNOWN.items()}
+        f0, f1 = W.reduced(s_, u0), W.reduced(dict(s_, h_contact=s_["h_contact"] * (1 + 1e-9)), u0)
+        # a 1e-9 change of an input that moves the melt by more than 1e-6 marks a branch point of the two-state contact,
+        # where any rounding difference (JAX against JavaScript) can pick the other branch
+        branch = abs(f1["melt"] - f0["melt"]) > 1e-6 or abs(f1["skull"] - f0["skull"]) > 1e-9
+        out.append(dict(params=p, residual=float(f0["residual"]), branch=bool(branch), outputs={o["key"]: [o["value"], o["lo"], o["hi"]] for o in r["outputs"]}))
     return out
 
 

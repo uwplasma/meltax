@@ -141,6 +141,9 @@ def test_browser_design_equals_python():
         py = {k: float(v) for k, v in Dm.predict(c["p"], tuple(c["I"]), c["ton"], c["vol"]).items()}
         if py["residual"] > 1e-2 or py["loss_capped"]:  # Newton not converged in Python (button boiling away): outside validity
             continue
+        nudged = float(Dm.predict(dict(c["p"], h=c["p"]["h"] * (1 + 1e-9)), tuple(c["I"]), c["ton"], c["vol"])["melt"])
+        if abs(nudged - py["melt"]) > 1e-6:  # branch point of the two-state contact: rounding picks the branch
+            continue
         for k, v in py.items():
             if k == "t_full" and not math.isfinite(v):
                 assert j[k] is None or j[k] > 1e300
