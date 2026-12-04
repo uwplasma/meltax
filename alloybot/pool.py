@@ -452,22 +452,31 @@ class Pool:
         out = v["emissivity"] * M.SB * (Ts**4 - v["T_water"] ** 4)
         return out if self.film is None else out + M.evaporation(Ts, self.film or None, species=v.get("vapour"))[1]
 
-    def surface(self, T, k, t, newton=6, par=None):
+    def surface(self, T, k, t, iterations=40, par=None):
         """Temperature on the top face, the arc flux and the loss there.
 
-        The face lies half a cell above the top cell centre: Ts = T_top + (q_arc - loss(Ts)) dz/(2 k), solved by
-        Newton from the loss-free value (the residual is convex and increasing, so the iteration falls monotonically).
+        The face lies half a cell above the top cell centre: Ts = T_top + (q_arc - loss(Ts)) dz/(2 k). The residual is
+        increasing in Ts but nearly discontinuous at the boiling point (the film-limited evaporation jumps to the
+        Hertz-Knudsen rate), so the root is bracketed and bisected, between 250 K and the loss-free value capped at
+        T_boil + 500 K (where Hertz-Knudsen evaporation, ~2e9 W/m2, exceeds any arc flux). One Newton step on the
+        bisected root carries the derivative (implicit function theorem); ``diagnose`` reports the relative residual.
         """
         arc = jnp.tensordot(self.currents(t), self.qb[self.phase(t)], 1) * (1.0 if par is None else par["current"] * par["arc_efficiency"])
         c = 0.5 * self.d[2][-1] / jnp.maximum(k[..., -1], 1e-9)
-        Ts = T[..., -1] + arc * c
-        def newton_step(x):
-            i, Ts, _ = x
-            L, dL = jax.jvp(self.loss, (Ts,), (jnp.ones_like(Ts),))
-            r = Ts - T[..., -1] - (arc - L) * c
-            return i + 1, Ts - r / (1 + dL * c), jnp.max(jnp.abs(r) / Ts * self.metal[..., -1])
-        # fixed count (reverse-mode differentiable); ``surface_residual`` in ``diagnose`` reports how well it converged
-        _, Ts, self._newton_residual = jax.lax.fori_loop(0, newton, lambda i, x: newton_step(x), (0, Ts, jnp.asarray(0.0, Ts.dtype)))
+        res = lambda x: x - T[..., -1] - (arc - self.loss(x)) * c
+        lo, hi = 250.0 + 0 * arc, jnp.maximum(jnp.minimum(T[..., -1] + arc * c, M.T_BOIL + 500.0), T[..., -1])
+
+        def bisect(i, b):
+            mid = 0.5 * (b[0] + b[1])
+            up = res(mid) > 0
+            return jnp.where(up, b[0], mid), jnp.where(up, mid, b[1])
+
+        lo, hi = jax.lax.fori_loop(0, iterations, bisect, (jax.lax.stop_gradient(lo), jax.lax.stop_gradient(hi)))
+        Tb = jax.lax.stop_gradient(0.5 * (lo + hi))
+        r, dr = jax.jvp(res, (Tb,), (jnp.ones_like(Tb),))
+        step = -r / jnp.maximum(dr, 1.0)
+        Ts = Tb + step - jax.lax.stop_gradient(step)  # value: the bisected root; derivative: implicit function theorem
+        self._newton_residual = jnp.max(jnp.abs(jax.lax.stop_gradient(r)) / Tb * self.metal[..., -1] * (hi - lo < 1e-6))
         Ts = jnp.where(self.metal[..., -1] > 0, Ts, T[..., -1])
         return Ts, arc, self.loss(Ts) * self.metal[..., -1]
 
