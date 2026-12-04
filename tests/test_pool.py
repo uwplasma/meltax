@@ -162,3 +162,13 @@ def test_coarse_uniform_grid_keeps_the_top_cells_positive():
     T = np.asarray(pool.thermo(s["h"])[0])[np.asarray(pool.metal) > 0]
     assert np.isfinite(T).all() and T.min() > 250.0
     assert float(pool.surface(*pool.thermo(s["h"])[:1], pool.conductivity(*pool.thermo(s["h"])), s["t"])[0].max()) <= M.T_BOIL + 1e-6
+
+
+def test_four_gaussian_arcs_stay_finite_and_bounded_past_ten_seconds():
+    # regression: with the face-temperature bracket at a fixed 250 K this case went non-finite near t = 11 s
+    H = 0.012
+    pool = P.Pool(9.5e-3, H, P.electrodes(H), lambda t: jnp.full(4, 115.0), n=12, top=4.0, h_contact=1e4)
+    s = pool.run(pool.init(), 13.0, chunk=400)
+    T = np.asarray(pool.thermo(s["h"])[0])[np.asarray(pool.metal) > 0]
+    assert np.isfinite(T).all() and T.min() > 250.0 and T.max() < M.T_BOIL + 500.0
+    assert pool.diagnose(s)["melt_fraction"] > 0.5

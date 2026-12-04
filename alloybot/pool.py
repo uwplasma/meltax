@@ -581,9 +581,11 @@ class Pool:
         while float(s["t"]) < end - 1e-12:
             left = int(np.ceil((end - float(s["t"])) / (self.dt_scale * self.timestep(s)))) + 1
             new = self.march(s, min(chunk, max(1, left)), end)
-            if not np.isfinite(float(jnp.sum(new["h"])) + float(jnp.sum(new["U"]))):
+            floor = min(0.0, self.v["T_water"] - 500.0)  # no physical run gets below 0 K; slab tests use shifted scales
+            bad = not np.isfinite(float(jnp.sum(new["h"])) + float(jnp.sum(new["U"]))) or float(jnp.min(jnp.where(self.metal > 0, self.thermo(new["h"])[0], 1e30))) < floor
+            if bad:
                 if self.dt_scale < scale0 / 8:
-                    raise FloatingPointError(f"non-finite state at t = {float(new['t'])}")
+                    raise FloatingPointError(self.report_bad(s, new))
                 self.dt_scale *= 0.5  # repeat the chunk with half the step
                 self.retries = getattr(self, "retries", 0) + 1
                 continue
@@ -591,6 +593,22 @@ class Pool:
             if log is not None:
                 log.append(self.diagnose(s))
         return s
+
+    def report_bad(self, s, new):
+        """Message naming the time, the first non-finite or negative-temperature field and its cell, and the last good state."""
+        msg = [f"pool state became invalid between t = {float(s['t']):.6g} and {float(new['t']):.6g} s (step halved three times)"]
+        for k in ("h", "U", "p", "c"):
+            a = np.asarray(new[k])
+            idx = np.argwhere(~np.isfinite(a))
+            if len(idx):
+                msg.append(f"{k} non-finite in {len(idx)} cells, first at index {tuple(idx[0])}")
+        T = np.asarray(self.thermo(new["h"])[0])
+        neg = np.argwhere((T < 0) & (np.asarray(self.metal) > 0))
+        if len(neg):
+            msg.append(f"negative temperature in {len(neg)} cells, first at index {tuple(neg[0])}")
+        d = self.diagnose(s)
+        msg.append(f"last good state: T_max {d['T_max']:.0f} K, surface max {d['T_surf_max']:.0f} K, u_max {d['u_max']:.3g} m/s, step {self.timestep(s):.3g} s")
+        return "; ".join(msg)
 
     def diagnose(self, s):
         T, f = self.thermo(s["h"])
