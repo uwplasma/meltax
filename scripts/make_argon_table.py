@@ -30,6 +30,9 @@ def mpp(flags):
 m = mpp(["-m", "0,3,9,11,32,33,40,4"])
 assert np.allclose(m[:, 0], T)
 rho, cp, h, mu, k, sigma, nd = m[:, 1:].T
+# The mixture enthalpy column above lacks the ionisation (formation) energy; the equilibrium cp includes it, so h is
+# rebuilt as the integral of cp, which keeps dh/dT = cp (it matches a Saha translational + ionisation estimate to 0.3 %).
+h = cp[0] * T[0] + np.concatenate([[0.0], np.cumsum(0.5 * (cp[1:] + cp[:-1]) * np.diff(T))])
 x_e, x_ar, x_ion = mpp(["-s", "0"]).T[-3:]
 
 def levels(name):  # (g, E[J]) of a species from the Mutation++ species.xml

@@ -169,3 +169,13 @@ def test_electron_enthalpy_term_scales_with_its_multiplier_and_the_anode_profile
     X, Y = np.meshgrid(geo["x"], geo["y"], indexing="ij")
     assert np.allclose(np.asarray(geo["anode_T"])[:, :, 0], np.interp(np.hypot(X, Y), *np.array(profile).T))
     assert np.all(np.asarray(setup(Arc(edges=edges))["anode_T"]) == 1000.0)
+
+
+@pytest.mark.parametrize("name", ["argon_lte_1atm", "argon_lte_1atm_evans_tankin", "argon_lte_1atm_menart", "argon_lte_1atm_hsu"])
+def test_enthalpy_is_the_integral_of_the_specific_heat_including_ionisation(name):
+    gas, T = load(name), np.linspace(300.0, 20000.0, 400)
+    pr = gas(jnp.asarray(T))
+    dhdt = np.gradient(np.asarray(pr["h"]), T)
+    assert np.allclose(dhdt[5:-5], np.asarray(pr["cp"])[5:-5], rtol=0.01)
+    h15 = float(gas(jnp.asarray(15000.0))["h"])  # ionisation energy carried: Saha estimate 31 MJ/kg plus excitation
+    assert 30e6 < h15 < 38e6
