@@ -585,22 +585,37 @@ def confirm():
 
 
 def flips_pool():
-    """Melts (flips) to homogeneity: the reduced model's compartment estimate now; the pool model's composition field and
-    flip sequence when results/pool/*flip*.json appear (listed as found, keys reported as they are)."""
+    """Placeholder until the pool model's flip-and-remelt runs land: compartment estimate of melts to homogeneity."""
     found = sorted(POOL.glob("*flip*.json"))
     u, O, w = load_ensemble()
-    lines = ["# Melts to homogeneity", "", "Reduced model (compartment estimate: each melt mixes melt fraction x (1 - exp(-t_liquid/t_mix)) "
-             "of the button; melts to bring the unmixed fraction below 1 %), F1+F3 ensemble, 5 / 50 / 95 %, 4 x 115 A, 120 s:", ""]
-    for v in VOLS:
-        lines.append(f"- {v} cm3: " + " / ".join("%.1f" % x for x in wq(O[v]["flips"], w, [0.05, 0.5, 0.95])))
-    lines += ["", "Pool model (composition field and flip sequence): " + (", ".join(f.name for f in found) if found else "pending; no results/pool/*flip*.json yet.")]
-    for f in found:
-        d = json.loads(f.read_text())
-        lines.append(f"- {f.stem}: " + ", ".join(f"{k} = {d[k]}" for k in d if isinstance(d[k], (int, float, str)))[:400])
+    lines = ["# Melts to homogeneity (placeholder)", "",
+             "Placeholder until the pool model's composition field and flip-and-remelt runs land in results/pool. Compartment "
+             "estimate: each melt homogenises only its molten fraction, melt x (1 - exp(-t_liquid/t_mix)); flipping exposes the "
+             "previous skull to the next melt; melts needed to bring the unmixed fraction below 1 %. Above "
+             f"{D.FLIP_CAP:g} melts the estimate is reported as not reached (the molten fraction per melt is too small for it to "
+             "mean anything). F1+F3 ensemble, 4 x 115 A, 120 s:", "", table(["button", "5 / 50 / 95 % (melts)", "not reached"], [
+                 [f"{v} cm3", " / ".join("%.1f" % x if np.isfinite(x) else "not reached" for x in wq(np.where(np.isfinite(O[v]["flips"]) & (O[v]["flips"] <= D.FLIP_CAP), O[v]["flips"], 1e9), w, [0.05, 0.5, 0.95])).replace("1000000000.0", "not reached"),
+                  "%.0f %%" % (100 * w[~np.isfinite(O[v]["flips"]) | (O[v]["flips"] > D.FLIP_CAP)].sum() / w.sum())] for v in VOLS]), "",
+             "Pool model runs: " + (", ".join(f.name for f in found) if found else "none yet (no results/pool/*flip*.json).")]
     write("flips.md", "\n".join(lines))
 
 
-STAGES = dict(calibrate=calibrate, ensemble=ensemble, opmap=opmap, sobol=sobol, fisher=fisher, optimise=optimise, predict=predict_table, flips=flips_pool, confirm=confirm)
+def samples(n_out=("melt_max", "t_full_or_ton", "melts_fully", "skull", "superheat", "T_top", "T_spot", "P_hearth", "volts", "P_electrode",
+                   "al_mg", "mass_mg", "d_al_wt", "T_cool10", "T_cool30", "flips")):
+    """Joint posterior: every ensemble member's inputs, importance weight (F1 x F3) and outputs at the AlloyBot point
+    (3.4 cm3, 4 x 115 A, 120 s), 4 significant digits, for the page's reweighting (posterior.json keeps the marginals)."""
+    u, O, w = load_ensemble()
+    P = D.from_unit(jnp.asarray(u))
+    keep = w > 1e-6 * w.max()
+    r = lambda a: [float("%.4g" % x) if np.isfinite(x) else None for x in np.asarray(a, np.float32)[keep]]
+    json.dump(dict(point="3.4 cm3, 4 x 115 A, 120 s", weights="F1 x F3 likelihood (normalise before use)", names=list(D.NAMES), outputs=list(n_out),
+                   weight=r(w / w.max()), params=[r(P[k]) for k in D.NAMES], predict=[r(np.minimum(O["3.4"][k], 1e30)) for k in n_out],
+                   layout="params[i][j]: parameter NAMES[i] of member j; predict[i][j]: output outputs[i] of member j; units as in design.PRIOR"),
+              open(OUT / "posterior_samples.json", "w"), separators=(",", ":"))
+    print("posterior_samples members", int(keep.sum()), "bytes", (OUT / "posterior_samples.json").stat().st_size)
+
+
+STAGES = dict(calibrate=calibrate, ensemble=ensemble, samples=samples, opmap=opmap, sobol=sobol, fisher=fisher, optimise=optimise, predict=predict_table, flips=flips_pool, confirm=confirm)
 
 if __name__ == "__main__":
     for s in sys.argv[1:] or list(STAGES):

@@ -39,6 +39,7 @@ for _k, _f in list(_g.items()):
 TH = types.SimpleNamespace(**{k: f for k, f in _g.items() if inspect.isfunction(f)})
 
 V = M.V
+FLIP_CAP = 20.0  # compartment estimate of melts to homogeneity beyond this is reported as not reached (inf)
 WT_AL = M.WT["Al"][0] / 100.0  # nominal Al mass fraction of Ti-6Al-4V
 FULL = 0.965  # melt fraction counted as melted through: at most one bottom cell (H/32) solid. With two-state contact the
 # bottom cell settles part-molten where the solid and liquid conductances bracket the hearth flux.
@@ -349,7 +350,7 @@ def summarize(hist, t_on, volume, qpk, T_boil=None):
                 T_spot=jnp.minimum(at("T_spot"), Tb), superheat=jnp.where(at("melt") > 0.01, jnp.maximum(at("T_liquid") - V["T_liq"], 0.0), 0.0),
                 P_rad=at("P_rad"), P_evap=at("P_evap"), P_hearth=at("P_hearth"), P_side=at("P_side"), al_mg=al * 1e6, mass_mg=lost * 1e6,
                 d_al_wt=100 * (al - w_al * lost) / jnp.maximum(mass - lost, 1e-12), loss_capped=(jnp.sum(H["mass_rate"] * dt) >= mass).astype(float),
-                u_M=uM * hot, t_mix=tmix, efolds=t_liq / tmix, flips=jnp.log(0.01) / jnp.log1p(-mixed),
+                u_M=uM * hot, t_mix=tmix, efolds=t_liq / tmix, flips=jnp.where(jnp.log(0.01) / jnp.log1p(-mixed) > FLIP_CAP, jnp.inf, jnp.log(0.01) / jnp.log1p(-mixed)),
                 T_cool10=jnp.minimum(H["T_top"][i10], Tb), T_cool30=jnp.minimum(H["T_top"][i30], Tb), residual=jnp.max(H["residual"]),
                 T_top_raw=jnp.max(H["T_top"]))
 
