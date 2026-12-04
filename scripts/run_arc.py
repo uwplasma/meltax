@@ -24,13 +24,15 @@ def grid(fine, half, core, height, gap, coarse=None, below=1.5e-3, above=0.8e-3)
     return (xy, xy, graded(0.0, height, fine, gap - below, gap + above, coarse))
 
 
-def alloybot(currents, tilt=35.0, gap=5e-3, ring=6e-3, fine=2e-4, top=0.011, coarse=None, phase=45.0, half=0.018, **kw):
+def alloybot(currents, tilt=35.0, gap=5e-3, ring=6e-3, fine=2e-4, top=0.011, coarse=None, phase=45.0, half=0.018, t_anode=2500.0, by=0.0, **kw):
     """Four cathodes at azimuths phase + 0, 90, 180, 270 degrees (counter-clockwise seen from above, x to the right), tilted
     outward by `tilt` degrees; the domain ends `top` above the tips and `half` from the axis."""
     th, az = np.deg2rad(tilt), np.deg2rad(phase + 90.0 * np.arange(4))
     tips = tuple((ring * np.cos(a), ring * np.sin(a), gap) for a in az)
     axes = tuple((np.sin(th) * np.cos(a), np.sin(th) * np.sin(a), np.cos(th)) for a in az)
-    return Arc(edges=grid(fine, half, ring + 3e-3, gap + top, gap, coarse or 3.5e-4), tips=tips, axes=axes, currents=tuple(currents), **kw)
+    # t_anode: the melt surface (Ti-6Al-4V liquidus 1928 K, surface 2000-3500 K); by: uniform field from a return lead, T
+    return Arc(edges=grid(fine, half, ring + 3e-3, gap + top, gap, coarse or 3.5e-4), tips=tips, axes=axes, currents=tuple(currents),
+               t_anode=t_anode, b_uniform=(0.0, by, 0.0), **kw)
 
 
 def single(current, gap=10e-3, fine=2e-4, core=3e-3, coarse=3.5e-4, below=1.5e-3, above=0.8e-3, half=0.015, top=3e-3, tilt=0.0, **kw):
@@ -86,9 +88,10 @@ CASES = {
 if __name__ == "__main__":
     case, um = sys.argv[1], int(sys.argv[2]) if len(sys.argv) > 2 else 200
     steps = int(sys.argv[3]) if len(sys.argv) > 3 else 3000
-    extra = {k: v if k in ("start", "cathode", "gas") else float(v) for k, v in (a.split("=") for a in sys.argv[4:])}
+    extra = {k: v if k in ("start", "cathode", "gas", "anode_field") else float(v) for k, v in (a.split("=") for a in sys.argv[4:])}
     start = extra.pop("start", None)  # full-field file of an earlier run to start from
-    tag = "".join(f"_{v.replace('argon_lte_1atm_', '')}" if k in ("cathode", "gas") else f"_{k}{v:g}" for k, v in extra.items())
+    tag = "".join(f"_{v.replace('argon_lte_1atm_', '')}" if k in ("cathode", "gas") else f"_{k}{Path(v).stem}" if isinstance(v, str)
+                  else f"_{k}{v:g}" for k, v in extra.items())
     cfg = CASES[case](fine=um * 1e-6, **extra)
     out = Path("results/arc")
     out.mkdir(parents=True, exist_ok=True)

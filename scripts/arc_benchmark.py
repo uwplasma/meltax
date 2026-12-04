@@ -158,7 +158,8 @@ def main(out):
         prof = axis(d, tip)
         w(f"\n## {f.stem}: 200 A, 5 mm, against Haddad and Farmer Fig. 4 (p. 1195, measured) and Lowke et al. (p. 2037)\n")
         w(f"T_max {s['t_max']:.0f} K, u_max {s['u_max']:.0f} m/s, voltage {s['volts']:.2f} V, hottest cathode cell {s['t_cathode_max']:.0f} K; "
-          f"Lowke et al. computed {LOWKE['t_max']} K, {LOWKE['u_max']} m/s, {LOWKE['volts']} V, cathode {LOWKE['t_cathode_max']} K (tip measured 3700 K)\n")
+          f"Lowke et al. computed {LOWKE['t_max']} K, {LOWKE['u_max']} m/s, {LOWKE['volts']} V, cathode {LOWKE['t_cathode_max']} K (tip measured 3700 K). "
+          "Their 24 kK peak lies beyond the 20 kK validity of our table (no Ar2+), so peak temperatures above 20 kK are not comparable.\n")
         w("| isotherm (kK) | measured, mm below the tip on the axis | model T there (kK) |\n|---|---|---|")
         for kK, x in HADDAD_AXIS.items():
             w(f"| {kK} | {x} | {at(prof, 'T', x) / 1e3:.1f} |")

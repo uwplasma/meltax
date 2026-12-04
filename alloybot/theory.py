@@ -43,9 +43,19 @@ def pinch_pressure_exponential(current, j_max):
     return (np.log(2.0) - 0.5) * MU0 * current * j_max / (2 * np.pi)
 
 
-def jet_speed(current, radius_cathode, rho):
-    """Maecker jet speed from the pinch pressure at the cathode, v = I / (pi a_c) sqrt(mu0 / (2 rho)) (Sec. III B)."""
-    return np.sqrt(2 * pinch_pressure(current, radius_cathode) / rho)
+def jet_speed(current, radius_cathode, rho, j_max=None):
+    """Maecker jet speed sqrt(2 p_c / rho) (Sec. III B). With j_max, p_c is pinch_pressure_exponential (the arc model's
+    cathode profile); without, the uniform channel of radius a_c, v = I / (pi a_c) sqrt(mu0 / (2 rho))."""
+    p_c = pinch_pressure_exponential(current, j_max) if j_max is not None else pinch_pressure(current, radius_cathode)
+    return np.sqrt(2 * p_c / rho)
+
+
+def merged_ring_thrust(current, n, ring_radius, radius_cathode, radius_merged):
+    """Axial self-field force of n channels of current/n each, starting at radius_cathode on a ring of radius
+    ring_radius and merging into one column of radius radius_merged:
+    mu0 I^2 / (4 pi) [ln(a_m / R_r) - 1/4 + (ln(R_r / a_c) + 1/4) / n] (Sec. III B; n = 1, R_r = a_c gives jet_thrust
+    up to the uniform-channel constant)."""
+    return MU0 * current**2 / (4 * np.pi) * (np.log(radius_merged / ring_radius) - 0.25 + (np.log(ring_radius / radius_cathode) + 0.25) / n)
 
 
 def jet_thrust(current, radius_cathode, radius_column):

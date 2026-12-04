@@ -20,10 +20,12 @@ the gas is set by `Arc.cathode`:
 "thermionic"  the rods conduct current and heat and emit thermionically (see cathode_surface).
 
 For "cone" and "surface" the current also crosses the half cell next to the cathode at the cell's conductivity.
-The rods and
-their mirror images below the anode plane are straight filaments; the gas current is mirrored the same way.
-The steady state is reached by pseudo-time marching: explicit second-order upwind fluxes, a pressure
-projection of the face mass fluxes, and a local time step for the temperature.
+For the prescribed options the current is closed through each rod above the tip plane with the plane's profile; A takes
+Biot-Savart values on the side and top faces and is mirrored in the anode (each arc's current continues straight down,
+which for one axisymmetric arc gives the exact field above the anode); the rods beyond the domain are filaments, and
+`b_uniform` adds an external field (an asymmetric return lead). The steady state is reached by pseudo-time marching:
+explicit second-order upwind fluxes, a pressure projection of the face mass fluxes, and a local time step for the
+temperature; a run stops when the monitors are steady and the energy balance closes.
 """
 from dataclasses import dataclass
 from functools import lru_cache
@@ -82,6 +84,8 @@ class Arc:
     tip_radius: float = 0.0  # m, radius of the flat end of the cone
     t_cathode: float = 3000.0  # K
     t_anode: float = 1000.0  # K
+    anode_field: str = ""  # npz with x, y (m) and T (K, shape (len(x), len(y))), e.g. a melt surface map from the pool model
+    b_uniform: tuple = (0.0, 0.0, 0.0)  # T, a uniform external field, e.g. from an asymmetric return lead (arc blow)
     anode_profile: tuple = ()  # ((r, T), ...) in m and K: anode temperature against distance from the z axis, instead of t_anode
     t_ambient: float = 1000.0  # K, gas entering through the open faces
     sigma_floor: float = 1.0  # S/m, lower bound of the gas conductivity
@@ -320,12 +324,18 @@ def setup(cfg: Arc):
     if cfg.anode_profile:  # e.g. a measured plasma temperature next to the anode, as Hsu et al. (1983) used
         r_p, t_p = np.array(cfg.anode_profile).T
         anode = np.interp(np.hypot(*np.meshgrid(x, y, indexing="ij")), r_p, t_p)[..., None]
+    if cfg.anode_field:
+        from scipy.interpolate import RegularGridInterpolator
+        m = np.load(cfg.anode_field)
+        put = RegularGridInterpolator((m["x"], m["y"]), m["T"], bounds_error=False, fill_value=None)
+        anode = put(np.stack(np.meshgrid(x, y, indexing="ij"), -1))[..., None]
     t0[solid] = cfg.t_cathode
     t0[held] = cfg.t_rod
-    return dict(path=jnp.asarray(path), anode_T=jnp.asarray(anode), held=jnp.asarray(held, jnp.float64), off_axis=jnp.asarray(off_axis),
+    return dict(path=jnp.asarray(path), anode_T=jnp.asarray(anode), sink_peak=int(np.argmax(np.abs(sink))), held=jnp.asarray(held, jnp.float64), off_axis=jnp.asarray(off_axis),
         dead=jnp.asarray(above & ~solid, jnp.float64),
         j_rod=jnp.asarray(np.moveaxis(j_rod, -1, 0)), boundary=_boundary_kernel(cfg, x, y, z),
-        x=x, y=y, z=z, gasmask=jnp.asarray(~solid, jnp.float64), sink=jnp.asarray(sink), b_ext=jnp.asarray(np.moveaxis(b_ext, -1, 0)),
+        x=x, y=y, z=z, gasmask=jnp.asarray(~solid, jnp.float64), sink=jnp.asarray(sink),
+        b_ext=jnp.asarray(np.moveaxis(b_ext + np.asarray(cfg.b_uniform), -1, 0)),
         T0=jnp.asarray(t0), gas=load(cfg.gas),
         op_phi=flux_form_operator(w, PHI_ENDS, 1.0, 0.0, 1.0), op_p=flux_form_operator(w, P_ENDS, 1.0, 0.0, 1.0),
         fd_phi=fast_diagonal(w, PHI_ENDS), fd_p=fast_diagonal(w, P_ENDS),
@@ -441,7 +451,8 @@ def fields(cfg, geo, T, phi0):
     drop = amps * geo["path"] / sigma  # V across the half cell between the cell centre and the cathode surface
     volts = jnp.sum(amps * (drop - phi)) / jnp.sum(amps)  # current-weighted cathode potential below the anode
     B = magnetic_field(cfg, geo, J)
-    return dict(phi=phi, Jf=Jf, J=J, joule=joule + geo["sink"] * drop, sigma=sigma, volts=volts, B=B, force=jnp.cross(J, B, axis=0), pcg=iterations)
+    return dict(phi=phi, Jf=Jf, J=J, joule=joule + geo["sink"] * drop, sigma=sigma, volts=volts, B=B, force=jnp.cross(J, B, axis=0), pcg=iterations,
+                volts_axis=-phi.ravel()[geo["sink_peak"]])
 
 
 def energy_terms(cfg, geo, T, F, em, pr):
@@ -501,7 +512,7 @@ def step(cfg: Arc, geo, s: State, em):
         u.append(g * (u_hat[ax] - dt * jnp.diff(pf, axis=ax) / _r(w[ax], ax) / rho))
     u = jnp.stack(u)
     vol = _volume(w)
-    mon = dict(energy=jnp.sum(g * sum(terms.values()) * vol) / jnp.sum(g * terms["joule"] * vol), dt=dt, t_max=jnp.max(g * T), t_rod=jnp.max((1 - g) * T), u_max=jnp.max(jnp.abs(u)), volts=em["volts"],
+    mon = dict(energy=jnp.sum(g * sum(terms.values()) * vol) / jnp.sum(g * terms["joule"] * vol), dt=dt, t_max=jnp.max(g * T), t_rod=jnp.max((1 - g) * T), u_max=jnp.max(jnp.abs(u)), volts=em["volts_axis"] if cfg.cathode == "plane" else em["volts"],
                change=jnp.max(jnp.abs(T - s.T)), pcg_phi=em["pcg"], pcg_p=iterations)
     return State(T, u, F, p, em["phi"]), mon
 
