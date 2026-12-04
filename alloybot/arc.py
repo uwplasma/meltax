@@ -71,6 +71,7 @@ class Arc:
     rod_radius: float = 1.6e-3  # m
     cone_half_angle: float = 30.0  # degrees
     lead_length: float = 0.1  # m of rod carried as a filament
+    rod_spread: bool = False  # "plane": smooth each rod filament over the radius sqrt(I / (pi j_max)) of the current it hands to the gas
     j_max: float = 1.2e8  # A/m^2, cathode current density on the rod axis
     cathode: str = "plane"  # where the current leaves the gas: "plane", "cone", "surface" or "thermionic" (see setup)
     cutoff_radius: float = 3.0e-3  # m, outer radius of the current density on the tip plane (Hsu et al., Eq. 10)
@@ -260,7 +261,13 @@ def setup(cfg: Arc):
         off_axis = np.minimum(off_axis, r)
         solid |= bodies[-1]
         top = tip + cfg.lead_length * axis
-        b_ext += current * (_segment_field(pts, tip, top, core) + _segment_field(pts, top * mirror, tip * mirror, core))
+        # A filament's field grows as 1/r down to `core`; below the tip plane that adds a grid-dependent pinch unless the
+        # rod current is spread over the radius of the current it delivers (rod_spread).
+        c = max(core, np.sqrt(abs(current) / (np.pi * cfg.j_max))) if cfg.rod_spread and cfg.cathode == "plane" and current else core
+        # A conducting rod carries its current inside the grid, where magnetic_field() already counts it: the filament
+        # then starts where the current leaves the rod (its last cells in the domain), not at the tip.
+        start = tip + axis * (s[bodies[-1]].max() if cfg.cathode == "thermionic" else 0.0)
+        b_ext += current * (_segment_field(pts, start, top, c) + _segment_field(pts, top * mirror, start * mirror, c))
         root = tip - axis * tip[2] / axis[2]  # where the rod axis meets the anode
         f = np.clip((pts - root) @ (tip - root) / np.sum((tip - root) ** 2), 0.0, 1.0)
         dist = np.linalg.norm(pts - root - f[..., None] * (tip - root), axis=-1)
