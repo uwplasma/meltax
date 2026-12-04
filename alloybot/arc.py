@@ -486,16 +486,12 @@ def step(cfg: Arc, geo, s: State, em):
     terms = energy_terms(cfg, geo, s.T, s.F, em, pr)
     rate = sum(terms.values()) / (rho * pr["cp"])
     dt_T = cfg.cfl / (speed + drift + inv_d2 * pr["k"] / (rho * pr["cp"]))  # local pseudo-time step of each cell
-    if not cfg.local_time:  # time-accurate: one step for every cell and for the flow, within each explicit limit
-        dt = jnp.minimum(dt, jnp.min(jnp.where(g > 0, dt_T, jnp.inf)))
-    dt_T = dt_T if cfg.local_time else dt
+    # Time-accurate (local_time=False): T takes the flow step, except in the few cells whose own explicit limit is shorter
+    dt_T = dt_T if cfg.local_time else jnp.minimum(dt_T, dt)
     # At a held current the Joule heating falls as sigma rises with T; that feedback is taken implicitly.
     stiff = terms["joule"] * jnp.log(_sigma(cfg, geo, gas(s.T + 50.0), s.T + 50.0) / _sigma(cfg, geo, pr, s.T)) / 50.0 / (rho * pr["cp"])
     rate = rate / (1.0 + dt_T * jnp.maximum(stiff, 0.0))
-    if cfg.local_time:
-        dt_T = jnp.minimum(dt_T, cfg.dT_max / jnp.maximum(jnp.abs(rate), 1e-30))
-    else:  # the change limit shortens the common step instead of freezing the fastest cells
-        dt = dt_T = jnp.minimum(dt, cfg.dT_max / jnp.max(g * jnp.abs(rate)))
+    dt_T = jnp.minimum(dt_T, cfg.dT_max / jnp.maximum(jnp.abs(rate), 1e-30))
     T = jnp.where(g > 0, jnp.clip(s.T + dt_T * rate, gas.t0, gas.t0 + gas.dt * (gas.table.shape[0] - 1)), cfg.t_cathode)
     if cfg.cathode == "thermionic":  # tungsten: explicit conduction at its own stability limit (any heat capacity gives the same steady state)
         heat = sum(terms.values()) * cfg.cfl / (inv_d2 * 174.0 * (s.T / 300.0) ** -0.28)
@@ -598,6 +594,11 @@ def diagnostics(cfg: Arc, geo, s: State):
         electrodes=scalings(cfg, geo, s, em, pr),
     )
     scal["p_tip"], scal["volts_axis"] = scal["electrodes"][0]["p_tip_axis"], scal["electrodes"][0]["volts_axis"]
+    # u_max is the largest speed anywhere (it can be hot gas rising on the axis or leaving through a boundary); the jet
+    # speed is the largest downward speed on an electrode axis; the rest are reported apart
+    u = np.asarray(s.u)
+    open_faces = np.concatenate([np.abs(u[:, i]).ravel() for i in (0, -1)] + [np.abs(u[:, :, i]).ravel() for i in (0, -1)] + [np.abs(u[:, :, :, -1]).ravel()])
+    scal.update(u_jet=max(r["jet_speed_down"] for r in scal["electrodes"]), w_up_max=float(np.max(u[2] * np.asarray(g))), u_open_faces_max=float(open_faces.max()))
     return {k: np.asarray(v) for k, v in out.items()}, scal
 
 
@@ -639,6 +640,8 @@ def scalings(cfg: Arc, geo, s: State, em, pr):
         below = z < tip[2]
         hot = (T > 1e4) * sector[:, :, None] * gas
         row["mass_flow_10kK"] = float(np.max(np.sum(rho * np.maximum(-u[2], 0.0) * hot * area[:, :, None], axis=(0, 1))[below]))
+        line = [on_axis(iz) + (iz,) for iz in np.where(below)[0]]  # the rod axis continued from the tip to the anode
+        row["jet_speed_down"] = float(max(-u[2][c] for c in line))  # largest downward speed on that line
         row["lorentz_lateral"] = [float(np.sum((force[i] * vol * sector[:, :, None])[:, :, below])) for i in range(2)]
         top = np.where(below)[0][-1]
         ix, iy = on_axis(top)  # the cell on the rod axis just under the tip plane: Hsu's phi_D and p_cathode are read there

@@ -227,9 +227,31 @@ def anode_measurements(w):
         w(f"| {f.stem} | {I} | {gap:.1f} | {gaussian_sigma(maps):.2f} | {ref_sigma:.2f} | {maps['anode_pressure'][ix, iy]:.0f} | {ref_p:.0f} |")
 
 
+def ladder(w, where=RES / "perlmutter"):
+    """Table II against the tip-refined grid series from the json scalars alone (no full fields needed)."""
+    keys = (("t_max", 0), ("u_max", 1), ("volts_axis", 2), ("jz_anode_max", 3), (None, 4), ("p_tip", 5), ("p_anode_max", 6))
+    for prefix, current, anode in (("hsu100anode", 100, "measured"), ("hsu200anode", 200, "measured"), ("hsu200", 200, "1000 K"),
+                                   ("hsu300anode", 300, "measured")):
+        stems = {int(f.stem.split("_")[1][:-2]): f.stem for f in sorted(where.glob(f"{prefix}_*um{LOCAL}.json"))}
+        if not stems:
+            continue
+        hs = sorted(stems, reverse=True)
+        runs = {h: json.loads((where / f"{stems[h]}.json").read_text()) for h in hs}
+        ok = {h: converged(f"{where.name}/{stems[h]}") for h in hs}
+        w(f"\n## {current} A, 10 mm, anode {anode}: Hsu et al. Table II against the tip-refined series ({where.name}/, json only)\n")
+        w("| quantity | Table II | " + " | ".join(f"{h} um" + ("" if ok[h] else " (not converged)") for h in hs) + " | finest / reference | grid convergence |")
+        w("|" + "---|" * (len(hs) + 4))
+        for (k, i), name in zip(keys, NAMES):
+            v = [runs[h]["scalars"]["electrodes"][0]["mass_flow_10kK"] * 1e6 if k is None else runs[h]["scalars"][k] for h in hs]
+            label = {1: "u_max anywhere (m/s)", 3: "largest j on the anode (A/m2)", 5: "p on the axis under the tip (Pa)", 6: "largest p on the anode (Pa)"}.get(i, name)
+            ref = TABLE_II[current][i]
+            w(f"| {label} | {ref:.4g} | " + " | ".join(f"{x:.4g}" for x in v) + f" | {100 * (v[-1] / ref - 1):+.0f} % | {convergence(hs, v)} |")
+
+
 if __name__ == "__main__":
     lines = []
     main(lines)
+    ladder(lines.append)
     anode_measurements(lines.append)
     text = "\n".join(lines) + "\n"
     (RES / "benchmark.md").write_text(text)
