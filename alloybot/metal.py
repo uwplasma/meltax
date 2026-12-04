@@ -26,7 +26,7 @@ P = {
     "emissivity_liquid": (0.32, 0.25, 0.36, "total hemispherical, undercooled liquid 0.25-0.32 at 1710-1890 K read from Mohr et al. 2020 Fig. 4b [read, figure]; no value in their text"),
     "h_contact": (1.0e4, 3.0e2, 1.0e5, "1e4-1e5 liquid Cu splat on a cold metal substrate, 1e3-1e4 after solid contact, Wang & Matthys, OSTI 462604 [read, abstract]; 300 VAR Ti ingot bottom, arXiv:cond-mat/0506314 [read]; 140 radiation-only VAR gap, Hosamani thesis 1988 [read]; 375 mould wall, Materials 15, 820 [read]"),
     "arc_efficiency": (0.67, 0.60, 0.90, "GTA DCEN calorimetry: review mean 0.77+-0.07, range 0.36-0.90, Stenbacka, Soldagem & Inspecao 18 (2013) [read]; 0.80-0.90 to a water-cooled Cu anode, Wilkinson & Milner 1960 [read, abstract]; 0.6 at 100 A, 12 V, Tsai & Eagar 1984 conference paper [read]"),
-    "arc_voltage": (13.0, 11.0, 16.0, "13.3 V for a 100 A, 10 mm argon arc (Hsu et al. as quoted in arXiv:2201.05383) [summary]; AlloyBot value unpublished"),
+    "arc_voltage": (13.0, 11.0, 16.0, "13.3 V for a 200 A, 10 mm argon arc (11.2 V at 100 A) (Hsu et al. as quoted in arXiv:2201.05383) [summary]; AlloyBot value unpublished"),
     "sigma_q": (2.5e-3, 1.5e-3, 4.0e-3, "Gaussian anode heat-flux radius; Tsai & Eagar 1985 report it grows with arc length; number [assumed]"),
     "sigma_j": (2.0e-3, 1.2e-3, 3.0e-3, "Gaussian anode current radius [assumed], narrower than sigma_q as in Tsai & Eagar 1985"),
     "gamma_Al": (0.044, 0.028, 0.063, "Choi et al. 0.044-0.0495 and Powell et al. 0.063, quoted in Materials 15, 820 [read]; 0.028 [summary]"),

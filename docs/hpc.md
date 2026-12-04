@@ -20,7 +20,7 @@ JAX brings its own CUDA 12 libraries (NERSC's JAX page); no `cudatoolkit` or `cu
 copy the repository from a machine that has it (code only, no tokens or keys):
 
 ```bash
-rsync -az --exclude .git --exclude movies --exclude preprint --exclude figures ./ perlmutter.nersc.gov:$PSCRATCH/alloybot/
+rsync -az --exclude .git --exclude movies --exclude preprint --exclude figures ./ perlmutter.nersc.gov:$PSCRATCH_REMOTE/alloybot/
 ```
 
 Check it on a GPU (about 6 min, mostly compilation):
@@ -62,7 +62,7 @@ and `results/arc/full/` (all fields), `results/pool/`. Per-case stdout: `logs/<l
 files only:
 
 ```bash
-rsync -av --exclude full/ perlmutter.nersc.gov:$PSCRATCH/alloybot/results/arc/ results/arc/
+rsync -av --exclude full/ perlmutter.nersc.gov:$PSCRATCH_REMOTE/alloybot/results/arc/ results/arc/
 ```
 
 Keep `full/` on `$PSCRATCH` (purged after 8 weeks without access) or move it to CFS
