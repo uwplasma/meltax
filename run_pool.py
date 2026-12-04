@@ -433,12 +433,15 @@ def scaling_report():
     out += ["", "## Thermocapillary surface speed (Marangoni only, molten start, 0.5 s)", "",
             "u_M = sqrt(|gamma_T| q sqrt(alpha nu)/(mu k)), q the peak heat flux; surface excess (q/k) sqrt(alpha a/u_M), a = sigma_q;",
             "simulated excess = hottest surface point minus the mean surface temperature at 0.8-0.95 R.", "",
-            "| run | top factor | dz top (mm) | I (A) | a (mm) | q peak (W/m2) | u_M | u surface | ratio | excess est. (K) | excess sim. (K) |", "|---|---|---|---|---|---|---|---|---|---|---|"]
+            "u surface: top-cell centre at 0.5 s; u face: extrapolated to the face with du/dz = tau/mu; peak: largest cell value in time.", "",
+            "| run | top factor | dz top (mm) | I (A) | a (mm) | q peak (W/m2) | u_M | u surface | u face | peak in time | ratio | excess est. (K) | excess sim. (K) |", "|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for f in sorted(OUT.glob("topres*_n*.json")):
         d = load(f)
         q, a, p = d["profile"]["q_peak"], d.get("sigma_q", v["sigma_q"]), d["profile"]
-        out.append(f"| {f.stem} | {d['top']:g} | {d['dz_top_mm']:.3f} | {d.get('current', 230.0):.0f} | {a * 1e3:.1f} | {q:.3g} | {uM(q):.3f} | {p['u_surface']:.3f} | {p['u_surface'] / uM(q):.2f} | "
-                   f"{dTs(q, a):.0f} | {p['T_surface_max'] - p['T_edge']:.0f} |")
+        pk = max(h[1] for h in d["history"])
+        out.append(f"| {f.stem} | {d['top']:g} | {d['dz_top_mm']:.3f} | {d.get('current', 230.0):.0f} | {a * 1e3:.1f} | {q:.3g} | {uM(q):.3f} | {p['u_surface']:.3f} | "
+                   f"{p['u_face']:.3f} | " if "u_face" in p else f"| {f.stem} | {d['top']:g} | {d['dz_top_mm']:.3f} | {d.get('current', 230.0):.0f} | {a * 1e3:.1f} | {q:.3g} | {uM(q):.3f} | {p['u_surface']:.3f} | - | ")
+        out[-1] += f"{pk:.3f} | {p['u_surface'] / uM(q):.2f} | {dTs(q, a):.0f} | {p['T_surface_max'] - p['T_edge']:.0f} |"
     q115 = v["arc_efficiency"] * v["arc_voltage"] / (2 * np.pi * v["sigma_q"] ** 2)
     Ix = (np.sqrt(abs(v["dgamma_dT"]) * q115 * np.sqrt(alpha * nu) / (v["mu"] * v["k_liq"])) / uL(1.0, v["sigma_j"])) ** 2
     out += ["", "## Crossover current", "",

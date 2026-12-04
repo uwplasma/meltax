@@ -74,11 +74,12 @@ def evaporation(T, film=None, p=101325.0, T_gas=3000.0, D0=1.0e-4, species=None,
         if stefan:
             x = jnp.clip(ps / p, 0.0, 1.0 - 1e-12)
             total = g * p * jnp.where(x < 1e-6, x + 0.5 * x**2, -jnp.log1p(-x))  # mol/m2/s; the series avoids round-off
-            total = jnp.where(ps >= p, jnp.inf, total)
-            lim = {name: total * pv[name] / ps * table[name][2] for name in table}
+            # inverse film conductance per species; zero at and above boiling (no film limit). Every branch stays finite
+            # so that derivatives through jnp.where are not poisoned by inf/inf.
+            inv = {name: jnp.where(ps >= p, 0.0, ps / (total * pv[name] * table[name][2] + 1e-300)) for name in table}
         else:
-            lim = {name: g * pv[name] * table[name][2] for name in table}
-        hk = {name: jnp.where(jnp.isinf(lim[name]), hk[name], hk[name] * lim[name] / (hk[name] + lim[name])) for name in table}
+            inv = {name: 1.0 / (g * pv[name] * table[name][2] + 1e-300) for name in table}
+        hk = {name: hk[name] / (1.0 + hk[name] * inv[name]) for name in table}
     heat = sum(hk[name] * np.log(10.0) * R_GAS * abs(table[name][1]) / table[name][2] for name in table)
     return hk, heat
 
