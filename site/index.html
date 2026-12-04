@@ -36,7 +36,7 @@ nav.links{display:flex;gap:14px;margin-left:auto;font-size:14px}nav.links a{colo
 #labels{position:absolute;inset:0;pointer-events:none;z-index:1}#labels .lbl{position:absolute;left:0;top:0;font-size:12px;padding:1px 6px;border-radius:6px;background:color-mix(in srgb,var(--panel) 80%,transparent);color:var(--ink);white-space:nowrap}#labels .lbl.arc{background:rgba(40,50,120,.55);color:#eef3ff}
 #scalewrap{position:absolute;left:14px;bottom:12px;z-index:2;font-size:11.5px;color:var(--mute);display:flex;flex-direction:column;gap:2px}#scalebar{height:4px;border:1px solid var(--mute);border-top:0;width:40px}
 .overlay{position:absolute;z-index:2;display:flex;gap:6px;flex-wrap:wrap}.overlay button{background:color-mix(in srgb,var(--panel) 85%,transparent);font-size:13px;padding:4px 10px}
-#camctl{left:12px;top:12px}#validity{left:12px;top:50px}.oc.na .big span{font-size:20px;color:var(--mute)}.merr{font-size:11.5px;color:var(--mute)}#playctl{right:12px;top:12px;align-items:center}#scenenote{right:12px;bottom:10px;font-size:12px;color:var(--mute);max-width:55%;text-align:right}
+#camctl{left:12px;top:12px}#validity{left:12px;top:50px}.overlay[hidden]{display:none}.oc.na .big span{font-size:20px;color:var(--mute)}.merr{font-size:11.5px;color:var(--mute)}#playctl{right:12px;top:12px;align-items:center}#scenenote{right:12px;bottom:10px;font-size:12px;color:var(--mute);max-width:55%;text-align:right}
 #headline{position:absolute;right:12px;top:54px;z-index:2;display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;max-width:70%}
 .hl{background:color-mix(in srgb,var(--panel) 88%,transparent);border:1px solid var(--line);border-radius:10px;padding:6px 10px;min-width:110px}
 .hl small{display:block;color:var(--mute);font-size:11.5px;line-height:1.2}.hl b{font-size:20px;font-variant-numeric:tabular-nums}.hl i{font-style:normal;color:var(--mute);font-size:12px;margin-left:3px}
@@ -85,7 +85,7 @@ body.present #hero{grid-template-columns:1fr;padding:0;height:100vh}body.present
 body.present .hl{min-width:170px;padding:10px 16px}body.present .hl b{font-size:38px}body.present .hl small{font-size:15px}body.present .hl i{font-size:18px}
 body.present #headline{bottom:auto;top:16px;right:16px}body.present #camctl,body.present #scenenote{display:none}
 body.present #tour{display:block;position:absolute;left:110px;bottom:24px;z-index:3;max-width:min(760px,60vw);background:color-mix(in srgb,var(--panel) 90%,transparent);border:1px solid var(--line);border-radius:14px;padding:16px 22px}
-#tour h2{font-size:32px}#tour p{font-size:24px;margin:6px 0;line-height:1.35}#tour .nav{font-size:15px;color:var(--mute)}#tourplot{width:min(1100px,80vw);height:46vh;display:none}#tourplot.on{display:block}#tourqr svg{width:170px;height:170px;background:#fff;padding:8px;border-radius:8px}body.present .status{display:block;position:absolute;z-index:4;left:24px;top:16px;margin:0;max-width:40vw}.hl .tags{display:block;margin-top:2px}
+#tour h2{font-size:32px}#tour p{font-size:24px;margin:6px 0;line-height:1.35}#tour .nav{font-size:15px;color:var(--mute)}#tourplot{width:100%;height:46vh;display:none}#tourplot.on{display:block}body.present #tour:has(#tourplot.on){max-width:min(1150px,62vw)}#tourqr svg{width:170px;height:170px;background:#fff;padding:8px;border-radius:8px}body.present .status{display:block;position:absolute;z-index:4;left:24px;top:16px;margin:0;max-width:40vw}.hl .tags{display:block;margin-top:2px}
 body.present #playctl{top:auto;bottom:24px;right:24px}
 @media (max-width:1400px){nav.links{display:none}}@media (max-width:1100px){#hero{grid-template-columns:minmax(0,1fr)}#headline{position:static;max-width:none;padding:8px;justify-content:flex-start;background:#15171b}#stage{display:flex;flex-direction:column}#scene{position:relative;height:440px;inset:auto}#panel{max-height:none}#stage{min-height:460px}.two{grid-template-columns:minmax(0,1fr)}nav.links{display:none}}
 @media (max-width:600px){.bar{padding:8px 12px}.brand span{display:none}#hero,main{padding-left:12px;padding-right:12px}.status{margin:10px 12px 0}#stage{min-height:0}
@@ -598,7 +598,7 @@ function clip(poly, zc, below) { // Sutherland-Hodgman against z = zc
   for (let i = 0; i < poly.length; i++) { const a = poly[i], b = poly[(i + 1) % poly.length];
     if (inside(a)) out.push(a); if (inside(a) !== inside(b)) { const f = (zc - a[1]) / (b[1] - a[1]); out.push([a[0] + f * (b[0] - a[0]), zc]); } } return out; }
 let S = null, cut = false, labels = [], dirty = true, lastFrame = 0, fps = 60;
-const CAMS = { iso: [0.0, -1.3, 1.05], top: [0.001, -0.001, 1.6], side: [0, -1.6, 0.18], cut: [0.55, -1.25, 0.5] };
+const CAMS = { iso: [0.0, -1.3, 1.05], top: [0.0, -0.001, 1.6], side: [0, -1.6, 0.18], cut: [0.55, -1.25, 0.5] };
 let target = null;
 function build() {
   root.clear(); labels = []; if (!S) return;
