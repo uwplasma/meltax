@@ -104,7 +104,8 @@ if __name__ == "__main__":
     print(case, "cells", cfg.shape, flush=True)
     t0 = time.perf_counter()
     # With a thermionic cathode one cell at the emission limit keeps switching, so only the drift of the monitors is tested.
-    rule = dict(tol=np.inf if cfg.cathode == "thermionic" else 1e6, drift=5.0, min_time=4e-3)
+    # time-accurate runs sample every 10 field updates (about 0.1 ms), so the 1.5-3 ms furnace cycle is resolved
+    rule = dict(tol=np.inf if cfg.cathode == "thermionic" else 1e6, drift=5.0, min_time=4e-3, chunk=50 if cfg.local_time else 10)
     commit = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
     dirty = bool(subprocess.run(["git", "status", "--porcelain", "alloybot"], capture_output=True, text=True).stdout.strip())
     meta = dict(case=case, cells=cfg.shape, fine_spacing_um=um, commit=commit + "+modified" * dirty, device=str(jax.devices()[0]),
@@ -113,11 +114,11 @@ if __name__ == "__main__":
     try:
         state, geo, history, stats = solve(cfg, steps=steps, state=resume(cfg, start) if start else None, **rule)
     except Diverged as e:  # keep the record of the failed run, then stop with the error
-        name.write_text(json.dumps(dict(scalars=dict(meta, error=str(e), convergence=summary(e.history, cfg, steps)), history=e.history), indent=1))
+        name.write_text(json.dumps(dict(scalars=dict(meta, error=str(e), convergence=summary(e.history, cfg, steps, rule["chunk"])), history=e.history), indent=1))
         raise
     fields, scalars = diagnostics(cfg, geo, state)
-    scalars.update(meta, wall_seconds=time.perf_counter() - t0, flow_steps=len(history) * 50 * cfg.em_every, last_change_K=history[-1]["change"],
-                   convergence=summary(history, cfg, steps))
+    scalars.update(meta, wall_seconds=time.perf_counter() - t0, flow_steps=len(history) * rule["chunk"] * cfg.em_every, last_change_K=history[-1]["change"],
+                   convergence=summary(history, cfg, steps, rule["chunk"]))
     (out / "full").mkdir(exist_ok=True)  # all fields: too large for the repository, kept beside the maps
     np.savez_compressed(out / "full" / f"{case}_{um}um{tag}.npz", **{k: np.asarray(v, np.float32) for k, v in fields.items()})
     maps = {k: v for k, v in fields.items() if v.ndim < 3 or k.startswith("anode")}

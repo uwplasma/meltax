@@ -331,7 +331,13 @@ def setup(cfg: Arc):
         anode = put(np.stack(np.meshgrid(x, y, indexing="ij"), -1))[..., None]
     t0[solid] = cfg.t_cathode
     t0[held] = cfg.t_rod
-    return dict(path=jnp.asarray(path), anode_T=jnp.asarray(anode), sink_peak=int(np.argmax(np.abs(sink))), held=jnp.asarray(held, jnp.float64), off_axis=jnp.asarray(off_axis),
+    lines = []  # per electrode: flat indices of the cells on its axis continued to the anode, the one under the tip first
+    for tip, axis in zip(np.array(cfg.tips), np.array(cfg.axes)):
+        iz = np.where(z < tip[2])[0][::-1]
+        q = tip - axis[None, :] / axis[2] * (tip[2] - z[iz])[:, None]
+        lines.append(np.ravel_multi_index((np.abs(x[None] - q[:, :1]).argmin(1), np.abs(y[None] - q[:, 1:2]).argmin(1), iz), n))
+    lines = np.array([np.pad(v, (0, max(map(len, lines)) - len(v)), mode="edge") for v in lines])
+    return dict(path=jnp.asarray(path), anode_T=jnp.asarray(anode), axis_cells=jnp.asarray(lines), sink_peak=int(np.argmax(np.abs(sink))), held=jnp.asarray(held, jnp.float64), off_axis=jnp.asarray(off_axis),
         dead=jnp.asarray(above & ~solid, jnp.float64),
         j_rod=jnp.asarray(np.moveaxis(j_rod, -1, 0)), boundary=_boundary_kernel(cfg, x, y, z),
         x=x, y=y, z=z, gasmask=jnp.asarray(~solid, jnp.float64), sink=jnp.asarray(sink),
@@ -526,6 +532,8 @@ def step(cfg: Arc, geo, s: State, em):
                cfl_u=dt * jnp.max(g * speed), cfl_visc=dt * jnp.max(g * inv_d2 * pr["mu"] / rho), dtT_ratio=jnp.max(g * dt_T) / dt,
                capped=jnp.sum(g * (jnp.abs(T - s.T) > 0.999 * cfg.dT_max)) * 1.0, src_rad=jnp.max(g * dt_T * jnp.maximum(-rad_stiff, 0.0)),
                src_joule=jnp.max(g * dt_T * jnp.maximum(stiff, 0.0)))
+    for k, cells in enumerate(geo["axis_cells"]):  # per electrode: axis voltage and pressure under the tip, largest downward speed on its axis
+        mon.update({f"volts_{k}": -em["phi"].ravel()[cells[0]], f"p_tip_{k}": p.ravel()[cells[0]], f"jet_{k}": jnp.max(-u[2].ravel()[cells])})
     return State(T, u, F, p, em["phi"]), mon
 
 
@@ -662,7 +670,7 @@ def solve(cfg: Arc, steps=20000, chunk=50, tol=5e6, drift=20.0, min_time=5e-4, s
     With `cfg.local_time` (pseudo-time to a steady state) it stops once `min_time` seconds of pseudo-time have passed, T
     changes by less than `tol` kelvin per second, the peak gas and cathode temperatures, peak speed and voltage each drift
     by less than the fraction `drift` per second, and the volume energy balance closes to `energy_tol` of the Joule power;
-    the statistics are None. Time-accurate (`local_time=False`), it samples the monitors and anode maps after each chunk
+    the statistics are None. Time-accurate (`local_time=False`), it samples the monitors after each chunk and the anode maps every 50 updates,
     and stops once the record is statistically stationary (see stationary()); the statistics are the mean and rms of the
     samples in the second half of the record."""
     geo = setup(cfg)
@@ -685,12 +693,12 @@ def solve(cfg: Arc, steps=20000, chunk=50, tol=5e6, drift=20.0, min_time=5e-4, s
         if cfg.local_time:
             h["stop"] = float(stop_met(history, cfg, chunk, tol, drift, min_time, energy_tol))
         else:
-            em = fields(cfg, geo, s.T, s.phi)
-            samples.append(anode_maps(cfg, geo, s, em, geo["gas"](s.T)))
+            if done % 50 == 0:  # anode maps every 50 field updates (memory), monitors every chunk
+                samples.append((len(history), anode_maps(cfg, geo, s, fields(cfg, geo, s.T, s.phi), geo["gas"](s.T))))
             h["stop"] = float(stationary(history, cfg, chunk, min_time, mean_tol, energy_tol))
         if h["stop"]:
             break
-    return s, geo, history, None if cfg.local_time else statistics(history, samples)
+    return s, geo, history, None if cfg.local_time else statistics(history, samples, cfg, chunk)
 
 
 def _window(history):
@@ -709,11 +717,19 @@ def stationary(history, cfg, chunk=50, min_time=5e-4, mean_tol=0.02, energy_tol=
     return all(abs(mean(a, k) - mean(b, k)) < mean_tol * abs(mean(win, k)) for k in ("volts", "t_max", "u_max")) and abs(mean(win, "energy")) < energy_tol
 
 
-def statistics(history, samples):
-    """Mean and rms deviation of the monitors and anode maps over the second half of a time-accurate record."""
+def statistics(history, samples, cfg, chunk):
+    """Mean and rms deviation of the monitors and anode maps over the second half of a time-accurate record, and for the
+    per-electrode voltages the frequency of the largest peak of their spectrum (Hz; resampled on a uniform time grid)."""
     win = _window(history)
     out = {k: dict(mean=float(np.mean(v)), rms=float(np.std(v))) for k in history[0] for v in [[r[k] for r in history[win]]]}
-    maps = {k: np.array([m[k] for m in samples[win]]) for k in samples[0]}
+    t = np.cumsum([r["dt"] for r in history])[win] * chunk * cfg.em_every
+    for k in (k for k in history[0] if k.startswith("volts_")):
+        tt = np.linspace(t[0], t[-1], len(t))
+        v = np.interp(tt, t, [r[k] for r in history[win]])
+        power = np.abs(np.fft.rfft(v - v.mean())) ** 2
+        out[k]["peak_hz"] = float(np.fft.rfftfreq(len(tt), tt[1] - tt[0])[1 + np.argmax(power[1:])]) if len(tt) > 3 else float("nan")
+    kept = [m for i, m in samples if i > win.start]
+    maps = {k: np.array([m[k] for m in kept]) for k in kept[0]}
     return dict(monitors=out, updates=[win.start, len(history)], maps={k: dict(mean=v.mean(0), rms=v.std(0)) for k, v in maps.items()})
 
 
