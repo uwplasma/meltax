@@ -45,9 +45,9 @@ PARAMS.update({
     "rod": ("Rod diameter", "mm", 3.2, (1.0, 6.4), (2.4, 4.0), "assumed", "common welding rod, 60 deg cone; drawn in the scene, enters only the arc model", 1e-3),
     "pressure": ("Argon pressure", "kPa", 101.325, (10.0, 200.0), (90.0, 110.0), "assumed", "1 atm; the gas tables and the 3-D run are at 1 atm, pressure enters the Al loss only", 1e3),
     "volume": ("Button volume", "cm3", 3.4, (0.3, 60.0), (1.0, 25.0), "published", "1-5 cm3 basic crucible (3.4 shown), 25 cm3 large crucible", 1e-6),
-    "h_contact": ("Contact conductance, button to hearth", "W/m2K", M.V["h_contact"], (100.0, 1e5), (M.P["h_contact"][1], M.P["h_contact"][2]), "assumed", M.P["h_contact"][3], 1.0),
+    "h_contact": ("Contact conductance, button to hearth", "W/m2K", 6.0e3, (100.0, 1e5), (M.P["h_contact"][1], M.P["h_contact"][2]), "inferred", "posterior median 6e3 [3.1e3, 8e3] from AlloyBot's published observations (results/design/ensemble.md); literature: " + M.P["h_contact"][3], 1.0),
     "emissivity": ("Emissivity of the solid", "1", M.V["emissivity"], (0.05, 1.0), (0.30, 0.45), "literature", M.P["emissivity"][3], 1.0),
-    "t_melt": ("Melt time (3-D run)", "s", 20.0, (0.5, 600.0), (1.0, 60.0), "published", "2 min cycles in the vapour test; 3-D results run 20-60 s", 1.0),
+    "t_melt": ("Arc time per melt", "s", 20.0, (0.5, 600.0), (10.0, 150.0), "published", "2 min cycles in the vapour test; 20 s recommended for 3.4 cm3 (results/design/optimise.md); also the length of a 3-D run", 1.0),
     "n": ("Grid cells across (3-D run)", "cells", 16.0, (8.0, 48.0), (24.0, 48.0), "numerical", "results use 24-48 cells; coarser runs are qualitative", 1.0),
 })
 ALLOYS = {"Ti-6Al-4V": {}}  # name: overrides of alloybot.metal.V; add an alloy as a full property set here
@@ -233,11 +233,34 @@ def _instant(key):
 
 
 def instant(p):
-    """Tier 1: every output with value, interval, unit, provenance and formula."""
+    """Tier 1: every output with value, interval, unit, provenance and formula; plus the transient design model."""
     t0 = time.time()
     out, boils = _instant(tuple(sorted(p.items())))
     warn = ["the drop balance reaches the boiling point: outside the validity of the model"] if boils else []
-    return dict(outputs=out, warnings=warn, wall_ms=1e3 * (time.time() - t0), command=command("instant", p))
+    return dict(outputs=out, warnings=warn, design=design_outputs(p), wall_ms=1e3 * (time.time() - t0), command=command("instant", p))
+
+
+@lru_cache(maxsize=256)
+def _design(key):
+    """alloybot.design.predict at the 16 / 50 / 84 % contact conductance of the posterior (results/design/operating_map.json)."""
+    from . import design as Dm
+
+    p = dict(key)
+    hq = json.loads((RESULTS / "design" / "operating_map.json").read_text())["h"]
+    s = si(p)
+    I = tuple(float(s[f"I{k}"]) for k in range(1, 5))
+    geo = dict(Dm.NOMINAL, tilt=p["tilt"], gap=s["gap"], r_tip=s["r_tip"], pressure=s["pressure"])
+    runs = {q: Dm.predict(dict(geo, h=hq[q]), I, float(s["t_melt"]), float(s["volume"])) for q in ("h16", "h50", "h84")}
+    keys = ("melt", "t_full", "skull", "superheat", "T_top", "T_cool10", "T_cool30", "P_hearth", "volts", "al_mg", "d_al_wt", "boils")
+    return {k: [float(runs[q][k]) for q in ("h16", "h50", "h84")] for k in keys}
+
+
+def design_outputs(p):
+    """Design-model outputs [at h16, h50, h84], or None when alloybot/design.py or its results are missing."""
+    try:
+        return _design(tuple(sorted(p.items())))
+    except (ImportError, FileNotFoundError, KeyError):
+        return None
 
 
 def command(kind, p):

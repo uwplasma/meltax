@@ -123,6 +123,16 @@ git remote add origin <public repository URL> && git push -u origin main
 # then Settings, Pages, "Deploy from a branch", main, / (root)
 ```
 
+The transient design model (`alloybot/design.py`) appears in two ways. The local server calls `design.predict` at the
+16/50/84 % contact conductance of the posterior (`/api/instant`, field `design`). The static site interpolates
+`data/design.json`: `design.predict` on 10 currents per electrode (20-200 A, four equal) x 12 volumes (0.5-50 cm3) x 3 arc
+times (20, 45, 120 s) at the three conductances, with the melt fraction and surface temperature every 2 s. Interpolation
+error against direct runs at 24 random points (90th percentile): 0.25 s in time to full melt, 2 % in melt fraction,
+130 K in superheat, 50 K in surface temperature; the superheat error is large only next to the melt-through line.
+The operating map, the measurement ranking and four-run protocol, and the recommended settings are read from
+`results/design/` at build time. Intervals default to the posterior from the published observations (contact
+conductance 3.1e3-8e3 W/m2K, film 1.0-2.9 mm, `results/design/ensemble.md`), with a toggle back to the prior.
+
 The banner is the summary line of `results/STATUS.md`, and the shaded conductance window is read from its heat-balance
 row. The 3-D library ships only runs that completed (`library.json` lists them with the number planned).
 

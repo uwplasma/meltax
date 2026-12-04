@@ -78,6 +78,7 @@ def test_http_api(server):
     assert st == 200 and b"AlloyBot" in page
     st, r = call(server, "POST", "/api/instant", {"I1": 115})
     assert st == 200 and len(r["outputs"]) == len(W.OUTPUTS) and r["command"].startswith("python -m alloybot.web instant")
+    assert r["design"] is None or all(len(v) == 3 for v in r["design"].values())  # design.predict at h16 / h50 / h84
     for bad in ({"I1": "1; rm -rf /"}, {"x": 1}, b"{not json", b'{"I1": NaN}', b"[" * 70000):
         assert call(server, "POST", "/api/instant", bad)[0] == 400
     assert call(server, "POST", "/api/instant", {}, {"Content-Type": "text/plain"})[0] == 400

@@ -97,11 +97,14 @@
       if (y < m.valid[0] || y > m.valid[1]) warn.push({ key: k, text: `${m.label} = ${+y.toPrecision(4)} ${m.unit} is outside the validated range ${m.valid[0]}-${m.valid[1]} ${m.unit} (${m.status})` }); }
     return [p, warn];
   }
-  function instant(p, u0 = nominal()) { // web._instant: one-at-a-time low/high changes added in quadrature
+  function instant(p, u0 = nominal(), ranges = {}, pin = {}) { // web._instant: one-at-a-time low/high changes added in quadrature
+    // ranges: {unknown: [lo, hi]} replaces the prior range (posterior); pin: {input: [lo, hi]} treats an input as unknown too
     const s = si(p), f0 = reduced(s, u0), dev = {};
     for (const k in D.outputs) dev[k] = [];
-    for (const name in D.unknown) for (const x of [D.unknown[name].lo, D.unknown[name].hi]) {
+    for (const name in D.unknown) for (const x of (ranges[name] || [D.unknown[name].lo, D.unknown[name].hi])) {
       const f = reduced(s, { ...u0, [name]: x }); for (const k in D.outputs) dev[k].push([name, f[k] - f0[k]]); }
+    for (const name in pin) for (const x of pin[name]) {
+      const f = reduced(si({ ...p, [name]: x }), u0); for (const k in D.outputs) dev[k].push([name, f[k] - f0[k]]); }
     const out = {};
     for (const k in D.outputs) { const o = D.outputs[k], sc = o.scale;
       const up = Math.sqrt(dev[k].reduce((a, [, d]) => a + Math.max(d, 0) ** 2, 0)), dn = Math.sqrt(dev[k].reduce((a, [, d]) => a + Math.min(d, 0) ** 2, 0));
@@ -112,5 +115,17 @@
     return { outputs: out, boils: f0.boils, geometry: f0 };
   }
   function nominalOutputs(p, u = nominal()) { const f = reduced(si(p), u), o = {}; for (const k in D.outputs) o[k] = f[k] * D.outputs[k].scale; return o; }
-  root.Twin = { init, gas, drop, captured, evaporation, dropBalance, reduced, instant, nominalOutputs, validate, si, nominal, interp };
+  function design(T, p) { // trilinear interpolation of the design-model table (data/design.json) in log current, log volume, arc time
+    const g = T.grid, I = [p.I1, p.I2, p.I3, p.I4], Ie = I.reduce((a, b) => a + b) / 4, ax = [g.current.map(Math.log), g.volume.map(Math.log), g.t_on];
+    const x = [Math.log(Math.max(Ie, 1e-6)), Math.log(p.volume), p.t_melt], w = ax.map((a, d) => { const v = Math.min(Math.max(x[d], a[0]), a[a.length - 1]);
+      let i = 0; while (i < a.length - 2 && a[i + 1] < v) i++; return [i, (v - a[i]) / (a[i + 1] - a[i])]; });
+    const outside = ax.some((a, d) => x[d] < a[0] - 1e-9 || x[d] > a[a.length - 1] + 1e-9);
+    const at = (arr, q) => { let v = 0; for (let c = 0; c < 8; c++) { const ii = [0, 1, 2].map(d => w[d][0] + ((c >> d) & 1)), f = [0, 1, 2].reduce((m, d) => m * ((c >> d) & 1 ? w[d][1] : 1 - w[d][1]), 1);
+      const y = arr[q][ii[0]][ii[1]][ii[2]]; v = f ? v + f * (Array.isArray(y) ? 0 : y) : v; } return v; };
+    const wc = [w[0], w[1], [w[2][0], w[2][1] > 0.5 ? 1 : 0]], tNear = g.t_on[wc[2][0] + wc[2][1]]; // curves: nearest arc time, no blending of arc-off
+    const curve = (arr, q) => arr[q][0][0][0].map((_, n) => { let v = 0; for (let c = 0; c < 8; c++) { const ii = [0, 1, 2].map(d => wc[d][0] + ((c >> d) & 1)), f = [0, 1, 2].reduce((m, d) => m * ((c >> d) & 1 ? wc[d][1] : 1 - wc[d][1]), 1); if (f) v += f * arr[q][ii[0]][ii[1]][ii[2]][n]; } return v; });
+    const out = {}; for (const k in T.out) out[k] = [0, 1, 2].map(q => at(T.out[k], q));
+    return { out, melt: [0, 1, 2].map(q => curve(T.curves.melt, q)), T_top: [0, 1, 2].map(q => curve(T.curves.T_top, q)), t: T.t, t_curve: tNear, outside, I_eq: Ie, unequal: Math.max(...I) - Math.min(...I) > 1 };
+  }
+  root.Twin = { design, init, gas, drop, captured, evaporation, dropBalance, reduced, instant, nominalOutputs, validate, si, nominal, interp };
 })(typeof module !== "undefined" ? module.exports : window);

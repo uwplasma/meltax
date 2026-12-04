@@ -127,6 +127,84 @@ def library_pack(dirs):
     print(f"library: {len(lib)} runs, {sum(x['bytes'] for x in lib) / 1e6:.1f} MB")
 
 
+
+DESIGN_GRID = dict(current=np.geomspace(20.0, 200.0, 10).tolist(), volume=np.geomspace(0.5, 50.0, 12).tolist(), t_on=[20.0, 45.0, 120.0])
+DESIGN_OUT = ("melt", "t_full", "skull", "superheat", "T_top", "T_cool10", "T_cool30", "P_hearth", "volts", "al_mg", "d_al_wt", "boils")
+
+
+def ensemble_rows():
+    """Posterior percentiles from results/design/ensemble.md (row 'F1 + F3 (used below)'): h (W/m2K) and film (mm) as 5/50/95 %."""
+    t = (W.RESULTS / "design" / "ensemble.md").read_text()
+    row = next(l for l in t.splitlines() if l.startswith("| F1 + F3 (used below)")).split("|")[1:-1]
+    num = lambda c: [float(x) for x in c.split("/")]
+    return dict(h=num(row[2]), film_mm=num(row[5]), source="results/design/ensemble.md, published observations F1 + F3, 5 / 50 / 95 %")
+
+
+def design_table(check=24, seed=3):
+    """alloybot.design.predict on a grid of current per electrode (four equal) x volume x arc time, at the 16 / 50 / 84 %
+    contact conductance of the published-observation posterior (operating_map.json); scalars and the melt fraction and
+    surface temperature against time (every 2 s to 150 s). Ends with the multilinear interpolation error at random points."""
+    from alloybot import design as Dm
+
+    hq = json.loads((W.RESULTS / "design" / "operating_map.json").read_text())["h"]
+    G, ts = DESIGN_GRID, np.arange(0.0, 150.1, 2.0)
+    run = lambda I, v, ton, h: Dm.predict(dict(Dm.NOMINAL, h=h), (I,) * 4, ton, v * 1e-6)
+    hist = lambda I, v, ton, h: Dm.column(*Dm.button(v * 1e-6), *(lambda a: (a["landed"], a["q_peak"]))(Dm.arc((I,) * 4, dict(Dm.NOMINAL, h=h), Dm.button(v * 1e-6)[0])),
+                                          4, Dm.spread_fit()["s1"], ton, dict(Dm.NOMINAL, h=h))
+    out = {k: [] for k in DESIGN_OUT}
+    curves = dict(melt=[], T_top=[])
+    for hk in ("h16", "h50", "h84"):
+        for k in out: out[k].append([])
+        for c in curves: curves[c].append([])
+        for I in G["current"]:
+            for k in out: out[k][-1].append([])
+            for c in curves: curves[c][-1].append([])
+            for v in G["volume"]:
+                for k in out: out[k][-1][-1].append([])
+                for c in curves: curves[c][-1][-1].append([])
+                for ton in G["t_on"]:
+                    r = run(I, v, ton, hq[hk])
+                    for k in out: out[k][-1][-1][-1].append(round(float(r[k]), 6))
+                    H = dict(zip(Dm.KEYS, np.asarray(hist(I, v, ton, hq[hk])).T))
+                    curves["melt"][-1][-1][-1].append(np.round(np.interp(ts, H["t"], H["melt"]), 4).tolist())
+                    curves["T_top"][-1][-1][-1].append(np.round(np.interp(ts, H["t"], H["T_top"]), 1).tolist())
+    # interpolation error of the table against direct runs at random points inside it (h50)
+    from scipy.interpolate import RegularGridInterpolator
+
+    rng, err = np.random.default_rng(seed), {k: [] for k in DESIGN_OUT if k != "boils"}
+    axes = (np.log(G["current"]), np.log(G["volume"]), np.array(G["t_on"]))
+    for _ in range(check):
+        x = [rng.uniform(np.log(20), np.log(200)), rng.uniform(np.log(0.5), np.log(50)), rng.choice(G["t_on"])]
+        r = run(float(np.exp(x[0])), float(np.exp(x[1])), float(x[2]), hq["h50"])
+        for k in err:
+            f = RegularGridInterpolator(axes, np.array(out[k][1]))(x)[0]
+            err[k].append(abs(f - float(r[k])))
+    errors = {k: dict(median=float(np.median(v)), p90=float(np.percentile(v, 90)), max=float(np.max(v))) for k, v in err.items()}
+    return dict(grid=G, h=hq, t=ts.tolist(), out=out, curves=curves, interp_error=errors, posterior=ensemble_rows(), n_check=check)
+
+
+def design_extras():
+    """Measurement ranking, greedy protocol, settings study and the operating map of results/design, for the page."""
+    d = W.RESULTS / "design"
+    m = json.loads((d / "measurements.json").read_text())
+    md = (d / "measurements.md").read_text()
+    rank = [l.split("|")[1:-1] for l in md.splitlines() if l.startswith("| ") and not l.startswith(("| measurement", "| step", "|---"))]
+    single = [r for r in rank if len(r) == 9]
+    greedy = [r for r in rank if len(r) == 8]
+    opt, pred = (d / "optimise.md").read_text(), (d / "predictions.md").read_text()
+    size = re.search(r"Largest button fully molten within 120 s at 4 x 115 A: ([0-9.]+) \[([0-9.]+), ([0-9.]+)\]", opt)
+    i25 = re.search(r"Current per electrode for a full melt of 25 cm3 within 120 s: ([0-9.]+) \[([0-9.]+), ([0-9.]+)\]", opt)
+    best = re.search(r"\| \(i\) same, best point of the scan \| ([^|]+) \| ([0-9.]+) \| ([0-9.]+) \| ([0-9.]+) \+- ([0-9.]+) \|", opt)
+    tf = lambda sec: re.search(r"time to full melt \(s\) \| ([0-9.e+]+) \| \[([0-9.e+]+), ([0-9.e+]+)\]", pred.split(sec)[1])
+    rec = dict(size=[float(x) for x in size.groups()] if size else None, i25=[float(x) for x in i25.groups()] if i25 else None,
+               best=dict(currents=best.group(1).strip(), t_on=float(best.group(2)), p_full=float(best.group(3))) if best else None,
+               t_full_base=[float(x) for x in tf("## baseline 3.4 cm3").groups()], t_full_rec=[float(x) for x in tf("## recommended 3.4 cm3").groups()])
+    return dict(single=[dict(name=r[0].strip(), constrains=r[1].strip(), eig=float(r[2]), reductions=[c.strip() for c in r[3:8]], cost=r[8].strip()) for r in single],
+                greedy=[dict(step=int(r[0]), added=r[1].strip(), eig=float(r[2]), reductions=[c.strip() for c in r[3:8]]) for r in greedy],
+                targets=["melt fraction 10 cm3", "melt fraction 25 cm3", "skull 10 cm3", "superheat 3.4 cm3", "time to full melt 3.4 cm3"],
+                recommend=rec, opmap=json.loads((d / "operating_map.json").read_text()), source="results/design (alloybot/design.py)")
+
+
 SECTION_DROP = re.compile(r"(?i)running|hand-?back|queue|office")
 PRIVATE = re.compile(r"(?i)(/Users/|/home/|~/|\b[\w.+-]+@[\w-]+\.[a-z]{2,}\b|\boffice\b|perlmutter|nersc|pscratch/sd|global/homes|\brogerio\b|wisc\.edu|(?<!Math)\.log\b|\bssh\b|rsync)")
 
@@ -185,9 +263,13 @@ def build(heavy=True):
     if heavy or not (DATA / "meta.json").exists():
         (DATA / "meta.json").write_text(json.dumps(site_meta(), separators=(",", ":")))
         (DATA / "reference.json").write_text(json.dumps(reference_cases(), separators=(",", ":")))
+        if (W.RESULTS / "design" / "operating_map.json").exists():
+            (DATA / "design.json").write_text(json.dumps(design_table(), separators=(",", ":")))
     else:  # labels, ranges and formulas follow alloybot/web.py; the tables and reference cases need the full build
         (DATA / "meta.json").write_text(json.dumps(site_meta(json.loads((DATA / "meta.json").read_text())), separators=(",", ":")))
     (DATA / "status.json").write_text(json.dumps(status(), separators=(",", ":")))
+    if (W.RESULTS / "design" / "measurements.json").exists():
+        (DATA / "design_extras.json").write_text(json.dumps(design_extras(), separators=(",", ":")))
     if not (DATA / "library.json").exists():
         (DATA / "library.json").write_text(json.dumps(dict(runs=[], planned=len(LIBRARY))))
     privacy_check()
@@ -200,6 +282,9 @@ if __name__ == "__main__":
     if cmd == "library-run":
         library_run(sys.argv[2], sys.argv[3:])
         library_run(sys.argv[2], sys.argv[3:], dt_scale=0.5)
+    elif cmd == "design":
+        (DATA / "design.json").write_text(json.dumps(design_table(), separators=(",", ":")))
+        build(heavy=False)
     elif cmd == "library-pack":
         library_pack(sys.argv[2:])
         build(heavy=False)
