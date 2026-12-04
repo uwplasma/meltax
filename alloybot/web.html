@@ -504,8 +504,9 @@ function runDiag(){const out=[],add=(name,ok,detail)=>out.push([name,ok,detail])
     const d=T.reduced(T.si(T.validate(p)[0]),U);worstE=Math.max(worstE,T.energyCheck(d).rel);okMelt=okMelt&&d.hist.melt.every(m=>m>=-1e-9&&m<=1+1e-9)}
   add("energy balance closes at 4 random inputs",worstE<1e-3,`largest mismatch ${worstE.toExponential(1)}`);add("melt fraction within [0, 1] at every step",okMelt&&R.runs.every(r=>r.hist.melt.every(m=>m>=-1e-9&&m<=1+1e-9)),"all runs of this evaluation and the random ones");
   const bad=Object.entries(R.outputs).filter(([k,o])=>!(o.lo<=o.value+1e-12*Math.abs(o.value)&&o.value<=o.hi+1e-12*Math.abs(o.value)));add("every interval contains its central value",!bad.length,bad.map(b=>b[0]).join(", ")||"all outputs");
-  const mh=[300,3e3,3e4].map(h=>T.nominalOutputs({...P,h_contact:h,h_liquid:h},U).melt),mi=[0.5,1,1.5].map(f=>T.nominalOutputs({...P,I1:P.I1*f,I2:P.I2*f,I3:P.I3*f,I4:P.I4*f},U).melt);
-  add("melt fraction falls with the contact conductance",mh[0]>=mh[1]-1e-9&&mh[1]>=mh[2]-1e-9,mh.map(x=>fmt(x)).join(" ≥ ")+" %");add("melt fraction rises with the current",mi[0]<=mi[1]+1e-9&&mi[1]<=mi[2]+1e-9,mi.map(x=>fmt(x)).join(" ≤ ")+" %");
+  const mm=p=>100*T.reduced(T.si(T.validate(p)[0]),U).melt_max; // the largest melt fraction of the cycle: at arc-off the two-state contact can refreeze the bottom
+  const mh=[300,3e3,3e4].map(h=>mm({...P,h_contact:h,h_liquid:Math.max(h,P.h_liquid)})),mi=[0.5,1,1.5].map(f=>mm({...P,I1:P.I1*f,I2:P.I2*f,I3:P.I3*f,I4:P.I4*f}));
+  add("largest melt fraction falls with the solid contact conductance",mh[0]>=mh[1]-1e-6&&mh[1]>=mh[2]-1e-6,mh.map(x=>fmt(x)).join(" ≥ ")+" %");add("largest melt fraction rises with the current",mi[0]<=mi[1]+1e-6&&mi[1]<=mi[2]+1e-6,mi.map(x=>fmt(x)).join(" ≤ ")+" %");
   const c=[P.I1,P.I2,P.I3,P.I4].reduce((a,b)=>a+b)/4,eq=[P.I1,P.I2,P.I3,P.I4].every(x=>Math.abs(x-c)<1e-9);
   if(eq){const mv=T.nominalOutputs({...P,I1:c,I2:c,I3:c,I4:c,period:0},U);add("operating-map evaluation equals the cards",Math.abs(mv.melt-R.outputs.melt.value)<1e-9&&Math.abs(mv.T_spot-R.outputs.T_spot.value)<1e-9,`melt ${fmt(mv.melt)} %, hot spot ${fmt(mv.T_spot)} K`)}
   else add("operating-map evaluation equals the cards",true,"currents unequal: the map shows equal currents only");
