@@ -22,7 +22,7 @@ P = {
     "sigma_e": (6.3e5, 5.7e5, 6.4e5, "liquid (180.8-1.12e-2 T) uOhm cm, 158+-2 at T_liq, Mohr 2020 [read]; 174.6 uOhm cm solid at 1850 K, Cezairliyan 1977 [read]"),
     "gamma": (1.493, 1.353, 1.497, "Mohr et al. 2020, (1.493+-0.008)-(1.9+-0.5)e-4 (T-1933 K) N/m, ISS [read]; 1.353 ground EML and 1.497 parabolic flight, Mohr Table 2 [read]"),
     "dgamma_dT": (-1.9e-4, -2.6e-4, -1.4e-4, "Mohr et al. 2020, -(1.9+-0.5)e-4 N/m/K, five ISS cycles [read]; -2.6e-4 arXiv:2206.04799 [read, secondary]"),
-    "emissivity": (0.30, 0.23, 0.40, "0.23 Materials 15, 820 Table 1 [read, secondary]; upper bound [assumed]"),
+    "emissivity": (0.39, 0.30, 0.45, "hemispherical total emittance 0.39 (s.d. 2 %, +-5 %) of solid Ti-6Al-4V at 1700-1900 K, normal spectral 0.395 at the melting point, Cezairliyan, McClure & Taylor 1977, J. Res. NBS 81A, 251 [read]; no liquid value found (Mohr 2020 measured it, figure only [read]); range [assumed]"),
     "h_contact": (3.0e3, 3.75e2, 1.0e4, "1e4-1e5 liquid Cu splat on a cold metal substrate, 1e3-1e4 after solid contact, Wang & Matthys, OSTI 462604 [read, abstract]; 300 VAR Ti ingot bottom, arXiv:cond-mat/0506314 [read]; 140 radiation-only VAR gap, Hosamani thesis 1988 [read]; 375 mould wall, Materials 15, 820 [read]"),
     "arc_efficiency": (0.67, 0.60, 0.90, "GTA DCEN calorimetry: review mean 0.77+-0.07, range 0.36-0.90, Stenbacka, Soldagem & Inspecao 18 (2013) [read]; 0.80-0.90 to a water-cooled Cu anode, Wilkinson & Milner 1960 [read, abstract]; 0.6 at 100 A, 12 V, Tsai & Eagar 1984 conference paper [read]"),
     "arc_voltage": (13.0, 11.0, 16.0, "13.3 V for a 100 A, 10 mm argon arc (Hsu et al. as quoted in arXiv:2201.05383) [summary]; AlloyBot value unpublished"),
@@ -34,7 +34,6 @@ P = {
     "T_water": (300.0, 290.0, 350.0, "cooling water [assumed]"),
 }
 V = {k: v[0] for k, v in P.items()}
-T_BOIL = 3533.0  # K, arXiv:2206.04799 Table 4 [read, secondary]
 G, SB, MU0, R_GAS, M_AL = 9.81, 5.670374419e-8, 4e-7 * np.pi, 8.314462618, 26.9815e-3
 
 
@@ -50,23 +49,44 @@ def al_vapour_pressure(T):
     return 101325.0 * 10.0 ** (VAPOUR["Al"][0] + VAPOUR["Al"][1] / T)
 
 
-def evaporation(T, film=None, p=101325.0, T_gas=3000.0, D0=1.0e-4, species=None):
+def evaporation(T, film=None, p=101325.0, T_gas=3000.0, D0=1.0e-4, species=None, stefan=True):
     """Mass flux (kg m^-2 s^-1) per species and total heat flux (W m^-2) leaving a surface at T.
 
-    ``film=None``: Hertz-Knudsen, the vacuum bound. ``film`` in metres: diffusion through an argon film of that
-    thickness, D = D0 (T_gas/1000 K)^1.75 (1 atm/p) [assumed], capped by the vacuum bound. The latent heat is the
-    Clausius-Clapeyron value ln(10) R |B| / M of the same fit. ``species`` replaces the Ti-6Al-4V table VAPOUR
-    (same layout). Works on numpy and jax arrays.
+    ``film=None``: Hertz-Knudsen, the vacuum bound. ``film`` in metres: transport through an argon film of that
+    thickness, D = D0 (T_gas/1000 K)^1.75 (1 atm/p) [assumed], in series with the Hertz-Knudsen rate. With
+    ``stefan`` the film carries the Stefan flow of the vapour, total molar flux (p D/(R T_gas film)) ln(p/(p - p_s))
+    with p_s the summed partial pressures at the surface (argon at the far side of the film), shared among species
+    in proportion to their partial pressures; it diverges as p_s -> p, so above the boiling point only the
+    Hertz-Knudsen rate limits. ``stefan=False`` is the dilute (Fick) law, flux_i = D M_i p_i/(R T_gas film); the two
+    agree when p_s << p. The latent heat is the Clausius-Clapeyron value ln(10) R |B| / M of the same fit.
+    ``species`` replaces the Ti-6Al-4V table VAPOUR (same layout). Works on numpy and jax arrays.
     """
-    flux, heat = {}, 0.0
-    for name, (A, B, mm, act) in (VAPOUR if species is None else species).items():
-        pv = act * 101325.0 * 10.0 ** (A + B / T)
-        hk = pv * (mm / (2 * np.pi * R_GAS * T)) ** 0.5
-        if film is not None:
-            lim = D0 * (T_gas / 1000.0) ** 1.75 * 101325.0 / p * mm * pv / (R_GAS * T_gas * film)
-            hk = hk * lim / (hk + lim)
-        flux[name], heat = hk, heat + hk * np.log(10.0) * R_GAS * abs(B) / mm
-    return flux, heat
+    import jax.numpy as jnp
+
+    table = VAPOUR if species is None else species
+    pv = {name: act * 101325.0 * 10.0 ** (A + B / T) for name, (A, B, mm, act) in table.items()}
+    hk = {name: pv[name] * (table[name][2] / (2 * np.pi * R_GAS * T)) ** 0.5 for name in table}
+    if film is not None:
+        g = D0 * (T_gas / 1000.0) ** 1.75 * 101325.0 / p / (R_GAS * T_gas * film)  # D/(R T film), mol per (m2 s Pa)
+        ps = sum(pv.values())
+        if stefan:
+            x = jnp.clip(ps / p, 0.0, 1.0 - 1e-12)
+            total = g * p * jnp.where(x < 1e-6, x + 0.5 * x**2, -jnp.log1p(-x))  # mol/m2/s; the series avoids round-off
+            total = jnp.where(ps >= p, jnp.inf, total)
+            lim = {name: total * pv[name] / ps * table[name][2] for name in table}
+        else:
+            lim = {name: g * pv[name] * table[name][2] for name in table}
+        hk = {name: jnp.where(jnp.isinf(lim[name]), hk[name], hk[name] * lim[name] / (hk[name] + lim[name])) for name in table}
+    heat = sum(hk[name] * np.log(10.0) * R_GAS * abs(table[name][1]) / table[name][2] for name in table)
+    return hk, heat
+
+
+def boiling_point(p=101325.0, species=None):
+    """Temperature at which the summed partial pressures of the alloy's vapour reach p, K."""
+    from scipy.optimize import brentq
+
+    table = VAPOUR if species is None else species
+    return brentq(lambda T: sum(act * 101325.0 * 10.0 ** (A + B / T) for A, B, mm, act in table.values()) - p, 1500.0, 8000.0)
 
 
 def al_flux_vacuum(T, gamma_al=V["gamma_Al"], x_al=V["x_Al"]):
@@ -82,3 +102,7 @@ def al_flux_diffusion(T, delta, p=101325.0, T_gas=3000.0, D0=1.0e-4):
     """
     D = D0 * (T_gas / 1000.0) ** 1.75 * 101325.0 / p
     return D * M_AL * V["gamma_Al"] * V["x_Al"] * al_vapour_pressure(T) / (R_GAS * T_gas * delta)
+
+
+T_BOIL = boiling_point()  # K, where the Ti + Al partial pressures of the fits above sum to 1 atm (about 3585 K);
+# arXiv:2206.04799 Table 4 lists 3533 K [read, secondary]

@@ -143,3 +143,13 @@ def test_surface_temperature_solves_the_face_balance():
     c = 0.5 * pool.d[2][-1] / k[..., -1]
     m = np.asarray(pool.metal[..., -1]) > 0
     assert np.abs(np.asarray(Ts - T[..., -1] - (arc - loss) * c))[m].max() < 1e-6 * float(jnp.max(Ts))
+
+
+def test_stefan_flow_evaporation_reduces_to_fick_when_dilute_and_caps_at_boiling():
+    for T in (2000.0, 2400.0):
+        st, fk = M.evaporation(T, 1e-3), M.evaporation(T, 1e-3, stefan=False)
+        assert float(st[1]) == pytest.approx(float(fk[1]), rel=1e-3)
+    Tb = M.boiling_point()
+    hot = M.evaporation(Tb + 50.0, 1e-3)[1]
+    assert float(hot) == pytest.approx(float(M.evaporation(Tb + 50.0)[1]), rel=1e-12)  # only Hertz-Knudsen limits above boiling
+    assert float(M.evaporation(Tb - 20.0, 1e-3)[1]) > 2 * float(M.evaporation(Tb - 20.0, 1e-3, stefan=False)[1])

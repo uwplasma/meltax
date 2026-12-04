@@ -141,7 +141,7 @@ def simulate(name, button, nel, cur, n=32, t_melt=20.0, t_mix=10.0, T0=300.0, sa
                                      buoyancy=float(np.sqrt((np.asarray(buo) ** 2)[liq].mean())) if liq.any() else 0.0),
                T_surface=dict(max=float(Ts[top].max()) if top.any() else None, min=float(Ts[top].min()) if top.any() else None),
                al_loss_g_per_s=dict(vacuum=float((M.al_flux_vacuum(Ts) * top).sum() * dA * 1e3),
-                                    argon_film_1mm=float((M.al_flux_diffusion(Ts, 1e-3) * top).sum() * dA * 1e3)))
+                                    argon_film_1mm=float((np.asarray(M.evaporation(Ts, 1e-3)[0]["Al"]) * top).sum() * dA * 1e3)))
     (OUT / f"{name}_n{n}.json").write_text(json.dumps(res, indent=1))
     if save:
         np.savez_compressed(OUT / f"{name}_n{n}.npz", T=np.asarray(T, np.float32), f=np.asarray(f, np.float32), U=np.asarray(s["U"], np.float32),
@@ -298,16 +298,16 @@ def furnace_cases():
     return runs
 
 
-def furnace(name, n=32, top=4.0):
+def furnace(name, n=32, top=4.0, tag=""):
     kw = dict(furnace_cases()[name])
     if "maps" in kw:
         kw["maps"] = arcmap(kw["maps"])
         kw.setdefault("cur", lambda t: jnp.ones(4))
-    simulate(f"furnace_{name}", n=int(n), top=float(top), **kw)
+    simulate(f"furnace_{name}{tag}", n=int(n), top=float(top), **kw)
     if "maps" in kw:
         R, H = BUTTONS[kw["button"]]
         m = P.anode_maps(kw["maps"], P.grid(R, H, int(n)), P.electrodes(H))
-        f = OUT / f"furnace_{name}_n{int(n)}.json"
+        f = OUT / f"furnace_{name}{tag}_n{int(n)}.json"
         f.write_text(json.dumps(dict(json.loads(f.read_text()), landed={k: m[k] for k in ("current_fraction", "heat_fraction", "current_total", "heat_total", "pressure_force")},
                                      arc_pressure_max=float(m["pressure"].max())), indent=1))
 
@@ -383,7 +383,7 @@ def balance_drop():
                         b = P.drop_balance(vol, power, hc, np.deg2rad(theta), film=film, q_peak=q)
                         Tb, Tp, As = b["T_bulk"], b["T_peak"], min(4 * np.pi * 2.5e-3**2, b["free_area"])
                         al = {k: float((f(Tb) * (b["free_area"] - As) + f(Tp) * As) * 1e6) for k, f in
-                              dict(al_vacuum_mg_s=M.al_flux_vacuum, al_film_mg_s=lambda T, film=film: M.al_flux_diffusion(T, film or 1e-3)).items()}
+                              dict(al_vacuum_mg_s=M.al_flux_vacuum, al_film_mg_s=lambda T, film=film: float(M.evaporation(T, film or 1e-3)[0]["Al"])).items()}
                         rows.append(dict(volume_cm3=vol * 1e6, theta=theta, source=src, power=power, q_peak=q, film=film, h_contact=float(hc), **al,
                                          **{k: x if isinstance(x, bool) else float(x) for k, x in b.items()}))
     (OUT / "balance_drop.json").write_text(json.dumps(rows, indent=1))
@@ -488,7 +488,7 @@ def balance_verdict(al_budget_mg_s=0.1):
 
 PROPERTY_SPREAD = {  # low / high from the sources opened (results/pool/PROPERTIES.md)
     "dgamma_dT": (-2.6e-4, -1.4e-4), "mu": (3.25e-3, 8.0e-3), "k_liq": (29.8, 34.6), "cp_liq": (730.0, 930.0), "rho": (3920.0, 4123.0),
-    "gamma": (1.353, 1.497), "emissivity": (0.23, 0.40), "k_sol": (21.0, 28.0), "T_liq": (1923.0, 1946.5), "latent": (2.86e5, 3.3e5)}
+    "gamma": (1.353, 1.497), "emissivity": (0.30, 0.45), "k_sol": (21.0, 28.0), "T_liq": (1923.0, 1946.5), "latent": (2.86e5, 3.3e5)}
 
 
 def property_spread(h=7.5e3, power=4700.0, q_peak=9.5e7):
@@ -639,7 +639,7 @@ if __name__ == "__main__":
     elif cmd == "gradients":  # python run_pool.py gradients n t_end h_contact
         gradients(int(sys.argv[2]), *(float(a) for a in sys.argv[3:6]))
     elif cmd == "furnace":  # python run_pool.py furnace NAME [n] [top]
-        furnace(sys.argv[2], *sys.argv[3:5])
+        furnace(sys.argv[2], *sys.argv[3:6])
     elif cmd == "furnace_list":
         print("\n".join(furnace_cases()))
     elif cmd == "weld":  # python run_pool.py weld CURRENT VOLTAGE SIGMA_Q_MM [n] [t_end]
