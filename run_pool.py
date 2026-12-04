@@ -416,11 +416,16 @@ def scaling_report():
         Ik, a = float(kw["cur"](0.0)[0]), kw.get("sigma_j", v["sigma_j"])
         iso[(name, d["n"])] = d["profile"]["u_peak"]
         out.append(f"| {name} | {d['n']} | {Ik:.0f} | {a * 1e3:.1f} | {uL(Ik, a):.3f} | {d['profile']['u_peak']:.3f} | {d['profile']['u_rms']:.3f} | {d['profile']['u_peak'] / uL(Ik, a):.2f} |")
-    out += ["", "Four electrodes against one at equal total current (estimate: 0.25):", ""]
-    for tot in ("140", "230", "460"):
+    from alloybot.theory import lorentz_speed_ring
+
+    rf = float(np.hypot(*P.electrodes(BUTTONS["3.4cm3"][1])["foot"][0, :2]))
+    out += ["", f"Four electrodes against one at equal total current. Separate-spot law: 0.25. Merged column (lorentz_speed_ring, foot ring",
+            f"r_f = {rf * 1e3:.1f} mm): a/sqrt(a^2 + r_f^2/2). See lorentz_ring_note.md.", "", "| total (A) | a (mm) | n | runs | merged-column estimate |", "|---|---|---|---|---|"]
+    for tot, a, suf in (("140", 2e-3, ""), ("230", 2e-3, ""), ("460", 2e-3, ""), ("460", 1.5e-3, "_a1.5"), ("460", 3.5e-3, "_a3.5")):
         for n in (32, 48):
-            if (f"iso_4x{tot}", n) in iso and (f"iso_1x{tot}", n) in iso:
-                out.append(f"- {tot} A, n = {n}: u peak (4 arcs) / u peak (1 arc) = {iso[(f'iso_4x{tot}', n)] / iso[(f'iso_1x{tot}', n)]:.2f}")
+            if (f"iso_4x{tot}{suf}", n) in iso and (f"iso_1x{tot}{suf}", n) in iso:
+                est = lorentz_speed_ring(1.0, 4, a, rf, v["rho"]) / lorentz_speed_ring(1.0, 1, a, 0.0, v["rho"])
+                out.append(f"| {tot} | {a * 1e3:.1f} | {n} | {iso[(f'iso_4x{tot}{suf}', n)] / iso[(f'iso_1x{tot}{suf}', n)]:.2f} | {est:.2f} |")
     out += ["", "## Thermocapillary surface speed (Marangoni only, molten start, 0.5 s)", "",
             "u_M = sqrt(|gamma_T| q sqrt(alpha nu)/(mu k)), q the peak heat flux; surface excess (q/k) sqrt(alpha a/u_M), a = sigma_q;",
             "simulated excess = hottest surface point minus the mean surface temperature at 0.8-0.95 R.", "",

@@ -89,3 +89,14 @@ def knudsen_flux(p_vapour, molar_mass, T):
 def diffusion_limited_flux(p_vapour, molar_mass, T_film, diffusivity, film):
     """Evaporation flux limited by diffusion through a gas film of thickness `film`, kg m^-2 s^-1 (Sec. IV E)."""
     return diffusivity * p_vapour * molar_mass / (8.314462618 * T_film * film)
+
+
+def lorentz_speed_ring(current, n, spot_radius, ring_radius, rho):
+    """Lorentz-driven speed in the melt for `current` split evenly over `n` spots of Gaussian radius a on a ring of radius r_f.
+
+    When r_f is not large compared with a and the pool depth the spots' currents merge into one column below the surface;
+    a Gaussian with the same radial second moment, 2 a_eff^2 = 2 a^2 + r_f^2, gives u = I/(2 pi a_eff) sqrt(mu0/rho),
+    so u_n/u_1 = a/sqrt(a^2 + r_f^2/2) at equal total current. For r_f >> a and depth the spots act separately and the
+    speed tends to lorentz_speed(current/n, a). Returns the merged-column value (results/pool/lorentz_ring_note.md)."""
+    a_eff = np.sqrt(spot_radius**2 + 0.5 * ring_radius**2 * (n > 1))
+    return lorentz_speed(current, a_eff, rho)
