@@ -6,6 +6,7 @@ library-run   (heavy, one run at a time) coarse 3-D pool runs of the LIBRARY gri
 library-pack  pack finished runs from DIR(s) into site/data/library/<name>.bin + library.json (uint8/uint16 quantised)
 """
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -232,7 +233,7 @@ def smoke(root=SITE, port=8765):
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     errors, bad = [], []
     with sync_playwright() as p:
-        b = p.chromium.launch(args=["--use-gl=swiftshader", "--enable-unsafe-swiftshader"])
+        b = p.chromium.launch(channel=os.environ.get("SMOKE_CHANNEL") or None, args=["--use-gl=swiftshader", "--enable-unsafe-swiftshader"])
         pg = b.new_page(viewport={"width": 1440, "height": 900})
         pg.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
         pg.on("pageerror", lambda e: errors.append(str(e)))

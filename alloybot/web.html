@@ -491,12 +491,12 @@ function runDiag(){const out=[],add=(name,ok,detail)=>out.push([name,ok,detail])
   const c=[P.I1,P.I2,P.I3,P.I4].reduce((a,b)=>a+b)/4,eq=[P.I1,P.I2,P.I3,P.I4].every(x=>Math.abs(x-c)<1e-9);
   if(eq){const mv=T.nominalOutputs({...P,I1:c,I2:c,I3:c,I4:c,period:0},U);add("operating-map evaluation equals the cards",Math.abs(mv.melt-R.outputs.melt.value)<1e-9&&Math.abs(mv.T_spot-R.outputs.T_spot.value)<1e-9,`melt ${fmt(mv.melt)} %, hot spot ${fmt(mv.T_spot)} K`)}
   else add("operating-map evaluation equals the cards",true,"currents unequal: the map shows equal currents only");
-  const rws=rows().filter(r=>r[0]==="output"),mism=rws.filter(r=>CARDS[r[1]]&&CARDS[r[1]].querySelector(".v").textContent!==fmt(r[3]));add("exports equal the display",!mism.length,mism.map(r=>r[1]).join(", ")||`${rws.length} outputs`);
+  const rws=rows().filter(r=>r[0]==="output"),mism=rws.filter(r=>CARDS[r[1]]&&CARDS[r[1]].querySelector(".v").textContent!==(r[9]||fmt(r[3])));add("exports equal the display",!mism.length,mism.map(r=>r[1]).join(", ")||`${rws.length} outputs`);
   $("diagout2").innerHTML=`<table class="diag"><tr><th style="text-align:left">check</th><th>result</th><th style="text-align:left">detail</th></tr>${out.map(([n,ok,d])=>`<tr><td style="text-align:left">${esc(n)}</td><td style="color:${ok?"var(--good)":"var(--bad)"}">${ok?"pass":"FAIL"}</td><td style="text-align:left">${esc(d)}</td></tr>`).join("")}</table>`;return out}
 function download(name,text,type){const a=el("a",{href:URL.createObjectURL(new Blob([text],{type})),download:name});document.body.append(a);a.click();a.remove()}
-function rows(){const r=[["kind","name","label","value","low","high","unit","provenance","preliminary"]];for(const k in M.params)r.push(["input",k,M.params[k].label,P[k],"","",M.params[k].unit,M.params[k].status,""]);
+function rows(){const r=[["kind","name","label","value","low","high","unit","provenance","preliminary","state"]];for(const k in M.params)r.push(["input",k,M.params[k].label,P[k],"","",M.params[k].unit,M.params[k].status,""]);
   for(const k in M.unknown)r.push(["unknown",k,M.unknown[k].label,U[k],M.unknown[k].lo,M.unknown[k].hi,M.unknown[k].unit,"",""]);
-  for(const k in M.outputs){const o=R.outputs[k];r.push(["output",k,M.outputs[k].label,o.value,o.lo,o.hi,M.outputs[k].unit,M.outputs[k].provenance,M.outputs[k].preliminary])}return r}
+  for(const k in M.outputs){const o=R.outputs[k];r.push(["output",k,M.outputs[k].label,o.value,o.lo,o.hi,M.outputs[k].unit,M.outputs[k].provenance,M.outputs[k].preliminary,undefinedState(k)])}return r}
 // ------------------------------------------------------------ start
 function theme(){const r=document.documentElement,dark=r.dataset.theme?r.dataset.theme==="dark":matchMedia("(prefers-color-scheme: dark)").matches;r.dataset.theme=dark?"light":"dark";
   try{localStorage.setItem("theme",r.dataset.theme)}catch{}drawDial();drawScene();drawStrip();drawMap();drawExplore();drawRun();if(VIEWRUN)drawRunHist()}

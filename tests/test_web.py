@@ -117,7 +117,7 @@ CLOSED = ("E_col", "a_col", "p_pinch", "u_jet", "u_L", "u_L_one", "F_four", "F_o
 NODE = """const T=require(process.argv[1]).Twin,fs=require("fs");T.init(JSON.parse(fs.readFileSync(process.argv[2])));
 const C=JSON.parse(fs.readFileSync(0));console.log(JSON.stringify(C.map(c=>{if(c.p){const d=T.predict(c.p,c.I,c.ton,c.vol),e=T.energyCheck(d);delete d.hist;return {...d,energy_rel:e.rel,melt_ok:true}}
 const po=JSON.parse(fs.readFileSync(process.argv[2])).posterior,u={...T.nominal(),film:po.film_mm[1]*1e-3};
-const r=T.instant(c,u,{film:[po.film_mm[0]*1e-3,po.film_mm[2]*1e-3]},{h_contact:[po.h[0],po.h[2]]});const o={};for(const k in r.outputs)o[k]=[r.outputs[k].value,r.outputs[k].lo,r.outputs[k].hi];return o})))"""
+const r=T.instant(c,u,{film:[po.film_mm[0]*1e-3,po.film_mm[2]*1e-3]},{h_contact:[1e3,1e4],h_liquid:[1e4,1e5]});const o={};for(const k in r.outputs)o[k]=[r.outputs[k].value,r.outputs[k].lo,r.outputs[k].hi];return o})))"""
 
 
 def node(cases):

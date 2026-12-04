@@ -108,6 +108,11 @@ The 3-D library (`LIBRARY` in `scripts/build_site.py`): 3 current patterns (4 x 
 nearest to the inputs (distance in log total current, current split, log volume, half log conductance and stepping)
 and says when it is far. Runs are coarse and tagged preliminary.
 
+Every asset URL carries the build id (`web.js?v=<commit>`, `data/*.json?v=<commit>`), and `meta.json` repeats it: a
+browser holding a cached page from an older build reloads once with the new id. The Pages workflow runs the full build
+and then `python scripts/build_site.py smoke`, which opens the built site in headless Chromium and fails the deploy on
+any console error, any failing diagnostics check or a self-check difference above 1e-3.
+
 ### Publishing
 
 On this repository: Settings, Pages, Source "GitHub Actions"; the workflow `.github/workflows/pages.yml` then deploys
