@@ -188,7 +188,7 @@ def butler(T, x, A, B, iterations=60):
         up = res(1 / (1 + jnp.exp(-mid))) > 0
         return jnp.where(up, mid, b[0]), jnp.where(up, b[1], mid)
 
-    lo, hi = jax.lax.fori_loop(0, iterations, step, (jnp.full_like(x * T, -40.0), jnp.full_like(x * T, 40.0)))
+    lo, hi = jax.lax.fori_loop(0, iterations, step, (jnp.full_like(x * T, -40.0), jnp.full_like(x * T, 40.0)), unroll=10)
     s = 1 / (1 + jnp.exp(-0.5 * (lo + hi)))
     # the two sides are equal at the root; take the one whose logarithm is better conditioned
     return jnp.where(x < 0.5, g[A] + R_GAS * T / S[A] * jnp.log((1 - s) / (1 - x)), g[B] + R_GAS * T / S[B] * jnp.log(s / x))

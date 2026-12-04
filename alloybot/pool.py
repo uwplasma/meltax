@@ -554,7 +554,8 @@ class Pool:
             up = res(mid) > 0
             return jnp.where(up, b[0], mid), jnp.where(up, mid, b[1])
 
-        lo, hi = jax.lax.fori_loop(0, iterations, bisect, (jax.lax.stop_gradient(lo), jax.lax.stop_gradient(hi)))
+        # partly unrolled: a device loop costs a host round trip per iteration on a GPU, full unrolling a long compile
+        lo, hi = jax.lax.fori_loop(0, iterations, bisect, (jax.lax.stop_gradient(lo), jax.lax.stop_gradient(hi)), unroll=10)
         Tb = jax.lax.stop_gradient(0.5 * (lo + hi))
         r, dr = jax.jvp(res, (Tb,), (jnp.ones_like(Tb),))
         step = -r / jnp.maximum(dr, 1.0)
@@ -624,7 +625,7 @@ class Pool:
             Us = [U[i] + dt * (-advect(U[i], uf, d) + nu * laplacian(U[i], bcs[i], d, df, (0, 1)) + (F[i] - _cavg(_fgrad(p, i, df[i]), i)) / rho) for i in range(3)]
             lo, hi = zdiffusion(1 / df[2], d[2])  # vertical viscous term implicit; ghost = bc * edge value on the two faces
             ends = lambda b: (1 - b[0]) * (jnp.arange(len(d[2])) == 0) / d[2][0] ** 2 + (1 - b[1]) * (jnp.arange(len(d[2])) == len(d[2]) - 1) / d[2][-1] ** 2
-            Us = jnp.stack([zsolve(Us[i], -dt * nu * lo, 1 + dt * nu * (lo + hi + ends(bcs[i][2])), -dt * nu * hi) for i in range(3)])
+            Us = zsolve(jnp.stack(Us), -dt * nu * lo, 1 + dt * nu * (lo + hi + jnp.stack([ends(bcs[i][2]) for i in range(3)])[:, None, None]), -dt * nu * hi)  # one batched solve
             damp = self.damping(f, dt)
             gate = [_fmin(damp, i) for i in range(3)]
             Us = Us * damp
@@ -670,7 +671,9 @@ class Pool:
             # land on ``end`` without a sliver step: the incremental pressure scales as 1/dt and a tiny last step poisons it.
             # A remainder below 1e-6 of the step is rounding of t (one ulp is 3.6e-15 s at t = 30 s) and is not stepped
             dt = jnp.where(rem <= dn, rem, jnp.where(rem < 2 * dn, 0.5 * rem, dn))
-            return jax.lax.cond(dt > 1e-6 * dn, lambda y: ssprk3(self.euler, y, dt), lambda y: y, x)
+            skip = dt <= 1e-6 * dn
+            y = ssprk3(self.euler, x, jnp.where(skip, dn, dt))  # computed either way: no host round trip for a branch
+            return jax.tree.map(lambda a, b: jnp.where(skip, a, b), x, y)
         return jax.lax.fori_loop(0, steps, step, s)
 
     dt_scale = 1.0  # multiplies every step chosen by ``timestep`` (edge-case checks halve and double it)
