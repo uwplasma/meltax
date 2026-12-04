@@ -174,3 +174,5 @@ values (`_boundary_rhs`), which grows as (face cells) x (cells / 512); the 80 GB
   holds 75 % of the GPU.
 - The `debug` and `shared_interactive` QOS count against a per-user job limit shared with every other session on the
   account; `regular` with a short time limit backfills well.
+
+`$PSCRATCH_REMOTE` in the commands above is your scratch directory on Perlmutter (the value of `$PSCRATCH` there).
