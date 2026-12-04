@@ -73,15 +73,37 @@ def test_melting_front_follows_the_neumann_solution():
     assert front == pytest.approx(2 * lam * np.sqrt(k / (M.V["rho"] * cp) * 2.0), rel=0.03)
 
 
-def test_thermocapillary_return_flow_matches_birikh():
-    n = 48
+def slot_flow(z, W=6.0, tau=-1.0, mu=1.0, M=4000):
+    """Centre-line u(z) of Stokes flow in a slot y in [-W/2, W/2], z in [0, 1]: no slip on the side walls and the floor,
+    surface stress tau, zero net flux. Cosine series in y; W -> infinity gives Birikh's u = tau (3z^2 - 2z)/(4 mu)."""
+    k = (2 * np.arange(M) + 1) * np.pi / W
+    c = 4 * (-1) ** np.arange(M) / ((2 * np.arange(M) + 1) * np.pi)
+    e, wy = 1 + np.exp(-2 * k), 2 * np.sin(k * W / 2) / k
+    G = -np.sum(tau * c * (1 - 2 * np.exp(-k) / e) / k**2 * wy) / np.sum(c / k**2 * (np.tanh(k) / k - 1) * wy)
+    Z, K = z[None, :], k[:, None]
+    a = tau * c[:, None] * (np.exp(K * (Z - 1)) - np.exp(-K * (Z + 1))) / (K * e[:, None]) + (G * c / k**2)[:, None] * ((np.exp(-K * Z) + np.exp(K * (Z - 2))) / e[:, None] - 1)
+    return a.sum(0) / mu
+
+
+def test_slot_flow_tends_to_birikh():
+    z = np.linspace(0, 1, 11)
+    assert np.abs(slot_flow(z, W=600.0) + (3 * z**2 - 2 * z) / 4).max() < 1e-4
+
+
+def thermocapillary_error(n):
+    """Largest error of the centre-line velocity against the slot solution, 6 x 6 x 1 box, unit surface stress."""
     pool = P.Pool(6.0, 1.0, P.electrodes(1.0, n=1), ZERO(1), n=n, margin=0.5, frozen=True, T_sol=-11.0, T_liq=-10.0, rho=1.0, mu=1.0,
-                  beta=0.0, dgamma_dT=-1.0, k_300=1e-3, k_sol=1e-3, k_liq=1e-3, cp_sol=1.0, cp_liq=1.0, latent=1.0, emissivity=0.0)
+                  beta=0.0, dgamma_dT=-1.0, k_300=1e-3, k_sol=1e-3, k_liq=1e-3, cp_sol=1.0, cp_liq=1.0, latent=1.0, emissivity=0.0, film=None)
     s = pool.init()
     s["h"] = pool.enthalpy(jnp.asarray(pool.g["X"]))
     s = pool.run(s, 3.0)
     z, u = pool.g["z"], np.asarray(s["U"][0, n // 2 - 1 : n // 2 + 1, n // 2 - 1 : n // 2 + 1].mean((0, 1)))
-    assert np.abs(u - (-(3 * z**2 - 2 * z) / 4)).max() < 0.012
+    return float(np.abs(u - slot_flow(z)).max())
+
+
+def test_thermocapillary_return_flow_converges_at_second_order():
+    e24, e48 = thermocapillary_error(24), thermocapillary_error(48)
+    assert e48 < 3e-3 and np.log2(e24 / e48) > 1.8
 
 
 @pytest.mark.parametrize("top", [1.0, 4.0])
@@ -90,7 +112,7 @@ def test_enthalpy_change_equals_net_heat_input(top):
     pool = P.Pool(9.5e-3, H, P.electrodes(H), lambda t: jnp.full(4, 115.0), n=16, flow=False, top=top)
     s, log = pool.init(), []
     log.append(pool.diagnose(s))
-    s = pool.run(s, 0.5, chunk=20, log=log)
+    s = pool.run(s, 0.5, chunk=2, log=log)
     t, net = np.array([d["t"] for d in log]), np.array([d["P_arc"] - d["P_rad"] - d["P_hearth"] - d["P_side"] for d in log])
     assert log[-1]["H_total"] - log[0]["H_total"] == pytest.approx(np.trapezoid(net, t), rel=5e-3)
 
@@ -100,3 +122,24 @@ def test_graded_grid_stays_divergence_free_with_flow():
     pool = P.Pool(9.5e-3, H, P.electrodes(H), lambda t: jnp.full(4, 115.0), n=16, top=4.0)
     d = pool.diagnose(pool.run(pool.init(2300.0), 0.2))
     assert d["u_max"] > 0.01 and d["div"] < 1e-9 * d["u_max"] / float(pool.d[2][-1])
+
+
+def test_sessile_drop_limits():
+    a = np.sqrt(M.V["gamma"] / (M.V["rho"] * M.G))
+    small = P.sessile_drop(1e-11, np.pi / 2)  # gravity negligible: hemisphere
+    assert small["contact_radius"] == pytest.approx((3e-11 / (2 * np.pi)) ** (1 / 3), rel=1e-3)
+    assert small["height"] == pytest.approx(small["contact_radius"], rel=1e-3)
+    big = P.sessile_drop(2e-4, np.deg2rad(150.0))  # puddle: height 2 a sin(theta/2)
+    assert big["height"] == pytest.approx(2 * a * np.sin(np.deg2rad(75.0)), rel=0.01)
+    assert big["volume"] == pytest.approx(2e-4, rel=1e-6)
+
+
+def test_surface_temperature_solves_the_face_balance():
+    H = 0.012
+    pool = P.Pool(9.5e-3, H, P.electrodes(H), lambda t: jnp.full(4, 115.0), n=12, flow=False, top=4.0)
+    T = jnp.asarray(2000.0 + 0 * pool.g["Z"])
+    k = pool.conductivity(T, pool.thermo(pool.enthalpy(T))[1])
+    Ts, arc, loss = pool.surface(T, k, 0.0)
+    c = 0.5 * pool.d[2][-1] / k[..., -1]
+    m = np.asarray(pool.metal[..., -1]) > 0
+    assert np.abs(np.asarray(Ts - T[..., -1] - (arc - loss) * c))[m].max() < 1e-6 * float(jnp.max(Ts))

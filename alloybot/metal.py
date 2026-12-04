@@ -12,19 +12,19 @@ P = {
     "T_liq": (1928.0, 1923.0, 1946.5, "Mills as tabulated in arXiv:2206.04799 [read, secondary]; 1923 K (Boivineau 2006 as adopted by Schmon 2016 [read]); 1943 K (Li et al. 2006 [read])"),
     "rho": (4127.0, 4084.0, 4127.0, "Li, Johnson & Rhim 2006, APL 89, 111913: 4123-0.254(T-1943), +-1% [read]; Schmon 2016 thesis (TU Graz) eq. 5.8: 4955-0.452 T, +-3%, 2046-2592 K, extrapolated to 1928 K [read]"),
     "beta": (6.05e-5, 6.05e-5, 1.11e-4, "Li et al. 2006 near the melting point [read]; 0.452/4084 from Schmon 2016 [read]"),
-    "mu": (4.0e-3, 3.2e-3, 5.7e-3, "Mohr et al. 2020, about 4 mPa s at T_liq [summary]; Wunderlich 2008 4.76 mPa s +-20% [summary]"),
-    "k_liq": (30.0, 29.0, 37.0, "29 arXiv:2206.04799 [read, secondary]; 33.4-34.6 Materials 12, 2052 Table 2 [read, secondary]"),
+    "mu": (4.0e-3, 3.25e-3, 8.0e-3, "Mohr et al. 2020 (ISS-EML, open access full text): 5-8 mPa s at 1700-1850 K undercooled, about 4 mPa s at T_liq by Arrhenius extrapolation [read]; 3.25 mPa s simulation input of arXiv:2207.12259 [read, secondary]"),
+    "k_liq": (30.0, 29.0, 37.0, "29.8 Wiedemann-Franz at 1933 K, Mohr 2020 [read]; 33.3 at 1919 K (Mills, cited by Mohr); 33.4 arXiv:2207.12259 [read, secondary]; 29 arXiv:2206.04799 [read, secondary]"),
     "k_sol": (24.6, 21.0, 28.0, "1.57+1.6e-2 T-1e-6 T^2 (T in C) at 1600 C, Materials 12, 2052 Table 2 [read, secondary]"),
     "k_300": (7.0, 6.6, 7.3, "handbook room-temperature value [assumed, not opened]"),
     "cp_sol": (770.0, 729.0, 826.0, "Cezairliyan, McClure & Taylor 1977, J. Res. NBS 81A, 251, Table 2, 1450-1850 K [read]"),
-    "cp_liq": (830.0, 730.0, 930.0, "730 arXiv:2206.04799, 794 Materials 15, 820 [read, secondary]; literature scatter 18% per Watanabe et al. 2025 abstract [read]"),
-    "latent": (2.9e5, 2.86e5, 3.3e5, "290 kJ/kg arXiv:2206.04799 [read, secondary]; 330 attributed to Boivineau 2006 [summary]"),
-    "sigma_e": (6.3e5, 5.7e5, 6.4e5, "158 uOhm cm liquid, Mohr 2020 [summary]; 174.6 uOhm cm solid at 1850 K, Cezairliyan 1977 [read]"),
-    "gamma": (1.493, 1.485, 1.53, "Mohr et al. 2020, 1.493-1.9e-4 (T-1933) N/m [summary]"),
-    "dgamma_dT": (-1.9e-4, -2.6e-4, -1.4e-4, "Mohr et al. 2020 +-0.5e-4 [summary]; -2.6e-4 arXiv:2206.04799 [read, secondary]"),
+    "cp_liq": (830.0, 730.0, 930.0, "930+-20 undercooled liquid, Mohr 2020 [read]; 830 Mills as cited by Mohr; 831 arXiv:2207.12259 [read, secondary]; 730 arXiv:2206.04799 [read, secondary]"),
+    "latent": (2.9e5, 2.86e5, 3.3e5, "286 kJ/kg arXiv:2207.12259 and Materials 12, 2052 [read, secondary]; 290 arXiv:2206.04799 [read, secondary]; 330 attributed to Boivineau 2006 [summary]"),
+    "sigma_e": (6.3e5, 5.7e5, 6.4e5, "liquid (180.8-1.12e-2 T) uOhm cm, 158+-2 at T_liq, Mohr 2020 [read]; 174.6 uOhm cm solid at 1850 K, Cezairliyan 1977 [read]"),
+    "gamma": (1.493, 1.353, 1.497, "Mohr et al. 2020, (1.493+-0.008)-(1.9+-0.5)e-4 (T-1933 K) N/m, ISS [read]; 1.353 ground EML and 1.497 parabolic flight, Mohr Table 2 [read]"),
+    "dgamma_dT": (-1.9e-4, -2.6e-4, -1.4e-4, "Mohr et al. 2020, -(1.9+-0.5)e-4 N/m/K, five ISS cycles [read]; -2.6e-4 arXiv:2206.04799 [read, secondary]"),
     "emissivity": (0.30, 0.23, 0.40, "0.23 Materials 15, 820 Table 1 [read, secondary]; upper bound [assumed]"),
-    "h_contact": (3.0e3, 3.75e2, 1.0e4, "375 W/m2K mould wall, Materials 15, 820 [read]; 4e3-2.5e4 pressed solid contacts [summary]"),
-    "arc_efficiency": (0.67, 0.60, 0.80, "Nasiri et al. 2014, 0.67+-0.04 DCEN [summary]; mean 0.77, Stenbacka review [summary]"),
+    "h_contact": (3.0e3, 3.75e2, 1.0e4, "1e4-1e5 liquid Cu splat on a cold metal substrate, 1e3-1e4 after solid contact, Wang & Matthys, OSTI 462604 [read, abstract]; 300 VAR Ti ingot bottom, arXiv:cond-mat/0506314 [read]; 140 radiation-only VAR gap, Hosamani thesis 1988 [read]; 375 mould wall, Materials 15, 820 [read]"),
+    "arc_efficiency": (0.67, 0.60, 0.90, "GTA DCEN calorimetry: review mean 0.77+-0.07, range 0.36-0.90, Stenbacka, Soldagem & Inspecao 18 (2013) [read]; 0.80-0.90 to a water-cooled Cu anode, Wilkinson & Milner 1960 [read, abstract]; 0.6 at 100 A, 12 V, Tsai & Eagar 1984 conference paper [read]"),
     "arc_voltage": (13.0, 11.0, 16.0, "13.3 V for a 100 A, 10 mm argon arc (Hsu et al. as quoted in arXiv:2201.05383) [summary]; AlloyBot value unpublished"),
     "sigma_q": (2.5e-3, 1.5e-3, 4.0e-3, "Gaussian anode heat-flux radius; Tsai & Eagar 1985 report it grows with arc length; number [assumed]"),
     "sigma_j": (2.0e-3, 1.2e-3, 3.0e-3, "Gaussian anode current radius [assumed], narrower than sigma_q as in Tsai & Eagar 1985"),
@@ -50,15 +50,16 @@ def al_vapour_pressure(T):
     return 101325.0 * 10.0 ** (VAPOUR["Al"][0] + VAPOUR["Al"][1] / T)
 
 
-def evaporation(T, film=None, p=101325.0, T_gas=3000.0, D0=1.0e-4):
+def evaporation(T, film=None, p=101325.0, T_gas=3000.0, D0=1.0e-4, species=None):
     """Mass flux (kg m^-2 s^-1) per species and total heat flux (W m^-2) leaving a surface at T.
 
     ``film=None``: Hertz-Knudsen, the vacuum bound. ``film`` in metres: diffusion through an argon film of that
     thickness, D = D0 (T_gas/1000 K)^1.75 (1 atm/p) [assumed], capped by the vacuum bound. The latent heat is the
-    Clausius-Clapeyron value ln(10) R |B| / M of the same fit. Works on numpy and jax arrays.
+    Clausius-Clapeyron value ln(10) R |B| / M of the same fit. ``species`` replaces the Ti-6Al-4V table VAPOUR
+    (same layout). Works on numpy and jax arrays.
     """
     flux, heat = {}, 0.0
-    for name, (A, B, mm, act) in VAPOUR.items():
+    for name, (A, B, mm, act) in (VAPOUR if species is None else species).items():
         pv = act * 101325.0 * 10.0 ** (A + B / T)
         hk = pv * (mm / (2 * np.pi * R_GAS * T)) ** 0.5
         if film is not None:

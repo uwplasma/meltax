@@ -7,7 +7,7 @@ incompressible momentum equation with buoyancy, Marangoni stress and the Lorentz
 Advection uses the Koren limiter with SSP-RK3; the solid is held by Darcy damping
 (Voller & Prakash 1987) and an incremental-pressure projection on face velocities.
 """
-from functools import partial
+from functools import lru_cache, partial
 
 import jax
 import jax.numpy as jnp
@@ -28,6 +28,41 @@ def captured_fraction(R, r_foot, sigma, n=400):
     X, Y = np.meshgrid(x, x, indexing="ij")
     w = np.exp(-((X - r_foot) ** 2 + Y**2) / (2 * sigma**2)) / (2 * np.pi * sigma**2)
     return float(w[X**2 + Y**2 <= R**2].sum() * (2 * R / n) ** 2)
+
+
+@lru_cache(maxsize=64)
+def sessile_drop(volume, theta=np.deg2rad(150.0), gamma=None, rho=None, n=400):
+    """Static axisymmetric drop of ``volume`` on a flat plate with contact angle ``theta`` (Young-Laplace).
+
+    In units of the capillary length a = sqrt(gamma/(rho g)), with s the arc length from the apex, phi the slope and
+    z measured down from the apex: x' = cos phi, z' = sin phi, phi' = 2/b + z - sin(phi)/x (Bashforth-Adams).
+    The apex radius b is found from the volume. Returns the contact radius, height, exposed (free) area,
+    the radius r(z) of the horizontal section at height z above the plate, and the profile.
+    """
+    from scipy.integrate import solve_ivp
+    from scipy.optimize import brentq
+
+    gamma, rho = M.V["gamma"] if gamma is None else gamma, M.V["rho"] if rho is None else rho
+    a = np.sqrt(gamma / (rho * M.G))
+
+    def shape(b):
+        rhs = lambda s, y: [np.cos(y[2]), np.sin(y[2]), 2 / b + y[1] - (np.sin(y[2]) / y[0] if y[0] > 1e-12 else 1 / b),
+                            np.pi * y[0] ** 2 * np.sin(y[2]), 2 * np.pi * y[0]]
+        ev = lambda s, y: y[2] - theta
+        ev.terminal = True
+        s0 = 1e-6 * b
+        sol = solve_ivp(rhs, (s0, 50.0), [s0, s0**2 / (2 * b), s0 / b, 0.0, np.pi * s0**2], events=ev, rtol=1e-10, atol=1e-12, dense_output=True, max_step=0.01)
+        return sol
+
+    vol = lambda b: shape(b).y[3, -1] * a**3
+    b = brentq(lambda lb: vol(np.exp(lb)) - volume, np.log(1e-3), np.log(1e12), xtol=1e-12)
+    sol = shape(np.exp(b))
+    x, z = sol.y[0] * a, sol.y[1] * a
+    h = z[-1]
+    order = np.argsort(h - z)
+    r_of_z = interp1d((h - z)[order], x[order], bounds_error=False, fill_value=(x[-1], 0.0))
+    return dict(a=a, apex_radius=np.exp(b) * a, contact_radius=x[-1], height=h, area_free=sol.y[4, -1] * a**2, area_contact=np.pi * x[-1] ** 2,
+                volume=sol.y[3, -1] * a**3, max_radius=x.max(), r_of_z=r_of_z, x=x, z=h - z)
 
 
 def heat_balance(R, H, current, nusselt=np.inf, r_foot=2.5e-3, power=None, film=1e-3, side=True, **over):
@@ -67,12 +102,56 @@ def heat_balance(R, H, current, nusselt=np.inf, r_foot=2.5e-3, power=None, film=
                 P_rad=P_in - q * A - evap(lo) * A, P_evap=evap(lo) * A, P_hearth=q * A, q=q, boils=bool(lo > M.T_BOIL))
 
 
+def drop_balance(volume, power, h_contact, theta=np.deg2rad(150.0), film=1e-3, q_peak=None, a_spot=2.5e-3, n_spots=4, **over):
+    """Steady balance of a sessile-drop button (``sessile_drop``) receiving ``power`` W from the arcs.
+
+    The liquid is taken as well mixed. While a skull exists the liquid sits at the melting point and the hearth
+    takes (T_m - T_w)/(s/k_s + 1/h) over the contact area through a skull of thickness s; the skull volume is the
+    drop below height s. Without a skull the bulk temperature T rises until the hearth, radiation and evaporation
+    from the whole free surface carry ``power``. Under each of ``n_spots`` arcs of radius ``a_spot`` and peak flux
+    ``q_peak`` the surface is hotter than the bulk by the thermocapillary boundary-layer estimate
+    (q/k) sqrt(alpha a/u_M), u_M = sqrt(|gamma_T| q sqrt(alpha nu)/(mu k)); those spots radiate and evaporate at
+    that temperature. ``film`` as in ``metal.evaporation`` (None: no evaporation, 0: vacuum bound).
+    """
+    v = {**M.V, **over}
+    d = sessile_drop(volume, theta, v["gamma"], v["rho"])
+    Ac, Af, H, Tm, Tw = d["area_contact"], d["area_free"], d["height"], 0.5 * (v["T_sol"] + v["T_liq"]), v["T_water"]
+    ks = 0.5 * (v["k_300"] + v["k_sol"])
+    evap = (lambda T: 0.0) if film is None else (lambda T: float(M.evaporation(T, film or None)[1]))
+    dT = 0.0
+    if q_peak:
+        alpha, nu = v["k_liq"] / (v["rho"] * v["cp_liq"]), v["mu"] / v["rho"]
+        uM = np.sqrt(abs(v["dgamma_dT"]) * q_peak * np.sqrt(alpha * nu) / (v["mu"] * v["k_liq"]))
+        dT = q_peak / v["k_liq"] * np.sqrt(alpha * a_spot / uM)
+    As = min(n_spots * np.pi * a_spot**2, Af)
+    flux = lambda T: v["emissivity"] * M.SB * (T**4 - Tw**4) + evap(T)
+    loss = lambda T: flux(T) * (Af - As) + flux(T + dT) * As
+    slab = lambda s: np.pi * float(np.sum(d["r_of_z"](np.linspace(0, s, 400)) ** 2) * s / 400) if s > 0 else 0.0
+    P_free = power - loss(Tm)
+    s = ks * ((Tm - Tw) * Ac / max(P_free, 1e-9) - 1.0 / h_contact)
+    if s >= H:
+        s, T = H, Tm
+    elif s > 0:
+        T = Tm
+    else:
+        lo, hi = Tm, 2e4
+        for _ in range(100):
+            mid = 0.5 * (lo + hi)
+            lo, hi = (mid, hi) if power - loss(mid) - h_contact * Ac * (mid - Tw) > 0 else (lo, mid)
+        s, T = 0.0, lo
+    P_h = power - loss(T) if s < H else Ac * (Tm - Tw) / (H / ks + 1 / h_contact)
+    return dict(melt_fraction=1 - slab(min(s, H)) / volume if s < H else 0.0, skull=s, T_bulk=T, T_peak=T + dT, dT_spot=dT, P_in=power,
+                P_rad=v["emissivity"] * M.SB * ((T**4 - Tw**4) * (Af - As) + ((T + dT) ** 4 - Tw**4) * As), P_evap=evap(T) * (Af - As) + evap(T + dT) * As,
+                P_hearth=P_h, contact_area=Ac, free_area=Af, height=H, contact_radius=d["contact_radius"], boils=bool(T + dT > M.T_BOIL))
+
+
 # ---------------------------------------------------------------- geometry and fields
-def grid(R, H, n=40, margin=1.1, top=1.0, growth=1.3):
+def grid(R, H, n=40, margin=1.1, top=1.0, growth=1.3, ny=None):
     """Box of half-width margin*R and height H with n cells across and cells as cubic as H allows.
 
     ``margin`` below 0.7 puts the whole box inside the cylinder (all cells metal), for slab tests.
     ``top`` > 1 makes the top cell that many times thinner than dx, widths growing downward by ``growth``.
+    ``ny`` cells of the same width in y (default n), for quasi-two-dimensional slabs.
     """
     L = margin * R
     dx = 2 * L / n
@@ -81,15 +160,19 @@ def grid(R, H, n=40, margin=1.1, top=1.0, growth=1.3):
         w.append(w[-1] * growth)
     w = w + [dx] * max(0, round((H - sum(w)) / dx)) if top > 1 else [dx] * max(4, round(H / dx))
     dz = np.array(w[::-1]) * H / sum(w)
-    x, z = -L + (np.arange(n) + 0.5) * dx, np.cumsum(dz) - 0.5 * dz
-    X, Y, Z = np.meshgrid(x, x, z, indexing="ij")
-    return dict(n=(n, n, len(dz)), d=(dx, dx, dz), df=(dx, dx, np.diff(z)), x=x, z=z, X=X, Y=Y, Z=Z, R=R, H=H, metal=X**2 + Y**2 <= R**2)
+    ny = n if ny is None else ny
+    x, y, z = -L + (np.arange(n) + 0.5) * dx, (np.arange(ny) + 0.5 - 0.5 * ny) * dx, np.cumsum(dz) - 0.5 * dz
+    X, Y, Z = np.meshgrid(x, y, z, indexing="ij")
+    return dict(n=(n, ny, len(dz)), d=(dx, dx, dz), df=(dx, dx, np.diff(z)), x=x, z=z, X=X, Y=Y, Z=Z, R=R, H=H, metal=X**2 + Y**2 <= R**2)
 
 
-def electrodes(H, n=4, r_tip=6e-3, tilt=35.0, gap=5e-3, rod=0.1):
-    """Tips ``gap`` above the surface on radius ``r_tip``; the arc continues the rod axis to its foot."""
-    phi = np.pi / 4 + 2 * np.pi * np.arange(n) / n
-    th, r = (np.deg2rad(tilt), r_tip) if n > 1 else (0.0, 0.0)
+def electrodes(H, n=4, r_tip=6e-3, tilt=35.0, gap=5e-3, rod=0.1, phase=45.0, centred=None):
+    """Tips ``gap`` above the surface on radius ``r_tip``; the arc continues the rod axis to its foot.
+
+    ``phase`` is the azimuth of the first electrode in degrees; one electrode is vertical on the axis unless
+    ``centred`` is False."""
+    phi = np.deg2rad(phase) + 2 * np.pi * np.arange(n) / n
+    th, r = (np.deg2rad(tilt), r_tip) if (n > 1 or centred is False) else (0.0, 0.0)
     ax = np.stack([np.sin(th) * np.cos(phi), np.sin(th) * np.sin(phi), np.full(n, np.cos(th))], -1)
     tip = np.stack([r * np.cos(phi), r * np.sin(phi), np.full(n, H + gap)], -1)
     return dict(tip=tip, foot=tip - ax * gap / np.cos(th), top=tip + rod * ax)
@@ -116,10 +199,11 @@ def biot_savart(J, d):
 
 
 def anode_maps(path, g, el):
-    """Arc-model anode maps (x, y, anode_jz, anode_q_*, anode_shear) on the pool top, and what lands on the button.
+    """Arc-model anode maps (x, y, anode_jz, anode_q_*, and optionally anode_shear, anode_pressure) on the pool top.
 
-    Returns the heat flux, the current density split among the electrodes by nearest foot, the shear stress,
-    and the fractions of the arc's anode current and heat that fall inside the button radius.
+    Returns the heat flux (sum of every anode_q_* term), the current density split among the electrodes by nearest
+    foot, the shear stress and the arc pressure (zero when absent), the pressure force on the button, and the
+    fractions of the arc's anode current and heat that fall inside the button radius. Other keys are ignored.
     """
     d = np.load(path)
     xy = np.stack([g["X"][..., 0], g["Y"][..., 0]], -1)
@@ -129,7 +213,10 @@ def anode_maps(path, g, el):
     inside = np.hypot(*np.meshgrid(d["x"], d["y"], indexing="ij")) <= g["R"]
     near = np.argmax(xy @ el["foot"][:, :2].T, -1) if len(el["foot"]) > 1 else np.zeros(xy.shape[:2], int)
     jz = on(d["anode_jz"])
-    return dict(q=on(q), spots=[jz * (near == k) for k in range(len(el["foot"]))], shear=np.stack([on(d["anode_shear"][i]) for i in (0, 1)]),
+    shear = np.stack([on(d["anode_shear"][i]) for i in (0, 1)]) if "anode_shear" in d.files else np.zeros((2, *xy.shape[:2]))
+    pressure = on(d["anode_pressure"]) if "anode_pressure" in d.files else np.zeros(xy.shape[:2])
+    return dict(q=on(q), spots=[jz * (near == k) for k in range(len(el["foot"]))], near=near, shear=shear, pressure=pressure,
+                pressure_force=float((d["anode_pressure"] * dA)[inside].sum()) if "anode_pressure" in d.files else 0.0,
                 current_fraction=float((d["anode_jz"] * dA)[inside].sum() / (d["anode_jz"] * dA).sum()), heat_fraction=float((q * dA)[inside].sum() / (q * dA).sum()),
                 current_total=float((d["anode_jz"] * dA).sum()), heat_total=float((q * dA).sum()))
 
@@ -249,6 +336,18 @@ def ssprk3(euler, s, dt):
     return mix(1 / 3, s, 2 / 3, euler(s2, dt))
 
 
+def rotate_maps(m, k):
+    """Anode maps on a square grid symmetric about the axis, turned clockwise (seen from above) by k quarter turns.
+
+    The current density is re-split among the electrodes by the nearest foot; the shear vector turns with the map.
+    """
+    cw = lambda a: a[::-1, :].T  # value at (x, y) taken from (-y, x)
+    q, jz, sh, pr = m["q"], sum(m["spots"]), m["shear"], m["pressure"]
+    for _ in range(k % 4):
+        q, jz, pr, sh = cw(q), cw(jz), cw(pr), np.stack([cw(sh[1]), -cw(sh[0])])
+    return dict(m, q=q, spots=[jz * (m["near"] == j) for j in range(len(m["spots"]))], shear=sh, pressure=pr)
+
+
 # ---------------------------------------------------------------- the pool
 class Pool:
     """Button of radius R and height H under ``currents(t)`` amperes in the electrodes ``el``.
@@ -257,35 +356,52 @@ class Pool:
     solves conduction and melting only; ``frozen=True`` holds the temperature field. ``maps`` is an arc-model
     file of anode maps that replaces the Gaussian spots and supplies the gas shear. The top and the side wall
     radiate; the top also loses heat by evaporation through an argon film ``film`` thick (None: off, 0: vacuum).
+    ``maps_period`` turns the maps clockwise by a quarter turn every quarter of that period (stepped stirring).
+    ``ny``, ``slip_y`` and ``walls`` set up quasi-two-dimensional side-heated cavities for benchmarks.
     Properties default to :mod:`alloybot.metal`.
     """
 
     def __init__(self, R, H, el, currents, n=40, tau=None, flow=True, D=5e-9, margin=1.1, frozen=False, sweeps=2, top=1.0,
-                 forces=("lorentz", "marangoni", "buoyancy"), maps=None, film=1e-3, **over):
+                 forces=("lorentz", "marangoni", "buoyancy", "shear"), maps=None, film=1e-3, ny=None, slip_y=False, walls=None, maps_period=None, **over):
         v = self.v = {**M.V, **over}
-        g, gu = grid(R, H, n, margin, top), grid(R, H, n, margin)
+        g, gu = grid(R, H, n, margin, top, ny=ny), grid(R, H, n, margin, ny=ny)
+        self.walls, self.slip_y = walls, slip_y
         self.g = g
         self.d, self.df = (g["d"][0], g["d"][1], jnp.asarray(g["d"][2])), (g["df"][0], g["df"][1], jnp.asarray(g["df"][2]))
-        self.metal, self.flow, self.frozen, self.on = jnp.asarray(g["metal"], float), flow, frozen, {k: float(k in forces) for k in ("lorentz", "marangoni", "buoyancy")}
+        self.metal, self.flow, self.frozen, self.on = jnp.asarray(g["metal"], float), flow, frozen, {k: float(k in forces) for k in ("lorentz", "marangoni", "buoyancy", "shear")}
         self.currents, self.tau, self.D, self.sweeps = currents, tau, D, sweeps
-        self.pois = fast_diagonal((np.full(n, g["d"][0]), np.full(n, g["d"][1]), g["d"][2]), ("neumann",) * 3)
+        self.pois = fast_diagonal((np.full(g["n"][0], g["d"][0]), np.full(g["n"][1], g["d"][1]), g["d"][2]), ("neumann",) * 3)
         self.maps = anode_maps(maps, gu, el) if maps else None
+        self.period = maps_period if maps else None
+        phases = [rotate_maps(self.maps, k) for k in range(4 if maps_period else 1)] if maps else [None]
         if maps:  # the arc model's maps carry the amperes and watts: unit "currents"
-            self.currents, self.tau = (lambda t: jnp.ones(len(el["foot"]))), (lambda t, a=jnp.asarray(self.maps["shear"]): a)
-        Jb, Bb = (interp1d(gu["z"], a, axis=-1, fill_value="extrapolate")(g["z"])
-                  for a in em_basis(gu, el, v["sigma_j"], v["sigma_e"], spots=self.maps and self.maps["spots"]))
-        self.Jb, self.Bb = jnp.asarray(Jb), jnp.asarray(Bb)
+            tau_all = jnp.asarray(np.stack([m["shear"] for m in phases]))
+            self.currents, self.tau = (lambda t: jnp.ones(len(el["foot"]))), (lambda t: tau_all[self.phase(t)])
+        Jb, Bb = [], []
+        for m in phases:
+            if "lorentz" in forces or maps:
+                J, B = (interp1d(gu["z"], a, axis=-1, fill_value="extrapolate")(g["z"])
+                        for a in em_basis(gu, el, v["sigma_j"], v["sigma_e"], spots=m and m["spots"]))
+            else:  # no Lorentz force: skip the field solve
+                J = B = np.zeros((len(el["foot"]), 3, *g["n"]))
+            Jb.append(J), Bb.append(B)
+        self.Jb, self.Bb = jnp.asarray(np.stack(Jb)), jnp.asarray(np.stack(Bb))
         X2, Y2 = g["X"][..., 0], g["Y"][..., 0]
         self.qb = jnp.asarray(np.stack([
             v["arc_efficiency"] * v["arc_voltage"] / (2 * np.pi * v["sigma_q"] ** 2)
             * np.exp(-((X2 - f[0]) ** 2 + (Y2 - f[1]) ** 2) / (2 * v["sigma_q"] ** 2)) * g["metal"][..., 0] for f in el["foot"]]))
+        self.qb = self.qb[None]
         if maps:
-            self.qb = jnp.asarray(np.stack([self.maps["q"]] + [0 * self.maps["q"]] * (len(el["foot"]) - 1)))
+            self.qb = jnp.asarray(np.stack([np.stack([m["q"]] + [0 * m["q"]] * (len(el["foot"]) - 1)) for m in phases]))
         m, self.film = g["metal"], film
         edge = sum(m & ~np.roll(m, sh, ax) for ax in (0, 1) for sh in (1, -1))  # exposed side faces per cell
         self.side = jnp.asarray(edge * (np.pi / 4) / g["d"][0])  # area per volume; pi/4 undoes the staircase
         self.hs = v["cp_sol"] * v["T_sol"]
         self.hl = self.hs + v["latent"] + 0.5 * (v["cp_sol"] + v["cp_liq"]) * (v["T_liq"] - v["T_sol"])
+
+    def phase(self, t):
+        """Index of the quarter turn of the anode maps at time t (0 when they do not turn)."""
+        return 0 if not self.period else (jnp.floor(4 * t / self.period).astype(int) % 4)
 
     def thermo(self, h):
         """Temperature and liquid fraction from the specific enthalpy."""
@@ -304,19 +420,21 @@ class Pool:
         uf = (jnp.zeros((n[0] + 1, n[1], n[2])), jnp.zeros((n[0], n[1] + 1, n[2])), jnp.zeros((n[0], n[1], n[2] + 1)))
         return dict(U=jnp.zeros((3, *n)), uf=uf, p=z, h=self.enthalpy(T0 + z), c=z, t=jnp.zeros(()))
 
-    def force(self, T, f, t):
-        """Lorentz, buoyancy and surface-stress force density, N/m^3, and its three parts' maxima."""
+    def force(self, T, f, t, par=None):
+        """Lorentz, buoyancy and surface-stress force density, N/m^3, and its parts: Lorentz, buoyancy, Marangoni and gas
+        shear (the last two as force densities on the top cells)."""
         v, (dx, dy, dz), on = self.v, (self.d[0], self.d[1], self.d[2][-1]), self.on
-        I = self.currents(t)
-        lor = on["lorentz"] * jnp.cross(jnp.tensordot(I, self.Jb, 1), jnp.tensordot(I, self.Bb, 1), axis=0)
-        buo = on["buoyancy"] * v["rho"] * M.G * v["beta"] * (T - v["T_liq"]) * f
-        Ts, gT = T[..., -1], on["marangoni"] * v["dgamma_dT"]
-        sx, sy = gT * jnp.gradient(Ts, dx, axis=0), gT * jnp.gradient(Ts, dy, axis=1)
-        if self.tau is not None:
-            sx, sy = sx + self.tau(t)[0], sy + self.tau(t)[1]
+        I = self.currents(t) * (1.0 if par is None else par["current"])
+        ph = self.phase(t)
+        lor = on["lorentz"] * jnp.cross(jnp.tensordot(I, self.Jb[ph], 1), jnp.tensordot(I, self.Bb[ph], 1), axis=0)
+        buo = on["buoyancy"] * v["rho"] * v.get("gravity", M.G) * v["beta"] * (T - v["T_liq"]) * f
+        Ts, gT = self.surface(T, self.conductivity(T, f), t, par=par)[0], on["marangoni"] * v["dgamma_dT"] * (1.0 if par is None else par["dgamma_dT"])
+        mar = jnp.stack([gT * jnp.gradient(Ts, dx, axis=0), gT * jnp.gradient(Ts, dy, axis=1)])
+        gas = self.tau(t) * on.get("shear", 1.0) if self.tau is not None else 0 * mar
         fl = f[..., -1] * jnp.roll(f[..., -1], 1, 0) * jnp.roll(f[..., -1], -1, 0) * jnp.roll(f[..., -1], 1, 1) * jnp.roll(f[..., -1], -1, 1)
-        F = lor.at[2].add(buo).at[0, :, :, -1].add(sx * fl / dz).at[1, :, :, -1].add(sy * fl / dz)
-        return F, (lor * f, buo, jnp.stack([sx, sy]) * fl / dz)
+        sx, sy = (mar + gas) * fl / dz
+        F = lor.at[2].add(buo).at[0, :, :, -1].add(sx).at[1, :, :, -1].add(sy)
+        return F, (lor * f, buo, mar * fl / dz, gas * fl / dz)
 
     def damping(self, f, dt):
         """Implicit Darcy factor: 1 in the liquid, 0 in the solid and outside the button."""
@@ -327,14 +445,32 @@ class Pool:
         ks = v["k_300"] + (v["k_sol"] - v["k_300"]) * jnp.clip((T - 300) / (v["T_sol"] - 300), 0, 1)
         return jnp.where(self.metal > 0, ks + f * (v["k_liq"] - ks), 0.0)
 
-    def fluxes(self, T, k, t):
+    def loss(self, Ts):
+        """Radiation plus evaporation from a surface at Ts, W/m^2."""
+        v = self.v
+        out = v["emissivity"] * M.SB * (Ts**4 - v["T_water"] ** 4)
+        return out if self.film is None else out + M.evaporation(Ts, self.film or None, species=v.get("vapour"))[1]
+
+    def surface(self, T, k, t, newton=4, par=None):
+        """Temperature on the top face, the arc flux and the loss there.
+
+        The face lies half a cell above the top cell centre: Ts = T_top + (q_arc - loss(Ts)) dz/(2 k), solved by
+        Newton from the loss-free value (the residual is convex and increasing, so the iteration falls monotonically).
+        """
+        arc = jnp.tensordot(self.currents(t), self.qb[self.phase(t)], 1) * (1.0 if par is None else par["current"] * par["arc_efficiency"])
+        c = 0.5 * self.d[2][-1] / jnp.maximum(k[..., -1], 1e-9)
+        Ts = T[..., -1] + arc * c
+        for _ in range(newton):
+            L, dL = jax.jvp(self.loss, (Ts,), (jnp.ones_like(Ts),))
+            Ts = Ts - (Ts - T[..., -1] - (arc - L) * c) / (1 + dL * c)
+        Ts = jnp.where(self.metal[..., -1] > 0, Ts, T[..., -1])
+        return Ts, arc, self.loss(Ts) * self.metal[..., -1]
+
+    def fluxes(self, T, k, t, par=None):
         """Arc heating, radiation plus evaporation, and hearth loss, W/m^2, on the top and base faces."""
         v = self.v
-        arc = jnp.tensordot(self.currents(t), self.qb, 1)
-        rad = v["emissivity"] * M.SB * (T[..., -1] ** 4 - v["T_water"] ** 4) * self.metal[..., -1]
-        if self.film is not None:
-            rad = rad + M.evaporation(T[..., -1], self.film or None)[1] * self.metal[..., -1]
-        base = (T[..., 0] - v["T_water"]) / (1 / v["h_contact"] + 0.5 * self.d[2][0] / jnp.maximum(k[..., 0], 1e-9)) * self.metal[..., 0]
+        _, arc, rad = self.surface(T, k, t, par=par)
+        base = (T[..., 0] - v["T_water"]) / (1 / (v["h_contact"] * (1.0 if par is None else par["h_contact"])) + 0.5 * self.d[2][0] / jnp.maximum(k[..., 0], 1e-9)) * self.metal[..., 0]
         return arc, rad, base
 
     def euler(self, s, dt):
@@ -342,13 +478,18 @@ class Pool:
         rho, nu = v["rho"], v["mu"] / v["rho"]
         T, f = self.thermo(s["h"])
         k = self.conductivity(T, f)
-        arc, rad, base = self.fluxes(T, k, s["t"])
+        par = s.get("par")
+        arc, rad, base = self.fluxes(T, k, s["t"], par)
         q = diffuse(T, k, d, df).at[..., -1].add((arc - rad) / d[2][-1]).at[..., 0].add(-base / d[2][0])
+        if self.walls is not None:  # walls x = -L, +L held at the given temperatures (side-heated cavity)
+            q = q.at[0].add(k[0] * (self.walls[0] - T[0]) / (0.5 * d[0] ** 2)).at[-1].add(k[-1] * (self.walls[1] - T[-1]) / (0.5 * d[0] ** 2))
         q = q - self.side * v["emissivity"] * M.SB * (T**4 - v["T_water"] ** 4)
         U, uf, p = s["U"], s["uf"], s["p"]
         if self.flow:
-            F, _ = self.force(T, f, s["t"])
+            F, _ = self.force(T, f, s["t"], par)
             bcs = [((-1.0, -1.0),) * 2 + ((-1.0, 1.0),)] * 2 + [((-1.0, -1.0),) * 3]
+            if self.slip_y:  # free-slip, impermeable walls at the two y faces
+                bcs = [tuple((1.0, 1.0) if (ax == 1 and i != 1) else b for ax, b in enumerate(bcs[i])) for i in range(3)]
             Us = jnp.stack([U[i] + dt * (-advect(U[i], uf, d) + nu * laplacian(U[i], bcs[i], d, df) + (F[i] - _cavg(_fgrad(p, i, df[i]), i)) / rho) for i in range(3)])
             damp = self.damping(f, dt)
             gate = [_fmin(damp, i) for i in range(3)]
@@ -365,26 +506,42 @@ class Pool:
             uf2 = uf
         h = s["h"] if self.frozen else s["h"] + dt * (-advect(s["h"], uf, d) + q / rho)
         c = s["c"] + dt * (-advect(s["c"], uf, d) + diffuse(s["c"], self.D * f, d, df))
-        return dict(U=U, uf=uf2, p=p, h=h, c=c, t=s["t"] + dt)
+        out = dict(U=U, uf=uf2, p=p, h=h, c=c, t=s["t"] + dt)
+        return out if par is None else dict(out, par=par)
 
     @partial(jax.jit, static_argnums=(0, 3))
     def advance(self, s, dt, steps):
         return jax.lax.fori_loop(0, steps, lambda i, x: ssprk3(self.euler, x, dt), s)
 
+    @partial(jax.jit, static_argnums=(0, 2))
+    def march(self, s, steps, end):
+        """``steps`` SSP-RK3 steps, each with the step ``timestep`` allows for the current state, stopping at ``end``."""
+        def step(i, x):
+            dt = jnp.minimum(self.dt_scale * self._dt(x), end - x["t"])
+            return jax.lax.cond(dt > 1e-15, lambda y: ssprk3(self.euler, y, dt), lambda y: y, x)
+        return jax.lax.fori_loop(0, steps, step, s)
+
+    dt_scale = 1.0  # multiplies every step chosen by ``timestep`` (edge-case checks halve and double it)
+
+    def _dt(self, s, cfl=0.3):
+        v, dm = self.v, min(float(np.min(np.asarray(x))) for x in self.d)
+        T, f = self.thermo(s["h"])
+        a = jnp.max(jnp.abs(self.force(T, f, s["t"])[0]) * (f > 0) / jnp.stack([jnp.asarray(x) + 0 * T for x in self.d])) / v["rho"] + 1e-9
+        rate = sum(jnp.max(jnp.abs(s["U"][i]) / self.d[i]) for i in range(3)) + 1e-6
+        return jnp.minimum(jnp.minimum(cfl / rate, jnp.sqrt(cfl / a)), min(0.1 * dm**2 * v["rho"] * v["cp_liq"] / v["k_liq"], 0.1 * dm**2 * v["rho"] / v["mu"]))
+
     def timestep(self, s, cfl=0.3):
         """Step allowed by advection, by the acceleration from rest, and by explicit diffusion."""
-        v, dm = self.v, [float(jnp.min(jnp.asarray(x))) for x in self.d]
-        T, f = self.thermo(s["h"])
-        a = float(jnp.max(jnp.abs(self.force(T, f, s["t"])[0]) * (f > 0) / jnp.stack([jnp.asarray(x) + 0 * T for x in self.d]))) / v["rho"] + 1e-9
-        rate = sum(float(jnp.max(jnp.abs(s["U"][i]) / self.d[i])) for i in range(3)) + 1e-6
-        return min(cfl / rate, np.sqrt(cfl / a), 0.1 * min(dm) ** 2 * v["rho"] * v["cp_liq"] / v["k_liq"], 0.1 * min(dm) ** 2 * v["rho"] / v["mu"])
+        return float(self._dt(s, cfl))
 
     def run(self, s, time, chunk=200, log=None):
-        """Advance by ``time`` seconds in chunks of fixed step, re-evaluating the step between chunks."""
+        """Advance by ``time`` seconds in chunks of ``chunk`` steps, each step sized for the current state."""
         end = float(s["t"]) + time
         while float(s["t"]) < end - 1e-12:
-            dt = self.timestep(s)
-            s = self.advance(s, dt, min(chunk, max(1, int(np.ceil((end - float(s["t"])) / dt)))))
+            left = int(np.ceil((end - float(s["t"])) / (self.dt_scale * self.timestep(s)))) + 1
+            s = self.march(s, min(chunk, max(1, left)), end)
+            if not np.isfinite(float(jnp.sum(s["h"]))):
+                raise FloatingPointError(f"non-finite state at t = {float(s['t'])}")
             if log is not None:
                 log.append(self.diagnose(s))
         return s
@@ -396,11 +553,12 @@ class Pool:
         cm = jnp.sum(s["c"] * liq) / jnp.maximum(jnp.sum(liq), 1)
         leak = max(float(jnp.max(jnp.abs(s["uf"][i]) * (_fmin(f, i) < 1e-6))) for i in range(3))
         P = [float(x.sum() * self.d[0] * self.d[1]) for x in self.fluxes(T, self.conductivity(T, f), s["t"])]
+        Ts = self.surface(T, self.conductivity(T, f), s["t"])[0]
         dV = self.d[0] * self.d[1] * self.d[2]
         P_side = float((self.side * self.v["emissivity"] * M.SB * (T**4 - self.v["T_water"] ** 4) * dV).sum())
         return dict(t=float(s["t"]), P_arc=P[0], P_rad=P[1], P_hearth=P[2], P_side=P_side, H_total=float((s["h"] * self.metal * dV).sum() * self.v["rho"]),
                     melt_fraction=float((f * dV).sum() / (self.metal * dV).sum()), u_surface=float(jnp.max(speed[..., -1] * liq[..., -1])), T_max=float(jnp.max(jnp.where(m, T, 0))),
-                    T_surf_mean=float((T[..., -1] * self.metal[..., -1]).sum() / self.metal[..., -1].sum()),
+                    T_surf_mean=float((Ts * self.metal[..., -1]).sum() / self.metal[..., -1].sum()), T_surf_max=float(jnp.max(jnp.where(self.metal[..., -1] > 0, Ts, 0))),
                     u_max=float(jnp.max(speed * liq)), u_rms=float(jnp.sqrt(jnp.sum(speed**2 * liq) / jnp.maximum(jnp.sum(liq), 1))),
                     cov=float(jnp.sqrt(jnp.sum((s["c"] - cm) ** 2 * liq) / jnp.maximum(jnp.sum(liq), 1)) / jnp.maximum(cm, 1e-30)),
                     skull_mean=float(((1 - f) * self.metal * self.d[2]).sum() / self.metal[..., 0].sum()), leak=leak,
