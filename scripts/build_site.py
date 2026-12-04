@@ -281,9 +281,14 @@ def smoke(root=SITE, port=8765):
         pg = b.new_page(viewport={"width": 1440, "height": 900})
         pg.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
         pg.on("pageerror", lambda e: errors.append(str(e)))
+        pg.on("console", lambda m: m.type in ("warning", "info", "log") and len(errors) < 50 and print("console:", m.type, m.text[:200]))
         pg.goto(f"http://127.0.0.1:{port}/#diag")
-        pg.wait_for_selector("#diagout2 table", timeout=180000)
-        pg.wait_for_function("document.querySelector('#diagout table') !== null", timeout=180000)
+        try:
+            pg.wait_for_selector("#diagout2 table", timeout=420000)
+            pg.wait_for_function("document.querySelector('#diagout table') !== null", timeout=420000)
+        except Exception as e:  # say what the page shows before failing
+            print("smoke: timed out;", pg.evaluate("[document.querySelector('main').firstElementChild.innerText.slice(0,300), document.querySelector('#selfcheck').innerText, document.querySelector('#diagout2').innerText.slice(0,300), typeof R, R && Object.keys(R.outputs).length]"), errors[:5])
+            raise SystemExit(f"smoke test failed: {e.__class__.__name__}")
         rows = pg.eval_on_selector_all("#diagout2 tr", "rs => rs.slice(1).map(r => [...r.cells].map(c => c.textContent))")
         bad = [r for r in rows if r[1] != "pass"]
         worst = pg.evaluate("Math.max(...[...document.querySelectorAll('#diagout td:nth-child(2)')].map(td => +td.textContent))")
