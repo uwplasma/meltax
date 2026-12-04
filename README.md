@@ -11,10 +11,13 @@ debugged; the melt model passes its exact tests and the tin benchmark, fails the
 with the three AlloyBot observations in 1-D; a reduced model ranks the measurements that would pin it down. A
 one-screen summary is in [results/STATUS.md](results/STATUS.md).
 
-<!-- PENDING: movie embed. When docs/media/alloybot_twin_720p.mp4 and its poster are on main, replace this comment and the line below with:
 [![AlloyBot furnace model, presentation movie](docs/media/alloybot_twin_poster.png)](docs/media/alloybot_twin_720p.mp4)
--->
-Presentation movie: being produced.
+
+Presentation movie, first cut (86 s; [720p](docs/media/alloybot_twin_720p.mp4), [1080p](docs/media/alloybot_twin_1080p.mp4)).
+Every simulated panel is tagged preliminary. The arc panels show fields from before the arc stability fix
+(e5d964f) that had not converged, including the lopsided anode footprint; a second cut from the time-accurate
+runs is being rendered. How each segment is produced: [docs/media/README.md](docs/media/README.md).
+<!-- PENDING: replace by cut 2 when rendered -->
 
 - Web app: <https://rogeriojorge.github.io/alloybot-arc-confinement/> (reduced model in the browser, operating map,
   measurement ranking, precomputed 3-D runs); a local version with coarse 3-D runs is in [docs/web.md](docs/web.md).
