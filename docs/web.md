@@ -154,3 +154,52 @@ coloured by the reduced-model temperature, the cut-away showing liquid and skull
 2.35.2 and KaTeX 0.16.11 from cdn.jsdelivr.net; without them the numbers still work and the
 plots show a notice. The local server (`python -m alloybot.web`) serves the same page and adds a "Run these inputs here"
 button for tier 2.
+
+## Maintaining the site
+
+**Files.** `alloybot/web.html` (the page: markup, styles, the three.js scene, all panels), `alloybot/web.js` (the model in
+the browser: closed forms and the port of `design.predict`), `alloybot/web.py` (the same model in Python, the local
+server and the API), `scripts/build_site.py` (build, library, smoke test), `tests/test_web.py`, `site/` (build output).
+
+**Build modes** (`python scripts/build_site.py ...`):
+
+| command | does | needs |
+|---|---|---|
+| (none) | full build: argon and drop tables, design constants, reference cases, status, extras, privacy check | numpy, scipy, jax, solvax (about 2 min) |
+| `light` | page, status and labels only; refuses to run if the model files changed since the tables were computed | numpy, scipy, jax |
+| `smoke` | opens `site/` in Chromium: no console errors, the 8 diagnostics pass, self-check below 1e-3 | playwright (`SMOKE_CHANNEL=chrome` uses a local Chrome) |
+| `library-run DIR` | the coarse 3-D runs of `LIBRARY`, one at a time, retrying runs that stop early at half the step | the pool model, hours per run |
+| `library-pack DIR...` | quantises the runs that completed into `site/data/library/` | numpy |
+
+**Data sources, read at build time.** `results/STATUS.md` (banner), `results/design/posterior.json` (posterior
+percentiles: nominal unknowns, interval ranges, the members for "Enter my measurement" and "Plan a melt"),
+`results/design/model_error.json` (the model's own error on the cards), `results/design/{measurements,optimise,
+predictions}.md` (ranking and recommendations, parsed by `design_extras`; adjust the regular expressions there if the
+wording changes), `results/{arc,pool,design}/README.md` and `validation.md` (validation tab, private lines filtered),
+`docs/media/alloybot_twin_{720p.mp4,poster.png}` (Overview film, copied to `site/media`, not committed there).
+
+**When `alloybot/design.py` changes.** The browser port must follow line by line: `column` (residual, losses, contact
+and spot lagging, time grid), `summarize` (every output key) and `predict` (arc fit, capture, Lorentz) in
+`alloybot/web.js`; new constants go into `design_constants()` in `build_site.py`; new unknowns into `UNKNOWN` in
+`web.py` (they appear in the panel, the intervals and the posterior members automatically); new outputs into `OUTPUTS`
+and, if they reach the card logic, `reduced` in both languages. Then run the full build and
+`pytest tests/test_web.py`: `test_browser_design_equals_python` compares the port with Python at random points of the
+whole prior (states where Python's Newton does not converge, the button boiling away, are skipped), and
+`test_browser_instant_equals_python` the full interval computation. Keep `smoke` passing.
+
+**The 3-D library.** Copy the code to the workstation, run `library-run lib` there (one run at a time, shared machine),
+rsync `lib/*/result.{json,npz}` back and run `library-pack`; only runs that completed are shipped and the page says how
+many of the planned ones exist.
+
+**Arc fields.** Not shown yet. When the production arc runs are in `results/arc/` (not `superseded/`), `web.cases()`
+lists them for the local server; the public page needs a packer like `library_pack` for the anode maps and an
+isosurface view in the scene in place of the schematic cones.
+
+**Deploy.** Push to main: `.github/workflows/pages.yml` runs the full build, the smoke test and the Pages upload; a
+failing smoke test stops the deploy. Asset URLs carry the build id, so visitors never mix an old page with new data.
+
+**Known gaps.** The time to full melt still takes `design.summarize`'s definition (first crossing of 0.965); the
+posterior members are independent draws from the marginals (correlations not kept); "Plan a melt" uses the panel's
+currents and geometry and only Ti-6Al-4V; the stepping period and rod diameter do not enter the reduced models; Al and
+Ti losses are shown greyed; arc fields and the 3-D library are pending; there is no static drawing of the scene when
+WebGL is missing.

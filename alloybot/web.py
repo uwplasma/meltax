@@ -60,7 +60,9 @@ def _prior(k, label, unit):
     from . import design as Dm
 
     lo, hi, _, src = Dm.PRIOR[k]
-    return (float(Dm.NOMINAL[k]), lo, hi, label, unit, src)
+    f = RESULTS / "design" / "posterior.json"  # nominal = posterior median, as in design.NOMINAL for the constrained inputs
+    q = json.loads(f.read_text())["params"].get(k) if f.exists() else None
+    return (float(q["p50"] if q else Dm.NOMINAL[k]), lo, hi, label, unit, src)
 
 
 UNKNOWN = {

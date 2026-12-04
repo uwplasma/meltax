@@ -222,7 +222,7 @@ function readHash(){const h=new URLSearchParams(location.hash.slice(1));if(h.has
 function setPost(on,quiet){const was=POST;POST=on;$("post").setAttribute("aria-pressed",on);$("prior").setAttribute("aria-pressed",!on);const po=M.posterior;
   if(!quiet)changed()}
 function hDefault(){return M.params.h_contact.default}
-function writeHash(){const h=new URLSearchParams();for(const k in M.params)if(P[k]!==(k==="h_contact"?hDefault():M.params[k].default))h.set(k,+P[k].toPrecision(6));for(const k in U)if(U[k]!==(k==="film"&&POST&&M.posterior?M.posterior.film_mm[1]*1e-3:M.unknown[k].nominal))h.set("u."+k,+U[k].toPrecision(6));
+function writeHash(){const h=new URLSearchParams();for(const k in M.params)if(P[k]!==(k==="h_contact"?hDefault():M.params[k].default))h.set(k,+P[k].toPrecision(6));for(const k in U)if(U[k]!==M.unknown[k].nominal)h.set("u."+k,+U[k].toPrecision(6));
   if(!POST)h.set("prior","1");if(!$("diag").hidden)h.set("diag","");history.replaceState(null,"",h.toString()?"#"+h.toString().replace("diag=","diag"):location.pathname+location.search)}
 function defaults(){for(const k in M.params)P[k]=M.params[k].default;P.alloy=Object.keys(M.alloys)[0];for(const k in M.unknown)U[k]=M.unknown[k].nominal}
 // ------------------------------------------------------------ inputs
