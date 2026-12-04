@@ -55,34 +55,34 @@ def al_vapour_pressure(T):
 def evaporation(T, film=None, p=101325.0, T_gas=3000.0, D0=1.0e-4, species=None, stefan=True):
     """Mass flux (kg m^-2 s^-1) per species and total heat flux (W m^-2) leaving a surface at T.
 
-    ``film=None``: Hertz-Knudsen, the vacuum bound. ``film`` in metres: transport through an argon film of that
-    thickness, D = D0 (T_gas/1000 K)^1.75 (1 atm/p) [assumed], in series with the Hertz-Knudsen rate. With
-    ``stefan`` the film carries the Stefan flow of the vapour, total molar flux (p D/(R T_gas film)) ln(p/(p - p_s))
-    with p_s the summed partial pressures at the surface (argon at the far side of the film), shared among species
-    in proportion to their partial pressures; it diverges as p_s -> p, so above the boiling point only the
-    Hertz-Knudsen rate limits. ``stefan=False`` is the dilute (Fick) law, flux_i = D M_i p_i/(R T_gas film); the two
-    agree when p_s << p. The latent heat is the Clausius-Clapeyron value ln(10) R |B| / M of the same fit.
-    ``species`` replaces the Ti-6Al-4V table VAPOUR (same layout). Works on numpy and jax arrays.
+    ``film=None``: Hertz-Knudsen, the vacuum bound, p_i sqrt(M_i/(2 pi R T)). ``film`` in metres: transport through an
+    argon film of that thickness, D = D0 (T_gas/1000 K)^1.75 (1 atm/p) [assumed], in series with Hertz-Knudsen:
+    flux_i = p_i / (sqrt(2 pi R T/M_i) + 1/(g M_i phi)), g = D/(R T_gas film). With ``stefan`` the film carries the
+    Stefan flow of the vapour, phi(x) = -ln(1 - x)/x with x = p_s/p the summed partial pressure; phi -> 1 is the dilute
+    (Fick) law, phi diverges as p_s -> p and above the boiling point only Hertz-Knudsen limits. Written so that value and
+    derivative stay finite and smooth at every temperature (no ratios of tiny numbers). The latent heat is the
+    Clausius-Clapeyron value ln(10) R |B| / M of the same fit. ``species`` replaces the Ti-6Al-4V table VAPOUR (same layout).
     """
     import jax.numpy as jnp
 
     table = VAPOUR if species is None else species
     pv = {name: act * 101325.0 * 10.0 ** (A + B / T) for name, (A, B, mm, act) in table.items()}
-    hk = {name: pv[name] * (table[name][2] / (2 * np.pi * R_GAS * T)) ** 0.5 for name in table}
-    if film is not None:
-        g = D0 * (T_gas / 1000.0) ** 1.75 * 101325.0 / p / (R_GAS * T_gas * film)  # D/(R T film), mol per (m2 s Pa)
-        ps = sum(pv.values())
+    kin = {name: jnp.sqrt(2 * np.pi * R_GAS * T / table[name][2]) for name in table}  # p_i / Hertz-Knudsen flux
+    if film is None:
+        res = {name: 0.0 for name in table}
+    else:
+        g = D0 * (T_gas / 1000.0) ** 1.75 * 101325.0 / p / (R_GAS * T_gas * film)
         if stefan:
-            x = jnp.clip(ps / p, 0.0, 1.0 - 1e-12)
-            total = g * p * jnp.where(x < 1e-6, x + 0.5 * x**2, -jnp.log1p(-x))  # mol/m2/s; the series avoids round-off
-            # inverse film conductance per species; zero at and above boiling (no film limit). Every branch stays finite
-            # so that derivatives through jnp.where are not poisoned by inf/inf.
-            inv = {name: jnp.where(ps >= p, 0.0, ps / (total * pv[name] * table[name][2] + 1e-300)) for name in table}
+            x = sum(pv.values()) / p
+            below = x < 1.0 - 1e-9
+            xs = jnp.where(below, x, 0.5)  # keeps the unused branch finite
+            phi = jnp.where(xs < 1e-4, 1.0 + xs / 2 + xs**2 / 3, -jnp.log1p(-xs) / jnp.where(xs < 1e-4, 1.0, xs))
+            res = {name: jnp.where(below, 1.0 / (g * table[name][2] * phi), 0.0) for name in table}
         else:
-            inv = {name: 1.0 / (g * pv[name] * table[name][2] + 1e-300) for name in table}
-        hk = {name: hk[name] / (1.0 + hk[name] * inv[name]) for name in table}
-    heat = sum(hk[name] * np.log(10.0) * R_GAS * abs(table[name][1]) / table[name][2] for name in table)
-    return hk, heat
+            res = {name: 1.0 / (g * table[name][2]) for name in table}
+    flux = {name: pv[name] / (kin[name] + res[name]) for name in table}
+    heat = sum(flux[name] * np.log(10.0) * R_GAS * abs(table[name][1]) / table[name][2] for name in table)
+    return flux, heat
 
 
 def boiling_point(p=101325.0, species=None):

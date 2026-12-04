@@ -305,9 +305,10 @@ def advect(q, uf, d):
         u = jnp.moveaxis(uf[ax], ax, 0)
         qm2, qm1, q0, q1 = qp[:-3], qp[1:-2], qp[2:-1], qp[3:]
 
-        def face(c, a, b):  # c + phi(r)/2 (c - upwind), r = b/a
-            r = b / jnp.where(jnp.abs(a) > 1e-300, a, 1e-300)
-            return c + 0.5 * jnp.clip(jnp.minimum(2 * r, (1 + 2 * r) / 3), 0.0, 2.0) * a
+        def face(c, a, b):  # c + phi(r)/2 (c - upwind), r = b/a; where a = 0 the correction vanishes (finite derivatives)
+            nz = a != 0
+            r = b / jnp.where(nz, a, 1.0)
+            return c + 0.5 * jnp.where(nz, jnp.clip(jnp.minimum(2 * r, (1 + 2 * r) / 3), 0.0, 2.0), 0.0) * a
 
         F = u * jnp.where(u > 0, face(qm1, qm1 - qm2, q0 - qm1), face(q0, q0 - q1, qm1 - q0))
         out = out + jnp.moveaxis(jnp.diff(F, axis=0), 0, ax) / d[ax]
@@ -319,7 +320,8 @@ def diffuse(q, k, d, df):
     out = 0.0
     for ax in range(3):
         lo, hi = (lambda a: jnp.take(a, jnp.arange(a.shape[ax] - 1), axis=ax)), (lambda a: jnp.take(a, jnp.arange(1, a.shape[ax]), axis=ax))
-        kf = 2 * lo(k) * hi(k) / (lo(k) + hi(k) + 1e-300)
+        sk = lo(k) + hi(k)
+        kf = jnp.where(sk > 0, 2 * lo(k) * hi(k) / jnp.where(sk > 0, sk, 1.0), 0.0)  # harmonic mean; finite derivatives at k = 0
         F = kf * (hi(q) - lo(q)) / df[ax]
         z = 0 * _take(F, 0, ax)
         out = out + jnp.diff(jnp.concatenate([z, F, z], ax), axis=ax) / d[ax]
@@ -551,10 +553,10 @@ class Pool:
         return jax.lax.fori_loop(0, steps, lambda i, x: ssprk3(self.euler, x, dt), s)
 
     @partial(jax.jit, static_argnums=(0, 2))
-    def march(self, s, steps, end):
+    def march(self, s, steps, end, scale=1.0):
         """``steps`` SSP-RK3 steps, each with the step ``timestep`` allows for the current state, stopping at ``end``."""
         def step(i, x):
-            dn, rem = self.dt_scale * self._dt(x), end - x["t"]
+            dn, rem = scale * self._dt(x), end - x["t"]  # ``scale`` is traced: halving it on a retry really halves the step
             # land on ``end`` without a sliver step: the incremental pressure scales as 1/dt and a tiny last step poisons it
             dt = jnp.where(rem <= dn, rem, jnp.where(rem < 2 * dn, 0.5 * rem, dn))
             return jax.lax.cond(dt > 1e-15, lambda y: ssprk3(self.euler, y, dt), lambda y: y, x)
@@ -580,7 +582,7 @@ class Pool:
         end, scale0 = float(s["t"]) + time, self.dt_scale
         while float(s["t"]) < end - 1e-12:
             left = int(np.ceil((end - float(s["t"])) / (self.dt_scale * self.timestep(s)))) + 1
-            new = self.march(s, min(chunk, max(1, left)), end)
+            new = self.march(s, min(chunk, max(1, left)), end, self.dt_scale)
             floor = min(0.0, self.v["T_water"] - 500.0)  # no physical run gets below 0 K; slab tests use shifted scales
             bad = not np.isfinite(float(jnp.sum(new["h"])) + float(jnp.sum(new["U"]))) or float(jnp.min(jnp.where(self.metal > 0, self.thermo(new["h"])[0], 1e30))) < floor
             if bad:

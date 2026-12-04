@@ -172,3 +172,15 @@ def test_four_gaussian_arcs_stay_finite_and_bounded_past_ten_seconds():
     T = np.asarray(pool.thermo(s["h"])[0])[np.asarray(pool.metal) > 0]
     assert np.isfinite(T).all() and T.min() > 250.0 and T.max() < M.T_BOIL + 500.0
     assert pool.diagnose(s)["melt_fraction"] > 0.5
+
+
+def test_evaporation_derivatives_are_finite_from_room_temperature_to_above_boiling():
+    import jax
+
+    T = jnp.linspace(300.0, 4000.0, 371)
+    for film in (None, 1e-3):
+        for k in ("Al", "Ti"):
+            f = lambda x: M.evaporation(x, film)[0][k]
+            assert np.isfinite(np.asarray(jax.vmap(jax.jacfwd(f))(T))).all()
+            assert np.isfinite(np.asarray(jax.vmap(jax.grad(f))(T))).all()
+        assert np.isfinite(np.asarray(jax.vmap(jax.grad(lambda x: M.evaporation(x, film)[1]))(T))).all()
