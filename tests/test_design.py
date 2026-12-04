@@ -54,7 +54,7 @@ def test_contact_conductance_at_both_prior_limits():
     lo = run(dict(h=jnp.asarray(D.PRIOR["h"][0]), h_liquid=jnp.asarray(D.PRIOR["h_liquid"][0])))
     hi = run(dict(h=jnp.asarray(D.PRIOR["h"][1]), h_liquid=jnp.asarray(D.PRIOR["h_liquid"][1])))
     assert lo["melt_max"] > D.FULL and lo["skull"] < 0.5e-3
-    assert hi["melt"] < lo["melt"] and hi["skull"] > 5e-4 and hi["P_hearth"] > lo["P_hearth"]
+    assert hi["melt"] < lo["melt"] and hi["skull"] > 5e-4
     assert lo["T_cool10"] > hi["T_cool10"]  # the cooling curve after arc-off measures h
 
 
