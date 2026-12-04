@@ -62,6 +62,11 @@ CASES = {
     # from the 11 kK isotherm at 5.2 mm to 1000 K at 15 mm (an assumption: no measurement beyond 11 kK)
     "hsu200anode": lambda **k: single(200.0, **{"anode_profile": ((0.0, 14300.0), (0.65e-3, 14000.0), (1.75e-3, 13000.0), (3.24e-3, 12000.0),
                                                                   (5.22e-3, 11000.0), (15e-3, 1000.0), (1.0, 1000.0)), **k}),
+    # the same at 100 A (Fig. 11) and 300 A (Fig. 13), p. 1299, measured markers 0.5 mm above the anode
+    "hsu100anode": lambda **k: single(100.0, **{"anode_profile": ((0.0, 12800.0), (1.69e-3, 12000.0), (2.84e-3, 11000.0), (15e-3, 1000.0),
+                                                                  (1.0, 1000.0)), **k}),
+    "hsu300anode": lambda **k: single(300.0, **{"anode_profile": ((0.0, 15000.0), (1.40e-3, 14000.0), (2.13e-3, 13000.0), (3.41e-3, 12000.0),
+                                                                  (5.47e-3, 11000.0), (15e-3, 1000.0), (1.0, 1000.0)), **k}),
     "haddad200": lambda **k: single(200.0, **{"gap": 5e-3, **k}),  # Haddad and Farmer (1984): 200 A, 5 mm
     # Lowke, Morrow and Haidar (1997), Secs. 2.5, 3 and 4.1 (pp. 2036-2037): the same arc with a thermionic cathode, flat tip
     # of 0.2 mm radius, a 30 mm rod ending at 300 K, all boundaries at 300 K (the water-cooled anode surface taken at 300 K),

@@ -103,15 +103,13 @@ def test_field_of_the_tip_plane_arc_is_the_enclosed_current_field_and_its_pinch_
 
 
 @pytest.mark.slow
-@pytest.mark.xfail(reason="residual 5.4 % of the Joule power: the far field is not steady when the run stops (the "
-                   "temperature step is capped by the global flow step); local time stepping for T is pending", strict=False)
 def test_coarse_arc_reaches_a_steady_state_whose_energy_balance_closes():
     cfg = Arc(edges=uniform((24, 24, 18), (0.024, 0.024, 0.018)))
     state, geo, history = solve(cfg, steps=400, chunk=50, tol=1e6, log=None)
     _, s = diagnostics(cfg, geo, state)
     assert history[-1]["change"] < 2.0  # kelvin per step
     assert s["current_anode"] == pytest.approx(200.0, rel=1e-4)
-    assert abs(s["power_residual"]) < 0.05 * s["power_joule"]  # what the slowly warming outer gas still stores
+    assert abs(s["power_residual"]) < 0.02 * s["power_joule"]
     assert 8000.0 < s["t_max"] < 30000.0 and s["w_min"] < -20.0  # a hot column and a cathode jet toward the anode
 
 

@@ -90,6 +90,7 @@ class Arc:
     t_init: float = 12000.0  # K on the axis of the initial hot channel
     r_init: float = 1.0e-3  # m, radius of the initial hot channel
     cfl: float = 0.4
+    local_time: bool = True  # temperature marches with each cell's own stable step (False: capped by the flow step)
     upwind: int = 2  # order of the convective fluxes (1: first-order upwind, for numerical-diffusion checks)
     dT_max: float = 200.0  # K, largest temperature change per pseudo-time step
     em_every: int = 25  # flow steps between updates of the potential and the magnetic field
@@ -469,7 +470,8 @@ def step(cfg: Arc, geo, s: State, em):
     dt = cfg.cfl / jnp.max(g * (speed + inv_d2 * pr["mu"] / rho))
     terms = energy_terms(cfg, geo, s.T, s.F, em, pr)
     rate = sum(terms.values()) / (rho * pr["cp"])
-    dt_T = jnp.minimum(cfg.cfl / (speed + drift + inv_d2 * pr["k"] / (rho * pr["cp"])), dt)
+    dt_T = cfg.cfl / (speed + drift + inv_d2 * pr["k"] / (rho * pr["cp"]))  # local pseudo-time step of each cell
+    dt_T = dt_T if cfg.local_time else jnp.minimum(dt_T, dt)
     # At a held current the Joule heating falls as sigma rises with T; that feedback is taken implicitly.
     stiff = terms["joule"] * jnp.log(_sigma(cfg, geo, gas(s.T + 50.0), s.T + 50.0) / _sigma(cfg, geo, pr, s.T)) / 50.0 / (rho * pr["cp"])
     rate = rate / (1.0 + dt_T * jnp.maximum(stiff, 0.0))
@@ -498,7 +500,8 @@ def step(cfg: Arc, geo, s: State, em):
         pf = (_cut(pp, ax, 0, -1) * wl + _cut(pp, ax, 1, 0) * wr) / jnp.where(wl + wr > 0, wl + wr, 1.0)
         u.append(g * (u_hat[ax] - dt * jnp.diff(pf, axis=ax) / _r(w[ax], ax) / rho))
     u = jnp.stack(u)
-    mon = dict(dt=dt, t_max=jnp.max(g * T), t_rod=jnp.max((1 - g) * T), u_max=jnp.max(jnp.abs(u)), volts=em["volts"],
+    vol = _volume(w)
+    mon = dict(energy=jnp.sum(g * sum(terms.values()) * vol) / jnp.sum(g * terms["joule"] * vol), dt=dt, t_max=jnp.max(g * T), t_rod=jnp.max((1 - g) * T), u_max=jnp.max(jnp.abs(u)), volts=em["volts"],
                change=jnp.max(jnp.abs(T - s.T)), pcg_phi=em["pcg"], pcg_p=iterations)
     return State(T, u, F, p, em["phi"]), mon
 
@@ -615,11 +618,12 @@ def scalings(cfg: Arc, geo, s: State, em, pr):
     return rows
 
 
-def solve(cfg: Arc, steps=20000, chunk=50, tol=5e6, drift=20.0, min_time=5e-4, state=None, log=print):
+def solve(cfg: Arc, steps=20000, chunk=50, tol=5e6, drift=20.0, min_time=5e-4, state=None, log=print, energy_tol=0.02):
     """March up to `steps` field updates in chunks of `chunk`, to a steady state.
 
     Stops once `min_time` seconds of pseudo-time have passed, T changes by less than `tol` kelvin per second and
-    the peak gas and cathode temperatures, peak speed and voltage each drift by less than the fraction `drift` per second."""
+    the peak gas and cathode temperatures, peak speed and voltage each drift by less than the fraction `drift` per second,
+    and the volume energy balance closes to `energy_tol` of the Joule power."""
     geo = setup(cfg)
     s = initial(geo) if state is None else state
     history, elapsed = [], 0.0
@@ -634,6 +638,6 @@ def solve(cfg: Arc, steps=20000, chunk=50, tol=5e6, drift=20.0, min_time=5e-4, s
             if h["solver_capped"]:
                 log(f"warning: a pressure or potential solve reached its {cfg.pcg_steps}-iteration cap", flush=True)
         steady = len(history) > 1 and all(abs(h[k] - history[-2][k]) < drift * span * abs(h[k]) for k in ("t_max", "u_max", "volts", "t_rod"))
-        if not np.isfinite(h["t_max"]) or (elapsed >= min_time and steady and h["change"] < tol * h["dt"]):
+        if not np.isfinite(h["t_max"]) or (elapsed >= min_time and steady and (cfg.local_time or h["change"] < tol * h["dt"]) and abs(h["energy"]) < energy_tol):
             break
     return s, geo, history
