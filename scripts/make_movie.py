@@ -24,19 +24,26 @@ W, H, FPS = 1920, 1080, 30
 BG, FG, DIM = "#16181d", "#f2f2f2", "#9aa0a8"
 KB, QE, ME, HP, EPS0 = 1.380649e-23, 1.602176634e-19, 9.1093837015e-31, 6.62607015e-34, 8.8541878128e-12
 TAG = {"sim": ("simulated", "#2e7d32"), "pre": ("simulated, preliminary", "#b26a00"), "est": ("estimate / schematic, not simulated", "#1565c0"),
-       "geo": ("assumed geometry", "#5d4037"), "nc": ("simulated, preliminary, not converged", "#c62828")}
+       "geo": ("assumed geometry", "#5d4037"), "nc": ("simulated, preliminary, not converged", "#c62828"),
+       "prov": ("simulated, provisional: unsteady cycle not yet checked independently", "#c62828")}
 A = None  # parsed arguments, set in each process
 
 # ------------------------------------------------------------------ film outline: (key, seconds)
-SEGMENTS = [("title", 3), ("geometry", 7), ("relax", 7), ("steady", 10), ("cut", 5), ("gas", 6), ("anode", 5), ("sheath", 5),
-            ("melt", 7), ("flow", 4), ("tracer", 5), ("forces", 4), ("stepped", 7), ("freeze", 5), ("closing", 6)]
+SEGMENTS = [("title", 4), ("geometry", 7), ("arc3d", 10), ("cut", 6), ("unsteady", 14), ("anode", 7), ("variants", 8), ("gas", 5),
+            ("sheath", 6), ("melt", 8), ("flow", 5), ("tracer", 6), ("forces", 5), ("stepped_arc", 8), ("stepped", 7), ("freeze", 6),
+            ("cooling", 7), ("closing", 7)]
 
 
-def tag(kind):
-    """'sim' or 'pre' for a simulated field, depending on whether its input is listed as preliminary; 'nc' for an arc file
-    whose steady march stopped at its step cap."""
-    if kind == "arc" and "converged" in arc(A.arc) and not bool(arc(A.arc)["converged"]):
-        return "nc"
+def tag(kind, path=None):
+    """'sim' or 'pre' for a simulated field, depending on whether its input is listed as preliminary; for an arc file,
+    'prov' when it is a time-accurate record (the unsteady cycle awaits an independent check), 'nc' when its steady march
+    stopped at its step cap."""
+    if kind == "arc":
+        d = arc(path or A.arc)
+        if bool(d.get("time_accurate", False)):
+            return "prov"
+        if "converged" in d and not bool(d["converged"]):
+            return "nc"
     return "pre" if kind in A.preliminary else "sim"
 
 
@@ -204,15 +211,6 @@ def add_rods(p, d):
         p.add_mesh(m, color="#a9adb3", specular=0.6, smooth_shading=True)
 
 
-def isosurfaces(p, g, levels=(10000.0, 12500.0, 15000.0), opacities=(0.18, 0.3, 0.75)):
-    for lev, op in zip(levels, opacities):
-        if g.point_data["T"].max() <= lev:
-            continue
-        s = g.contour([lev], scalars="T")
-        if s.n_points:
-            p.add_mesh(s, scalars="T", cmap=TCM(), clim=T_GAS, opacity=op, show_scalar_bar=False, smooth_shading=True)
-
-
 @lru_cache(None)
 def lines(path, field):
     """Stream lines of the steady arc: 'J' current, 'u' gas velocity, 'B' magnetic field; mm and SI magnitudes."""
@@ -314,101 +312,238 @@ def seg_geometry(i, n, out):
     save(fig, out)
 
 
-def arc_scene(i, n, T, overlay, size=(1500, 860), azimuth=None, elevation=36.0, zoom=1.0, extra=None):
-    """Rods, anode plane and temperature isosurfaces of T, plus an optional overlay (field name for stream lines)."""
-    d = arc(A.arc)
+# ---- emission, photographs and volumes of the arc
+@lru_cache(None)
+def nec_table(gas):
+    d = np.load(Path(__file__).resolve().parent.parent / "alloybot" / "data" / f"{gas}.npz")
+    return np.asarray(d["T"], float), np.log(np.maximum(np.asarray(d["nec"], float), 1e-30))
+
+
+def nec(T, gas):
+    """Net emission coefficient (W m^-3 sr^-1) of the arc model's property table at T."""
+    Tt, ln = nec_table(gas)
+    return np.exp(np.interp(np.asarray(T, float), Tt, ln))
+
+
+def gas_of(d):
+    return str(d["gas"]) if "gas" in d else "argon_lte_1atm_menart"
+
+
+def photo(d, T):
+    """What a camera above the furnace records, optically thin: net emission integrated along z (W m^-2 sr^-1)."""
+    return (nec(T, gas_of(d)) * (1 - d["solid"]) * np.gradient(d["z"])[None, None, :]).sum(2)
+
+
+@lru_cache(None)
+def mean_photo(path, lo=0, hi=None):
+    d = arc(path)
+    return np.mean([photo(d, np.asarray(T, float)) for T in d["T_hist"][lo:hi]], axis=0)
+
+
+E_LOG = (5.5, 9.5)  # log10 of the net emission (W m^-3 sr^-1) mapped by the volume rendering
+
+
+@lru_cache(None)
+def volume_points(path, h=0.2):
+    d = arc(path)
+    z = d["mm"][2]
+    xs, zs = np.arange(-12.0, 12.0 + 1e-9, h), np.arange(max(z[0], 0.1), min(z[-1], 13.0), h)
+    return xs, zs, np.stack(np.meshgrid(xs, xs, zs, indexing="ij"), -1)
+
+
+def emission_volume(path, T, h=0.2):
+    import pyvista as pv
+    from scipy.interpolate import RegularGridInterpolator
+    d = arc(path)
+    xs, zs, P = volume_points(path, h)
+    Ti = RegularGridInterpolator(tuple(d["mm"]), np.asarray(T, float), bounds_error=False, fill_value=1000.0)(P)
+    g = pv.ImageData(dimensions=(len(xs), len(xs), len(zs)), spacing=(h, h, h), origin=(xs[0], xs[0], zs[0]))
+    g.point_data["e"] = np.log10(np.maximum(nec(Ti, gas_of(d)), 1.0)).ravel(order="F")
+    return g
+
+
+def arc_volume(path, T, size, azimuth, elevation=34.0, distance=78.0, current=False, tracers=None):
+    """Rods, the anode plane and the arc glow (volume rendering of the net emission: colour and opacity rise with it);
+    optional current lines (blue) and gas tracers (white)."""
+    import pyvista as pv
+    d = arc(path)
     p = plotter(size)
     add_rods(p, d)
-    p.add_mesh(anode_disk(), color="#6b6f78", opacity=1.0, specular=0.2)
-    g = arc_grid(d, T)
-    if overlay:
-        isosurfaces(p, g, levels=(10000.0, 15000.0), opacities=(0.12, 0.35))
-        sl = lines(A.arc, overlay)
+    p.add_mesh(anode_disk(), color="#4a4d55", specular=0.1)
+    op = np.array([0.0, 0.0, 0.01, 0.05, 0.2, 0.6])
+    p.add_volume(emission_volume(path, T), scalars="e", cmap=cmap("inferno", 0.25), clim=E_LOG, opacity=op, blending="composite",
+                 show_scalar_bar=False, shade=False)
+    if current:
+        sl = lines(path, "J")
         if sl.n_points:
-            spec = dict(J=(cmap("plasma", 0.15), (0.0, 30.0)), u=(cmap("viridis", 0.15), (0.0, 10 * np.ceil(flow_numbers(A.arc)[2] / 10))), B=(cmap("cividis", 0.35), (0.0, 30.0)))[overlay]
-            p.add_mesh(sl.tube(radius=0.06 if overlay != "B" else 0.09, n_sides=8), scalars="mag", cmap=spec[0], clim=spec[1], show_scalar_bar=False, smooth_shading=True)
-    else:
-        isosurfaces(p, g)
-    if extra:
-        extra(p)
-    camera(p, azimuth, elevation, 88, focus=(0, 0, 3.0), zoom=zoom)
+            p.add_mesh(sl.tube(radius=0.05, n_sides=6), color="#4fc3f7", smooth_shading=True)
+    if tracers is not None and len(tracers):
+        p.add_mesh(pv.PolyData(tracers), color="#f5f5f5", point_size=4, render_points_as_spheres=True)
+    camera(p, azimuth, elevation, distance, focus=(0, 0, 3.0))
     img = p.screenshot(return_img=True)
     p.close()
     return img
 
 
-def seg_relax(i, n, out):
-    d = arc(A.arc)
+def e_labels(d):
+    """Electrode names as in the AlloyBot paper and on the web page: E1 top left, then clockwise (seen from above)."""
+    names = {}
+    for k, t in enumerate(np.asarray(d["tips"])):
+        az = np.degrees(np.arctan2(t[1], t[0])) % 360
+        names[k] = {135: "E1", 45: "E2", 315: "E3", 225: "E4"}[int(round(az / 45.0)) * 45 % 360]
+    return names
+
+
+def draw_photo(ax, d, P, currents=None, title="", vmax=None):
+    """Top-view photograph convention of the AlloyBot paper: four arcs seen from above, x to the right, y up."""
+    import matplotlib as mpl
+    x, y = d["mm"][0], d["mm"][1]
+    vmax = vmax or float(P.max())
+    ax.pcolormesh(x, y, np.maximum(P, vmax * 1e-3).T, cmap=cmap("inferno"), norm=mpl.colors.LogNorm(vmax * 1e-3, vmax), shading="auto", rasterized=True)
+    names = e_labels(d)
+    for k, t in enumerate(np.asarray(d["tips"]) * 1e3):
+        lab = names[k] + (f"  {currents[k]:.0f} A" if currents is not None else "")
+        ax.text(t[0] * 1.7, t[1] * 1.7, lab, color="#4fc3f7", fontsize=15, ha="center", va="center", weight="bold")
+        ax.plot(t[0], t[1], "+", color="#4fc3f7", ms=10, mew=1.5)
+    ax.set(xlim=(-13, 13), ylim=(-13, 13), aspect="equal")
+    ax.set_title(title, fontsize=17, color=FG)
+    ax.set_xlabel("x (mm)", fontsize=14)
+    ax.tick_params(labelsize=12)
+
+
+def trace(ax, d, t_now, rotate=None):
+    """Axis voltage and peak temperature of the record against time, with a cursor at t_now (ms)."""
+    mons = d["mon"]
+    t = np.array([m["time"] for m in mons]) * 1e3
+    ax.plot(t, [m["volts"] for m in mons], color="#4fc3f7", lw=1.5, label="axis voltage (V)")
+    ax.plot(t, [m["t_max"] / 1e3 for m in mons], color="#ffb74d", lw=1.2, label="peak temperature (kK)")
+    ax.axvline(t_now, color=FG, lw=1.2)
+    if rotate is not None:
+        ax.axvline(rotate, color="#ef5350", lw=1.2, ls="--")
+    ax.set_xlim(t[0], t[-1])
+    ax.set_xlabel("arc time (ms)", fontsize=14)
+    ax.tick_params(labelsize=12)
+    ax.legend(fontsize=12, frameon=False, loc="upper right", ncol=2)
+    for sp in ("top", "right"):
+        ax.spines[sp].set_visible(False)
+
+
+def record_frame(d, i, n):
+    """Index of the snapshot for film frame i of n, the slow-down factor and the arc time (ms) of that snapshot."""
     N = len(d["T_hist"])
-    k = int(round((N - 1) * np.expm1(4.0 * i / max(n - 1, 1)) / np.expm1(4.0)))  # early snapshots change most
-    img = arc_scene(i, n, d["T_hist"][k].astype(float), None, azimuth=-60 + 40 * i / n)
-    fig = figure("The arcs form: temperature isosurfaces 10, 12.5, 15 kK",
-                 "The model marching from a 12 kK seed channel (pseudo-time, local time steps): the path is numerical, not a measured "
-                 "ignition. " + ("It reaches a steady state." if tag("arc") != "nc" else "This run stopped at its step cap before settling."), "2/8")
+    k = int(round((N - 1) * i / max(n - 1, 1)))
+    th = d["t_hist"] if "t_hist" in d else np.zeros(N)
+    dt_film = (th[-1] - th[0]) / max(n - 1, 1) if N > 1 else 1.0
+    return k, (1.0 / FPS) / max(dt_film, 1e-30), float(th[k] * 1e3)
+
+
+def seg_arc3d(i, n, out):
+    d = arc(A.arc)
+    s = i / max(n - 1, 1)
+    tracers = gas_particles(A.arc, n)[0][i] if s > 0.5 else None
+    img = arc_volume(A.arc, d["T"], (1500, 860), azimuth=-70 + 140 * smooth(s), elevation=30 + 10 * np.sin(np.pi * s), current=True, tracers=tracers)
+    fig = figure("The four arcs at one instant", "Glow: volume rendering of the net emission of the plasma (colour and opacity rise with "
+                 "it). Blue: current lines from the anode to the tips. " + ("White: gas carried by the flow. " if s > 0.5 else "") +
+                 f"Last instant of the time-accurate record, {sum(np.asarray(d['currents'])):.0f} A in all.", "2/8")
     image(fig, img, [0.01, 0.13, 1500 / W, 860 / H])
-    colourbar(fig, [0.80, 0.53, 0.012, 0.32], TCM(), *T_GAS, "gas temperature (K)")
-    mon = d["mon"]
-    if mon:
-        ax = fig.add_axes([0.86, 0.17, 0.125, 0.28], facecolor=BG)
-        it = np.arange(len(mon)) + 1.0
-        ax.plot(it, [m["t_max"] / 1e3 for m in mon], color="#ffb74d", lw=2, label="T max (kK)")
-        ax.plot(it, [m["u_max"] / 10 for m in mon], color="#4dd0e1", lw=2, label="u max (10 m/s)")
-        ax.axvline(k + 1, color=FG, lw=1)
-        ax.set_xscale("log")
-        ax.set_xlabel("field update", fontsize=15)
-        ax.tick_params(labelsize=13)
-        ax.legend(fontsize=13, frameon=False, loc="lower right")
-        for sp in ("top", "right"):
-            ax.spines[sp].set_visible(False)
+    colourbar(fig, [0.83, 0.25, 0.013, 0.5], cmap("inferno", 0.25), 10 ** E_LOG[0], 10 ** E_LOG[1], "net emission (W/m3/sr)", log=True)
     tagbox(fig, 0.985, 0.895, tag("arc"), ha="right")
     save(fig, out)
 
 
-@lru_cache(None)
-def merged(path):
-    """True when the anode current density at the furnace axis is at least half its peak (the four attachments merge)."""
-    d = arc(path)
-    jz = np.abs(d["anode_jz"])
-    x, y = d["mm"][0], d["mm"][1]
-    return bool(jz[np.argmin(np.abs(x)), np.argmin(np.abs(y))] >= 0.5 * jz.max())
-
-
-@lru_cache(None)
-def flow_numbers(path):
-    """Largest upward speed within 2 mm of the furnace axis above the tips, largest downward speed anywhere, peak speed (m/s)."""
-    d = arc(path)
-    x, y, z = d["mm"]
-    w = d["u"][2]
-    near = (np.hypot(*np.meshgrid(x, y, indexing="ij")) < 2.0)[..., None] & (z > np.mean(np.asarray(d["tips"])[:, 2]) * 1e3)[None, None, :]
-    return float(np.max(np.where(near, w, 0.0))), float(-np.min(w)), float(np.max(np.linalg.norm(d["u"], axis=0)))
-
-
-def seg_steady(i, n, out):
+def seg_unsteady(i, n, out):
     d = arc(A.arc)
-    part = min(2, int(3 * i / n))
-    overlay = ("J", "u", "B")[part]
-    img = arc_scene(i, n, None, overlay, azimuth=-20 + 120 * i / n, elevation=30 + 12 * np.sin(np.pi * i / n))
-    head = "Steady arcs" if tag("arc") != "nc" else "Arcs, last state of the march"
-    titles = [f"{head}: current lines", f"{head}: gas velocity", f"{head}: self-magnetic field lines"]
-    sc = d["scal"]
-    up, down, umax = flow_numbers(A.arc)
-    if up > down:
-        flow = (f"Peak gas speed {umax:.0f} m/s, upward on the axis between the rods and out through the top of the domain; the fastest "
-                f"downward flow anywhere is {down:.0f} m/s. Lines from the outer boundary: entrained gas.")
-    else:
-        flow = (f"Gas speed up to {umax:.0f} m/s; the fastest downward flow, from the tips toward the button, is {down:.0f} m/s. "
-                "Lines from the outer boundary: entrained gas.")
-    where = "converges toward the centre of the button" if merged(A.arc) else "reaches the button in four separate channels"
-    caps = [f"Current from the four tips {where}. Tip-plane potential on the rod axis {sc.get('volts_axis', sc.get('volts', float('nan'))):.1f} V, "
-            f"{sum(np.asarray(d['currents'])):.0f} A in total. Isosurfaces: 10 and 15 kK.", flow,
-            "Magnetic field lines of the rod and gas currents. Below the tips the four channels are close, so the lines wrap around them "
-            "together; J x B pinches the current and drives the flow."]
-    fig = figure(titles[part], caps[part], "2/8")
-    image(fig, img, [0.01, 0.13, 1500 / W, 860 / H])
-    spec = dict(J=(cmap("plasma", 0.15), 0, 30, "|J| (A/mm2)"), u=(cmap("viridis", 0.15), 0, 10 * np.ceil(flow_numbers(A.arc)[2] / 10), "|u| (m/s)"), B=(cmap("cividis", 0.35), 0, 30, "|B| (mT)"))[overlay]
-    colourbar(fig, [0.83, 0.50, 0.013, 0.34], *spec)
-    colourbar(fig, [0.83, 0.16, 0.013, 0.26], TCM(), *T_GAS, "gas temperature (K)")
-    tagbox(fig, 0.985, 0.895, tag("arc"), ha="right")
+    k, slow, t_ms = record_frame(d, i, n)
+    T = np.asarray(d["T_hist"][k], float)
+    img = arc_volume(A.arc, T, (1060, 700), azimuth=-50 + 20 * i / n, elevation=36)
+    fig = figure("The arcs do not settle: a relaxation cycle", f"Time-accurate run, slow motion: 1 s of film = {1e3 / slow:.2f} ms of arc time "
+                 f"({slow:,.0f} times slower). Left: emission seen obliquely. Right: emission summed along vertical lines of sight, the view of a camera above "
+                 "the furnace as in the AlloyBot photographs. "
+                 "Bottom: axis voltage and peak temperature.", "2/8")
+    image(fig, img, [0.005, 0.30, 1060 / W, 700 / H])
+    ax = fig.add_axes([0.60, 0.33, 0.30, 0.53], facecolor=BG)
+    P = photo(d, T)
+    draw_photo(ax, d, P, title="seen from above", vmax=float(mean_photo(A.arc).max()) * 3)
+    a2 = fig.add_axes([0.06, 0.135, 0.88, 0.12], facecolor=BG)
+    trace(a2, d, t_ms)
+    fig.text(0.58, 0.895, f"t = {t_ms:6.3f} ms", fontsize=26, family="DejaVu Sans Mono")
+    tagbox(fig, 0.02, 0.895, tag("arc"))
+    save(fig, out)
+
+
+def anode_series(d):
+    q, jz = np.asarray(d["hist_anode_q"], float) / 1e6, np.abs(np.asarray(d["hist_anode_jz"], float)) / 1e6
+    return q.mean(0), q.std(0), jz.mean(0), jz.std(0)
+
+
+def seg_anode(i, n, out):
+    d = arc(A.arc)
+    x, y = d["mm"][0], d["mm"][1]
+    qm, qs, jm, js = anode_series(d)
+    span = (d["hist_anode_t"][-1] - d["hist_anode_t"][0]) * 1e3
+    panels = [("heat flux, time mean (MW/m2)", qm, "inferno"), ("heat flux, rms (MW/m2)", qs, "inferno"),
+              ("current density, time mean (MA/m2)", jm, "plasma"), ("current density, rms (MA/m2)", js, "plasma")]
+    tips, axes = np.asarray(d["tips"]) * 1e3, np.asarray(d["axes"])
+    feet = tips - axes * (tips[:, 2] / axes[:, 2])[:, None]
+    fig = figure("What reaches the metal: time mean and fluctuation", f"Anode plane seen from above, over the {span:.1f} ms record "
+                 f"({len(d['hist_anode_t'])} samples). Heat flux: electrons and conduction (radiation not included). The fluctuation is "
+                 "comparable to the mean: the footprints wander through the cycle.", "4/8")
+    for k, (title, f, cm) in enumerate(panels):
+        x0 = 0.03 + 0.243 * k
+        ax = fig.add_axes([x0, 0.33, 0.19, 0.50], facecolor=BG)
+        im = ax.pcolormesh(x, y, f.T, cmap=cmap(cm), shading="auto", rasterized=True, vmin=0, vmax=float(np.max(f)))
+        th = np.linspace(0, 2 * np.pi, 200)
+        ax.plot(9.5 * np.cos(th), 9.5 * np.sin(th), color="#4fc3f7", lw=1.2)
+        ax.plot(tips[:, 0], tips[:, 1], "+", color="#4fc3f7", ms=13, mew=2)
+        ax.plot(feet[:, 0], feet[:, 1], "x", color="white", ms=9, mew=1.5)
+        ax.set(xlim=(-12, 12), ylim=(-12, 12), aspect="equal")
+        ax.set_title(title, fontsize=17, color=FG)
+        ax.set_xlabel("x (mm)", fontsize=15)
+        ax.tick_params(labelsize=13)
+        cb = fig.colorbar(im, cax=fig.add_axes([x0, 0.185, 0.19, 0.016]), orientation="horizontal")
+        cb.ax.tick_params(labelsize=13)
+        tagbox(fig, x0, 0.86, tag("arc"), size=12)
+    fig.text(0.5, 0.25, "+  electrode tips      x  rod axes meet the button      circle  button edge, 9.5 mm", fontsize=18, ha="center", color="#4fc3f7")
+    save(fig, out)
+
+
+def seg_variants(i, n, out):
+    cases = [(A.arc, "assumed: tilt 35 deg, tips on a 6 mm ring")] + [(p_, lab) for p_, lab in
+             ((A.arc_tilt25, "tilt 25 deg, tips on a 6 mm ring"), (A.arc_ring9, "tilt 35 deg, tips on a 9 mm ring")) if p_ and Path(p_).exists()]
+    fig = figure("Geometry is the main unknown", "Tilt, tip height and tip circle are not published. With the assumed values the rod axes meet "
+                 "the button close to the centre and the four attachments crowd together; the AlloyBot photographs show four separate arcs. "
+                 "Time means of each record, seen from above.", "4/8")
+    w = 0.92 / len(cases)
+    vmax = max(float(mean_photo(p_).max()) for p_, _ in cases)
+    for j, (p_, lab) in enumerate(cases):
+        d = arc(p_)
+        tips, axes = np.asarray(d["tips"]) * 1e3, np.asarray(d["axes"])
+        rf = float(np.mean(np.hypot(*(tips - axes * (tips[:, 2] / axes[:, 2])[:, None])[:, :2].T)))
+        ax = fig.add_axes([0.04 + w * j, 0.20, w * 0.8, 0.58], facecolor=BG)
+        draw_photo(ax, d, mean_photo(p_), title=f"{lab}\nrod axes meet the button {rf:.1f} mm from the centre", vmax=vmax)
+        tagbox(fig, 0.04 + w * j, 0.87, tag("arc", p_), size=12)
+    save(fig, out)
+
+
+def seg_stepped_arc(i, n, out):
+    d = arc(A.arc_stir)
+    k, slow, t_ms = record_frame(d, i, n)
+    mons = d["mon"]
+    tm = np.array([m["time"] for m in mons]) * 1e3
+    cur = mons[int(np.argmin(np.abs(tm - t_ms)))]["currents"]
+    rot = int(d["rotate_at"]) if "rotate_at" in d else -1
+    t_rot = float(tm[rot]) if 0 <= rot < len(tm) else None
+    fig = figure("Unequal currents: one quarter-turn of the 50/20/30/40 A pattern", f"Seen from above; slow motion, 1 s of film = {1e3 / slow:.2f} ms "
+                 f"({slow:,.0f} times slower). At the dashed line the currents step a quarter turn clockwise, as the AlloyBot controller "
+                 "does every quarter period; the arcs follow within a fraction of a millisecond.", "6/8")
+    ax = fig.add_axes([0.05, 0.30, 0.40, 0.56], facecolor=BG)
+    draw_photo(ax, d, photo(d, np.asarray(d["T_hist"][k], float)), currents=cur, title="arcs seen from above", vmax=float(mean_photo(A.arc_stir).max()) * 3)
+    img = arc_volume(A.arc_stir, np.asarray(d["T_hist"][k], float), (900, 620), azimuth=-40, elevation=40)
+    image(fig, img, [0.50, 0.30, 900 / W, 620 / H])
+    a2 = fig.add_axes([0.06, 0.135, 0.88, 0.11], facecolor=BG)
+    trace(a2, d, t_ms, rotate=t_rot)
+    fig.text(0.50, 0.895, f"t = {t_ms:6.3f} ms", fontsize=26, family="DejaVu Sans Mono")
+    tagbox(fig, 0.985, 0.895, tag("arc", A.arc_stir), ha="right")
     save(fig, out)
 
 
@@ -452,9 +587,15 @@ def seg_cut(i, n, out):
     phi = 45.0 + 45.0 * smooth(i / max(n - 1, 1))
     pl = plane(d, phi)
     fig = figure(f"Side cut through the arcs, plane at {phi:.0f} deg", "Vertical plane through the furnace axis, turning from two electrodes (45 deg) to between them "
-                 "(90 deg). Grey: rods. Top: temperature and gas stream lines. Bottom: current density and current lines.", "2/8")
+                 "(90 deg), at the last instant of the record. Grey: rods. Top: temperature and gas velocity. Bottom: current density and current lines.", "2/8")
     a1 = fig.add_axes([0.04, 0.555, 0.74, 0.32], facecolor=BG)
-    draw_plane(a1, pl, pl["T"], TCM(), *T_GAS, vec="u", floor=0.5)
+    draw_plane(a1, pl, pl["T"], TCM(), *T_GAS)
+    sub = (slice(4, None, 9), slice(3, None, 12))
+    us, uz = pl["us"][sub[1], sub[0]], pl["uz"][sub[1], sub[0]]
+    keep = (pl["solid"][sub[1], sub[0]] < 0.5) & (np.hypot(us, uz) > 2.0)
+    S, Z = np.meshgrid(pl["s"][sub[0]], pl["z"][sub[1]])
+    a1.quiver(S[keep], Z[keep], us[keep], uz[keep], color="white", scale=2500, width=0.0022, headwidth=4)
+    a1.quiverkey(a1.quiver([], [], [], [], scale=2500), 0.9, 1.06, 100, "100 m/s", color="white", labelcolor=FG, fontproperties=dict(size=14))
     a1.set_xlabel("")
     a2 = fig.add_axes([0.04, 0.185, 0.74, 0.32], facecolor=BG)
     J = np.hypot(pl["Js"], pl["Jz"]) / 1e6
@@ -524,47 +665,6 @@ def seg_gas(i, n, out):
     fig.text(0.685, 0.835, "plane through two electrodes (45 deg);\nSaha equilibrium of Ar, Ar+, e-, 1 atm", fontsize=16, color=DIM, va="center")
     tagbox(fig, 0.02, 0.88, tag("arc"))
     tagbox(fig, 0.685, 0.89, tag("arc"))
-    save(fig, out)
-
-
-def seg_anode(i, n, out):
-    d = arc(A.arc)
-    x, y = d["mm"][0], d["mm"][1]
-    q = (d["anode_q_electron"] + d["anode_q_conduction"] + d["anode_q_radiation"]) / 1e6
-    panels = [("heat flux (MW/m2)", q, "inferno"), ("current density |j_z| (MA/m2)", np.abs(d["anode_jz"]) / 1e6, "plasma"),
-              ("arc pressure (Pa)", d["anode_pressure"], "viridis"), ("gas shear |tau| (Pa)", np.hypot(*d["anode_shear"]), "cividis")]
-    sc = d["scal"]
-    heat = sc.get("anode_power_electron", 0) + sc.get("anode_power_conduction", 0) + sc.get("anode_power_radiation", 0)
-    tips, axes = np.asarray(d["tips"]) * 1e3, np.asarray(d["axes"])
-    feet = tips - axes * (tips[:, 2] / axes[:, 2])[:, None]
-    rf = float(np.mean(np.hypot(feet[:, 0], feet[:, 1])))
-    one = merged(A.arc)
-    title = ("the four arcs land as one footprint" if one else "four separate footprints") if tag("arc") != "nc" else "anode maps, last state of the march"
-    fig = figure("What reaches the metal: " + title,
-                 f"Top view of the anode plane: {heat / 1e3:.2f} kW (electron {sc.get('anode_power_electron', 0) / 1e3:.2f}, conduction "
-                 f"{sc.get('anode_power_conduction', 0) / 1e3:.2f}, radiation {sc.get('anode_power_radiation', 0) / 1e3:.2f} kW). With the assumed "
-                 f"geometry the rod axes meet the button {rf:.1f} mm from the centre" + (", so the attachments merge." if one and tag("arc") != "nc" else "."), "4/8")
-    fig.text(0.5, 0.25, "+  electrode tips      x  rod axes meet the button      circle  button edge, 9.5 mm", fontsize=18, ha="center", color="#4fc3f7")
-    for k, (title, f, cm) in enumerate(panels):
-        a = smooth((i - 6 * k) / 12)
-        x0 = 0.03 + 0.243 * k
-        ax = fig.add_axes([x0, 0.33, 0.19, 0.50], facecolor=BG)
-        im = ax.pcolormesh(x, y, f.T, cmap=cmap(cm), shading="auto", rasterized=True, alpha=a, vmin=0, vmax=float(np.max(f)))
-        th = np.linspace(0, 2 * np.pi, 200)
-        ax.plot(9.5 * np.cos(th), 9.5 * np.sin(th), color="#4fc3f7", lw=1.2)
-        ax.plot(tips[:, 0], tips[:, 1], "+", color="#4fc3f7", ms=13, mew=2)
-        ax.plot(feet[:, 0], feet[:, 1], "x", color="white", ms=9, mew=1.5)
-        ax.set(xlim=(-12, 12), ylim=(-12, 12), aspect="equal")
-        ax.set_title(title, fontsize=19, color=FG)
-        ax.set_xlabel("x (mm)", fontsize=16)
-        if k == 0:
-            ax.set_ylabel("y (mm)", fontsize=16)
-        ax.tick_params(labelsize=14)
-        cax = fig.add_axes([x0, 0.185, 0.19, 0.016])
-        cb = fig.colorbar(im, cax=cax, orientation="horizontal")
-        cb.ax.tick_params(labelsize=14)
-        cb.solids.set_alpha(1.0)
-        tagbox(fig, x0, 0.86, tag("arc"), size=14)
     save(fig, out)
 
 
@@ -861,56 +961,91 @@ def rotated(a, k):
 
 
 def seg_stepped(i, n, out):
-    import matplotlib as mpl
     d, ds = pool(A.pool), pool(A.pool_stir)
     a, b = arc(A.arc), arc(A.arc_stir)
     t0 = float(ds["t"][-1]) - 4.0
     t = t0 + 4.0 * i / max(n - 1, 1)
     period = float(ds["maps_period"]) or 1.0
     ph = int(np.floor(4 * t / period)) % 4
-    fig = figure("Stepped 50/20/30/40 A against steady 4 x 115 A",
-                 f"Arcs: net emission integrated over height, seen from above. The stepped pattern turns a quarter every {period / 4:.2f} s; "
-                 "each step shows the steady arc turned. Melt: surface temperature and velocity, real time.", "6/8")
-    em = (a["emission_top_view"], rotated(b["emission_top_view"], ph))
-    vmax = float(max(a["emission_top_view"].max(), b["emission_top_view"].max()))
-    norm = mpl.colors.LogNorm(vmax * 1e-3, vmax)
-    cur, tips = np.asarray(b["currents"]), np.asarray(b["tips"]) * 1e3
+    rot = int(b["rotate_at"]) if "rotate_at" in b else -1
+    pre = max(1, rot // 3) if rot > 0 else None  # snapshots (every 3 updates) before the arc run's own quarter turn
+    fig = figure("The melt under stepped and steady currents", f"Real time. Melt driven by the time-mean anode maps of each arc run; the "
+                 f"stepped pattern is turned a quarter clockwise every {period / 4:.2f} s. Left of each pair: the time-mean arc seen from "
+                 "above for the present step. The two cases also differ in total power (460 against 140 A).", "6/8")
+    photos = (mean_photo(A.arc), rotated(mean_photo(A.arc_stir, 0, pre), ph))
+    vmax = float(max(p_.max() for p_ in photos))
+    cur = np.asarray(b["currents"])  # currents at the end of the arc record
+    if rot > 0:
+        cur = np.asarray(b["mon"][0]["currents"])
     heads = ("4 x 115 A = 460 A, steady", "50/20/30/40 A = 140 A, stepped")
     for j in range(2):
         x0 = 0.03 + 0.49 * j
         fig.text(x0 + 0.21, 0.865, heads[j], fontsize=24, weight="bold", ha="center")
         ax = fig.add_axes([x0, 0.34, 0.20, 0.45], facecolor=BG)
-        xj = (a, b)[j]["mm"][0]
-        ax.pcolormesh(xj, xj, np.maximum(em[j].T, vmax * 1e-3), cmap=TCM(), norm=norm, shading="auto", rasterized=True)
-        ax.set(xlim=(-12, 12), ylim=(-12, 12), aspect="equal")
-        ax.set_title("arcs, top view", fontsize=18, color=FG)
-        ax.tick_params(labelsize=12)
-        ax.set_xlabel("x (mm)", fontsize=14)
-        if j == 1:
-            for q in range(4):
-                src = (q + ph) % 4  # after ph clockwise quarter turns, azimuth q carries the current of electrode q + ph
-                ax.text(tips[q, 0] * 1.6, tips[q, 1] * 1.6, f"{cur[src]:.0f} A", color="#4fc3f7", fontsize=17, ha="center", va="center", weight="bold")
-        tagbox(fig, x0, 0.275, tag("arc"), size=13)
+        dj = (a, b)[j]
+        draw_photo(ax, dj, photos[j], currents=None if j == 0 else [cur[(q + ph) % 4] for q in range(4)], title="arcs, time mean", vmax=vmax)
+        tagbox(fig, x0, 0.275, tag("arc", (A.arc, A.arc_stir)[j]), size=11)
         dd = (d, ds)[j]
         k = pool_index(dd, t)
         ax = fig.add_axes([x0 + 0.22, 0.34, 0.20, 0.45], facecolor=BG)
-        surface_panel(ax, dd, k, f"melt, h = {float(dd['h_contact']):.0f} W/m2K")
+        surface_panel(ax, dd, k, "melt surface")
         ax.set_xlabel("x (mm)", fontsize=14)
         frac, _ = melt_numbers(dd, k)
         fig.text(x0 + 0.42, 0.235, f"melt fraction {frac:.2f}", fontsize=17, va="center", ha="right")
         tagbox(fig, x0 + 0.42, 0.275, tag("pool"), size=13, ha="right")
     fig.text(0.5, 0.80, f"t = {t:5.2f} s", fontsize=26, family="DejaVu Sans Mono", ha="center")
-    colourbar(fig, [0.06, 0.175, 0.36, 0.014], TCM(), vmax * 1e-3, vmax, "emission integral (W/m2/sr)", log=True)
     colourbar(fig, [0.55, 0.175, 0.36, 0.014], MCM(), *T_METAL, "surface temperature (K); arrows: velocity")
+    save(fig, out)
+
+
+def seg_cooling(i, n, out):
+    d = pool(A.pool)
+    t_off, t_end = float(d["t_off"]), float(d["t"][-1])
+    after = d["t"] >= t_off - 1e-9
+    m = np.asarray(d["metal"])[..., -1]
+    X, Y = np.meshgrid(d["xc"], d["xc"], indexing="ij")
+    centre = m & (np.hypot(X, Y) < 2.5)
+    tt = d["t"][after] - t_off
+    Tc = np.array([d["Ts"][k][centre].mean() for k in np.nonzero(after)[0]])
+    Tm = np.array([d["Ts"][k][m].mean() for k in np.nonzero(after)[0]])
+    t = (t_end - t_off) * i / max(n - 1, 1)
+    k = pool_index(d, t_off + t)
+    fig = figure("The cooling curve after arc-off", "The design study ranks a pyrometer reading 10 and 30 s after arc-off as the most informative "
+                 f"measurement: it pins the hearth contact conductance (results/design). Here: solid {float(d['h_contact']):.0f}, liquid "
+                 f"{float(d['h_liquid']) if 'h_liquid' in d else float(d['h_contact']):.0f} W/m2K.", "7/8")
+    a1 = fig.add_axes([0.03, 0.27, 0.27, 0.56], facecolor=BG)
+    surface_panel(a1, d, k, "surface temperature")
+    a1.set_xlabel("x (mm)", fontsize=14)
+    a2 = fig.add_axes([0.38, 0.30, 0.58, 0.52], facecolor=BG)
+    show = tt <= t + 1e-9
+    a2.plot(tt[show], Tc[show], color="#ffb74d", lw=2.5, label="centre (r < 2.5 mm), pyrometer spot")
+    a2.plot(tt[show], Tm[show], color="#4fc3f7", lw=2, label="mean over the top")
+    a2.axhline(float(d["T_liq"]), color=DIM, lw=1, ls=":")
+    a2.text(tt[-1], float(d["T_liq"]), "liquidus", color=DIM, fontsize=14, ha="right", va="bottom")
+    for mark in (10.0, 30.0):
+        if mark <= tt[-1] and mark <= t:
+            j = int(np.argmin(np.abs(tt - mark)))
+            a2.plot(tt[j], Tc[j], "o", color="#ffb74d", ms=12)
+            a2.annotate(f"{mark:.0f} s: {Tc[j]:.0f} K", (tt[j], Tc[j]), xytext=(12, 12), textcoords="offset points", fontsize=17, color=FG)
+    a2.set(xlim=(0, tt[-1]), ylim=(300, max(Tc.max(), Tm.max()) * 1.05))
+    a2.set_xlabel("time after arc-off (s)", fontsize=16)
+    a2.set_ylabel("surface temperature (K)", fontsize=16)
+    a2.tick_params(labelsize=14)
+    a2.legend(fontsize=15, frameon=False, loc="upper right")
+    for sp in ("top", "right"):
+        a2.spines[sp].set_visible(False)
+    colourbar(fig, [0.03, 0.175, 0.27, 0.016], MCM(), *T_METAL, "surface temperature (K)")
+    tagbox(fig, 0.03, 0.88, tag("pool"))
     save(fig, out)
 
 
 def seg_freeze(i, n, out):
     d = pool(A.pool)
-    seg_pool3d(i, n, out, float(d["t_off"]) - 0.5, float(d["t"][-1]), "Arcs off: the button freezes",
+    seg_pool3d(i, n, out, float(d["t_off"]) - 0.5, min(float(d["t"][-1]), float(d["t_off"]) + 15.0), "Arcs off: the button freezes",
                f"All four arcs are switched off at t = {float(d['t_off']):.0f} s; the cooled hearth draws the heat out through the skull and "
-               f"the melt fraction falls from {melt_numbers(d, pool_index(d, float(d['t_off'])))[0]:.2f} to {melt_numbers(d, len(d['t']) - 1)[0]:.2f} "
-               f"by t = {float(d['t'][-1]):.0f} s. Cut-away view.", "7/8")
+               f"the melt fraction falls from {melt_numbers(d, pool_index(d, float(d['t_off'])))[0]:.2f} to "
+               f"{melt_numbers(d, pool_index(d, min(float(d['t'][-1]), float(d['t_off']) + 15.0)))[0]:.2f} "
+               f"by t = {min(float(d['t'][-1]), float(d['t_off']) + 15.0):.0f} s. Cut-away view.", "7/8")
 
 
 def seg_closing(i, n, out):
@@ -931,14 +1066,15 @@ def seg_closing(i, n, out):
     save(fig, out)
 
 
-RENDER = {"title": seg_title, "geometry": seg_geometry, "relax": seg_relax, "steady": seg_steady, "cut": seg_cut, "gas": seg_gas, "anode": seg_anode,
-          "sheath": seg_sheath, "melt": seg_melt, "flow": seg_flow, "tracer": seg_tracer, "forces": seg_forces, "stepped": seg_stepped,
-          "freeze": seg_freeze, "closing": seg_closing}
+RENDER = {"title": seg_title, "geometry": seg_geometry, "arc3d": seg_arc3d, "cut": seg_cut, "unsteady": seg_unsteady, "anode": seg_anode,
+          "variants": seg_variants, "gas": seg_gas, "sheath": seg_sheath, "melt": seg_melt, "flow": seg_flow, "tracer": seg_tracer,
+          "forces": seg_forces, "stepped_arc": seg_stepped_arc, "stepped": seg_stepped, "freeze": seg_freeze, "cooling": seg_cooling,
+          "closing": seg_closing}
 
 
 def init(args):
-    global A
-    A = args
+    global A, FPS
+    A, FPS = args, args.fps
     os.environ.setdefault("PYVISTA_OFF_SCREEN", "true")
 
 
@@ -975,6 +1111,9 @@ def main():
     ap.add_argument("--arc-stir", required=True)
     ap.add_argument("--pool", required=True)
     ap.add_argument("--pool-stir", required=True)
+    ap.add_argument("--arc-tilt25", default="", help="geometry variant (time-accurate record), optional")
+    ap.add_argument("--arc-ring9", default="", help="geometry variant (time-accurate record), optional")
+    ap.add_argument("--fps", type=int, default=30)
     ap.add_argument("--preliminary", default="arc,pool")
     ap.add_argument("--pool-note", default="the anode maps of the preliminary furnace runs (arc version before the 2026-12-04 fixes)",
                     help="caption text naming what drives the pool")
@@ -987,6 +1126,7 @@ def main():
     ap.add_argument("--poster", type=float, default=19.0, help="film time (s) of the poster frame")
     args = ap.parse_args()
     args.preliminary = set(filter(None, args.preliminary.split(",")))
+    init(args)
     frames = Path(args.frames)
     frames.mkdir(parents=True, exist_ok=True)
     jobs, index = [], 0

@@ -65,12 +65,66 @@ def arc(case, um=250, snapshots=360, out=None, steps=6000, **kw):
     print("wrote", out, "wall", time.perf_counter() - t0, "s", flush=True)
 
 
-def pool(maps, n=32, out=None, h_contact=1e4, maps_period=None, t_tracer=22.0, t_off=30.0, t_end=42.0, dt_save=0.1, top=4.0):
+def arc_time(case, um=250, spinup=300, updates=700, every=2, u_every=4, stat_every=10, out=None, start=None, rotate_at=-1, **kw):
+    """Time-accurate furnace arc (local_time=False): `spinup` field updates unrecorded, then `updates` recorded ones with T
+    every `every`, u every `u_every`, the monitors every update and the anode maps every `stat_every` (their mean and rms are
+    saved as mean_anode_* and rms_anode_*; anode_* hold the means, which the pool reads). With rotate_at >= 0 the currents turn a quarter clockwise (seen from above) at that
+    recorded update. Saves the full fields of the last state as well."""
+    import dataclasses
+
+    from alloybot.arc import advance, anode_maps, diagnostics, fields, initial, setup
+    from run_arc import CASES, resume
+
+    cfg = CASES[case](fine=um * 1e-6, local_time=False, **kw)
+    geo = setup(cfg)
+    s, t0 = (resume(cfg, start) if start else initial(geo)), time.perf_counter()
+    for k in range(int(spinup) // 50):
+        s, mon = advance(cfg, geo, s, 50)
+        print("spin-up", (k + 1) * 50, {k_: round(float(v), 4) for k_, v in mon.items() if k_ in ("t_max", "u_max", "volts", "dt")}, flush=True)
+    Ts, us, mons, maps, t = [], [], [], [], 0.0
+    for i in range(int(updates)):
+        if i == int(rotate_at):  # the stepped pattern turns a quarter clockwise: azimuth q now carries the current of q + 1
+            cfg = dataclasses.replace(cfg, currents=tuple(cfg.currents[(q + 1) % 4] for q in range(4)))
+            geo = setup(cfg)
+        s, mon = advance(cfg, geo, s, 1)
+        t += float(mon["dt"]) * cfg.em_every
+        mons.append(dict(time=t, currents=list(cfg.currents), **{k: float(v) for k, v in mon.items()}))
+        if i % int(every) == 0:
+            Ts.append(np.asarray(s.T, np.float16))
+        if i % int(u_every) == 0:
+            us.append(np.asarray(s.u, np.float16))
+        if i % int(stat_every) == 0:
+            em = fields(cfg, geo, s.T, s.phi)
+            maps.append({k: np.asarray(v, np.float32) for k, v in anode_maps(cfg, geo, s, em, geo["gas"](s.T)).items()})
+        if i % 50 == 0:
+            print(i, round(t * 1e3, 3), "ms", {k: round(v, 4) for k, v in mons[-1].items() if k in ("t_max", "u_max", "volts")},
+                  round(time.perf_counter() - t0), "s", flush=True)
+    fields_, scal = diagnostics(cfg, geo, s)
+    stack = {k: np.stack([m[k] for m in maps]) for k in maps[0]}
+    stats = {}
+    for k in ("jz", "q_electron", "q_conduction", "pressure"):
+        stats[f"mean_anode_{k}"], stats[f"rms_anode_{k}"] = stack[k].mean(0), stack[k].std(0)
+    last = dict(fields_)
+    pre = slice(0, max(1, int(rotate_at) // int(stat_every))) if int(rotate_at) > 0 else slice(None)
+    for k in ("jz", "q_electron", "q_conduction", "pressure"):  # the pool reads anode_*: the time means (before a rotation)
+        last[f"anode_{k}"] = stack[k][pre].mean(0)
+    out = Path(out or ROOT / "movie_data" / f"arct_{case}_{um}um.npz")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    np.savez_compressed(out, T_hist=np.stack(Ts), u_hist=np.stack(us), t_hist=np.array([m["time"] for m in mons])[::int(every)],
+                        tu_hist=np.array([m["time"] for m in mons])[::int(u_every)], monitors=json.dumps(mons), scalars=json.dumps(scal, default=float),
+                        hist_anode_q=(stack["q_electron"] + stack["q_conduction"]).astype(np.float16), hist_anode_jz=stack["jz"].astype(np.float16),
+                        hist_anode_t=np.array([m["time"] for m in mons])[::int(stat_every)], time_accurate=True, converged=False, rotate_at=int(rotate_at),
+                        tips=np.array(cfg.tips), axes=np.array(cfg.axes), currents=np.array(cfg.currents), rod_radius=cfg.rod_radius,
+                        cone_half_angle=cfg.cone_half_angle, gas=cfg.gas, **stats, **{k: np.asarray(v, np.float32) for k, v in last.items()})
+    print("wrote", out, "wall", time.perf_counter() - t0, "s", flush=True)
+
+
+def pool(maps, n=32, out=None, h_contact=1e4, h_liquid=None, maps_period=None, t_tracer=22.0, t_off=30.0, t_end=42.0, dt_save=0.1, top=4.0):
     from alloybot import pool as P
     from run_pool import BUTTONS
 
     R, H = BUTTONS["3.4cm3"]
-    pl = P.Pool(R, H, P.electrodes(H), lambda t: jnp.ones(4), n=int(n), top=float(top), maps=str(maps), h_contact=float(h_contact),
+    pl = P.Pool(R, H, P.electrodes(H), lambda t: jnp.ones(4), n=int(n), top=float(top), maps=str(maps), h_contact=float(h_contact), **({"h_liquid": float(h_liquid)} if h_liquid else {}),
                 maps_period=float(maps_period) if maps_period else None)
     def march(self, s, steps, end):
         # Pool.march with a relative sliver test: its absolute 1e-15 s test is below the float64 spacing of t beyond 8 s
@@ -152,15 +206,18 @@ def pool(maps, n=32, out=None, h_contact=1e4, maps_period=None, t_tracer=22.0, t
     out.parent.mkdir(parents=True, exist_ok=True)
     stack = {k: np.stack([d[k] for d in snaps]) for k in snaps[0]}
     np.savez_compressed(out, x=pl.g["x"], z=pl.g["z"], dz=dz, R=R, H=H, metal=np.asarray(pl.g["metal"]), t_tracer=t_tracer, t_off=t_off,
-                        h_contact=float(h_contact), maps_period=float(maps_period or 0.0), maps=str(maps), T_liq=pl.v["T_liq"], T_sol=pl.v["T_sol"], **stack)
+                        h_contact=float(h_contact), h_liquid=float(h_liquid or h_contact), maps_period=float(maps_period or 0.0), maps=str(maps), T_liq=pl.v["T_liq"], T_sol=pl.v["T_sol"], **stack)
     print("wrote", out, "wall", time.perf_counter() - t0, "s", flush=True)
 
 
 if __name__ == "__main__":
     cmd, first, rest = sys.argv[1], sys.argv[2], sys.argv[3:]
     pos = [a for a in rest if "=" not in a]
-    kw = {k: (v if k in ("out", "cathode", "gas") else float(v)) for k, v in (a.split("=", 1) for a in rest if "=" in a)}
+    kw = {k: (v if k in ("out", "cathode", "gas", "start") else float(v)) for k, v in (a.split("=", 1) for a in rest if "=" in a)}
     if cmd == "arc":
         arc(first, *(int(p) for p in pos), **kw)
+    elif cmd == "arc_time":
+        arc_time(first, *(int(p) for p in pos), **{k: (int(v) if k in ("spinup", "updates", "every", "u_every", "stat_every", "rotate_at") else v)
+                                                   for k, v in kw.items()})
     else:
         pool(first, *(int(p) for p in pos), **kw)
