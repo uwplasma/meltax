@@ -3,7 +3,7 @@ temperature planes) and full/<same>.npz (all fields).
 
 Usage: python scripts/run_arc.py CASE [fine_spacing_um=200] [max_field_updates=3000] [key=value ...] [start=FULL.npz]
 """
-import json, sys, time
+import json, subprocess, sys, time
 from pathlib import Path
 
 import jax
@@ -13,7 +13,7 @@ import numpy as np
 
 from scipy.interpolate import RegularGridInterpolator
 
-from alloybot.arc import Arc, State, diagnostics, graded, initial, setup, solve
+from alloybot.arc import Arc, Diverged, State, diagnostics, graded, initial, setup, solve, summary
 
 
 def grid(fine, half, core, height, gap, coarse=None, below=1.5e-3, above=0.8e-3):
@@ -24,15 +24,16 @@ def grid(fine, half, core, height, gap, coarse=None, below=1.5e-3, above=0.8e-3)
     return (xy, xy, graded(0.0, height, fine, gap - below, gap + above, coarse))
 
 
-def alloybot(currents, tilt=35.0, gap=5e-3, ring=6e-3, fine=2e-4, top=0.011, coarse=None, phase=45.0, half=0.018, t_anode=2500.0, by=0.0, **kw):
+def alloybot(currents, tilt=35.0, gap=5e-3, ring=6e-3, fine=2e-4, top=0.011, coarse=None, phase=45.0, half=0.018, t_anode=2500.0, by=0.0, local_time=False, **kw):
     """Four cathodes at azimuths phase + 0, 90, 180, 270 degrees (counter-clockwise seen from above, x to the right), tilted
-    outward by `tilt` degrees; the domain ends `top` above the tips and `half` from the axis."""
+    outward by `tilt` degrees; the domain ends `top` above the tips and `half` from the axis. Time-accurate by default: the
+    colliding jets have no steady state (results/arc/ASSUMPTIONS.md, Numerics)."""
     th, az = np.deg2rad(tilt), np.deg2rad(phase + 90.0 * np.arange(4))
     tips = tuple((ring * np.cos(a), ring * np.sin(a), gap) for a in az)
     axes = tuple((np.sin(th) * np.cos(a), np.sin(th) * np.sin(a), np.cos(th)) for a in az)
     # t_anode: the melt surface (Ti-6Al-4V liquidus 1928 K, surface 2000-3500 K); by: uniform field from a return lead, T
     return Arc(edges=grid(fine, half, ring + 3e-3, gap + top, gap, coarse or 3.5e-4), tips=tips, axes=axes, currents=tuple(currents),
-               t_anode=t_anode, b_uniform=(0.0, by, 0.0), **kw)
+               t_anode=t_anode, b_uniform=(0.0, by, 0.0), local_time=local_time, **kw)
 
 
 def single(current, gap=10e-3, fine=2e-4, core=3e-3, coarse=3.5e-4, below=1.5e-3, above=0.8e-3, half=0.015, top=3e-3, tilt=0.0, **kw):
@@ -93,6 +94,7 @@ if __name__ == "__main__":
     case, um = sys.argv[1], int(sys.argv[2]) if len(sys.argv) > 2 else 200
     steps = int(sys.argv[3]) if len(sys.argv) > 3 else 3000
     extra = {k: v if k in ("start", "cathode", "gas", "anode_field") else float(v) for k, v in (a.split("=") for a in sys.argv[4:])}
+    extra.update({k: int(extra[k]) for k in ("local_time", "upwind", "em_every") if k in extra})
     start = extra.pop("start", None)  # full-field file of an earlier run to start from
     tag = "".join(f"_{v.replace('argon_lte_1atm_', '')}" if k in ("cathode", "gas") else f"_{k}{Path(v).stem}" if isinstance(v, str)
                   else f"_{k}{v:g}" for k, v in extra.items())
@@ -103,15 +105,28 @@ if __name__ == "__main__":
     t0 = time.perf_counter()
     # With a thermionic cathode one cell at the emission limit keeps switching, so only the drift of the monitors is tested.
     rule = dict(tol=np.inf if cfg.cathode == "thermionic" else 1e6, drift=5.0, min_time=4e-3)
-    state, geo, history = solve(cfg, steps=steps, state=resume(cfg, start) if start else None, **rule)
+    commit = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+    dirty = bool(subprocess.run(["git", "status", "--porcelain", "alloybot"], capture_output=True, text=True).stdout.strip())
+    meta = dict(case=case, cells=cfg.shape, fine_spacing_um=um, commit=commit + "+modified" * dirty, device=str(jax.devices()[0]),
+                config={k: getattr(cfg, k) for k in cfg.__dataclass_fields__ if k != "edges"})
+    name = out / f"{case}_{um}um{tag}.json"
+    try:
+        state, geo, history, stats = solve(cfg, steps=steps, state=resume(cfg, start) if start else None, **rule)
+    except Diverged as e:  # keep the record of the failed run, then stop with the error
+        name.write_text(json.dumps(dict(scalars=dict(meta, error=str(e), convergence=summary(e.history, cfg, steps)), history=e.history), indent=1))
+        raise
     fields, scalars = diagnostics(cfg, geo, state)
-    scalars.update(case=case, cells=cfg.shape, fine_spacing_um=um, wall_seconds=time.perf_counter() - t0,
-                   flow_steps=len(history) * 50 * cfg.em_every, last_change_K=history[-1]["change"], device=str(jax.devices()[0]),
-                   config={k: getattr(cfg, k) for k in cfg.__dataclass_fields__ if k != "edges"})
+    scalars.update(meta, wall_seconds=time.perf_counter() - t0, flow_steps=len(history) * 50 * cfg.em_every, last_change_K=history[-1]["change"],
+                   convergence=summary(history, cfg, steps))
     (out / "full").mkdir(exist_ok=True)  # all fields: too large for the repository, kept beside the maps
     np.savez_compressed(out / "full" / f"{case}_{um}um{tag}.npz", **{k: np.asarray(v, np.float32) for k, v in fields.items()})
     maps = {k: v for k, v in fields.items() if v.ndim < 3 or k.startswith("anode")}
+    if stats:  # time-accurate run: mean and rms of the anode maps over the second half of the record
+        maps.update({f"anode_{k}_{m}": v[m] for k, v in stats["maps"].items() for m in ("mean", "rms")})
+        scalars["statistics"] = dict(monitors=stats["monitors"], updates=stats["updates"])
     maps["T_plane_y0"], maps["T_plane_diagonal"] = fields["T"][:, cfg.shape[1] // 2, :], np.array([fields["T"][i, i, :] for i in range(min(cfg.shape[:2]))])
     np.savez_compressed(out / f"{case}_{um}um{tag}.npz", **{k: np.asarray(v, np.float32) for k, v in maps.items()})
-    (out / f"{case}_{um}um{tag}.json").write_text(json.dumps(dict(scalars=scalars, history=history), indent=1))
+    name.write_text(json.dumps(dict(scalars=scalars, history=history), indent=1))
     print(json.dumps({k: v for k, v in scalars.items() if k != "config"}, indent=1))
+    if not scalars["convergence"]["converged"]:
+        print(f"warning: not converged: the stop test was not met in {steps} field updates", flush=True)

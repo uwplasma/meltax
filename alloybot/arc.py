@@ -376,14 +376,18 @@ def _boundary_rhs(cfg, bk, Jv):
     Jb = [jax.ops.segment_sum(Jv[i].ravel(), bk["block_id"], bk["centre"].shape[0]) for i in range(3)]
     out = [jnp.zeros(Jv.shape[1:]) for _ in range(3)]
     c, ci = bk["centre"], bk["centre"] * jnp.array([1.0, 1.0, -1.0])  # block centres and their images below the anode
+    Jb = jnp.stack(Jb, -1)
+
+    def values(p):  # A at one face point: A_x, A_y odd about the anode, A_z even
+        d, di = 1.0 / jnp.linalg.norm(p - c, axis=-1), 1.0 / jnp.linalg.norm(p - ci, axis=-1)
+        return MU0 / (4 * np.pi) * jnp.concatenate([(d - di) @ Jb[:, :2], (d + di) @ Jb[:, 2:]])
     for (ax, end), P in zip(FACES, bk["faces"]):
-        d = 1.0 / jnp.linalg.norm(P[..., None, :] - c, axis=-1)
-        di = 1.0 / jnp.linalg.norm(P[..., None, :] - ci, axis=-1)
-        for i in range(3):  # A_x, A_y odd about the anode, A_z even
-            g = MU0 / (4 * np.pi) * ((d + di if i == 2 else d - di) @ Jb[i])
-            idx = [slice(None)] * 3
-            idx[ax] = end
-            out[i] = out[i].at[tuple(idx)].add(2.0 * g / w[ax][end] ** 2)
+        # points in batches, so the kernel never holds more than ~2^20 entries (the full point-by-block array grows as N^(5/3))
+        g = jax.lax.map(values, P.reshape(-1, 3), batch_size=max(1, 2**20 // c.shape[0])).reshape(P.shape)
+        idx = [slice(None)] * 3
+        idx[ax] = end
+        for i in range(3):
+            out[i] = out[i].at[tuple(idx)].add(2.0 * g[..., i] / w[ax][end] ** 2)
     return out
 
 
@@ -482,11 +486,16 @@ def step(cfg: Arc, geo, s: State, em):
     terms = energy_terms(cfg, geo, s.T, s.F, em, pr)
     rate = sum(terms.values()) / (rho * pr["cp"])
     dt_T = cfg.cfl / (speed + drift + inv_d2 * pr["k"] / (rho * pr["cp"]))  # local pseudo-time step of each cell
-    dt_T = dt_T if cfg.local_time else jnp.minimum(dt_T, dt)
+    if not cfg.local_time:  # time-accurate: one step for every cell and for the flow, within each explicit limit
+        dt = jnp.minimum(dt, jnp.min(jnp.where(g > 0, dt_T, jnp.inf)))
+    dt_T = dt_T if cfg.local_time else dt
     # At a held current the Joule heating falls as sigma rises with T; that feedback is taken implicitly.
     stiff = terms["joule"] * jnp.log(_sigma(cfg, geo, gas(s.T + 50.0), s.T + 50.0) / _sigma(cfg, geo, pr, s.T)) / 50.0 / (rho * pr["cp"])
     rate = rate / (1.0 + dt_T * jnp.maximum(stiff, 0.0))
-    dt_T = jnp.minimum(dt_T, cfg.dT_max / jnp.maximum(jnp.abs(rate), 1e-30))
+    if cfg.local_time:
+        dt_T = jnp.minimum(dt_T, cfg.dT_max / jnp.maximum(jnp.abs(rate), 1e-30))
+    else:  # the change limit shortens the common step instead of freezing the fastest cells
+        dt = dt_T = jnp.minimum(dt, cfg.dT_max / jnp.max(g * jnp.abs(rate)))
     T = jnp.where(g > 0, jnp.clip(s.T + dt_T * rate, gas.t0, gas.t0 + gas.dt * (gas.table.shape[0] - 1)), cfg.t_cathode)
     if cfg.cathode == "thermionic":  # tungsten: explicit conduction at its own stability limit (any heat capacity gives the same steady state)
         heat = sum(terms.values()) * cfg.cfl / (inv_d2 * 174.0 * (s.T / 300.0) ** -0.28)
@@ -512,8 +521,15 @@ def step(cfg: Arc, geo, s: State, em):
         u.append(g * (u_hat[ax] - dt * jnp.diff(pf, axis=ax) / _r(w[ax], ax) / rho))
     u = jnp.stack(u)
     vol = _volume(w)
+    pr1 = gas(T)
+    mach = jnp.sqrt(jnp.sum(u**2, 0) * pr1["rho"] / (5.0 / 3.0 * gas.pressure))  # against the frozen monatomic sound speed
+    rad_stiff = -4 * jnp.pi * cfg.radiation_scale * (gas(s.T + 50.0)["nec"] - pr["nec"]) / 50.0 / (rho * pr["cp"])  # d(rate)/dT
     mon = dict(energy=jnp.sum(g * sum(terms.values()) * vol) / jnp.sum(g * terms["joule"] * vol), dt=dt, t_max=jnp.max(g * T), t_rod=jnp.max((1 - g) * T), u_max=jnp.max(jnp.abs(u)), volts=em["volts_axis"] if cfg.cathode == "plane" else em["volts"],
-               change=jnp.max(jnp.abs(T - s.T)), pcg_phi=em["pcg"], pcg_p=iterations)
+               change=jnp.max(jnp.abs(T - s.T)), pcg_phi=em["pcg"], pcg_p=iterations,
+               t_min=jnp.min(jnp.where(g > 0, T, jnp.inf)), rho_min=jnp.min(jnp.where(g > 0, pr1["rho"], jnp.inf)), mach=jnp.max(g * mach), where=jnp.argmax(g * mach) * 1.0, where_dT=jnp.argmax(g * jnp.abs(T - s.T)) * 1.0,
+               cfl_u=dt * jnp.max(g * speed), cfl_visc=dt * jnp.max(g * inv_d2 * pr["mu"] / rho), dtT_ratio=jnp.max(g * dt_T) / dt,
+               capped=jnp.sum(g * (jnp.abs(T - s.T) > 0.999 * cfg.dT_max)) * 1.0, src_rad=jnp.max(g * dt_T * jnp.maximum(-rad_stiff, 0.0)),
+               src_joule=jnp.max(g * dt_T * jnp.maximum(stiff, 0.0)))
     return State(T, u, F, p, em["phi"]), mon
 
 
@@ -530,15 +546,23 @@ def advance(cfg: Arc, geo, s: State, n: int):
 advance = jax.jit(advance, static_argnums=(0, 3))
 
 
+def anode_maps(cfg: Arc, geo, s: State, em, pr):
+    """Anode-plane maps as NumPy arrays: current density leaving the anode (A/m^2; electrons enter where it is positive),
+    electron and conduction heat fluxes (W/m^2), pressure and gas temperature in the first cell."""
+    jz = np.asarray(em["Jf"][2][:, :, 0])
+    T0 = np.asarray(s.T[:, :, 0])
+    return dict(jz=jz, q_electron=np.abs(jz) * (cfg.work_function + 2.5 * KB * T0 / QE), pressure=np.asarray(s.p[:, :, 0]), T=T0,
+                q_conduction=np.asarray(2 * pr["k"][:, :, 0] * (s.T[:, :, 0] - geo["anode_T"][:, :, 0]) / widths(cfg)[2][0]))
+
+
 def diagnostics(cfg: Arc, geo, s: State):
     """Fields, anode-plane maps and integral balances of a state, as NumPy arrays and floats."""
     w, g = widths(cfg), geo["gasmask"]
     vol, area = _volume(w), np.outer(w[0], w[1])
     em, pr = fields(cfg, geo, s.T, s.phi), geo["gas"](s.T)
     terms = energy_terms(cfg, geo, s.T, s.F, em, pr)
-    jz = np.asarray(em["Jf"][2][:, :, 0])  # A/m^2 leaving the anode into the gas: electrons enter the anode where it is positive
-    q_cond = np.asarray(2 * pr["k"][:, :, 0] * (s.T[:, :, 0] - geo["anode_T"][:, :, 0]) / w[2][0])
-    q_electron = np.abs(jz) * (cfg.work_function + 2.5 * KB * np.asarray(s.T[:, :, 0]) / QE)
+    a = anode_maps(cfg, geo, s, em, pr)
+    jz, q_cond, q_electron = a["jz"], a["q_conduction"], a["q_electron"]
     power = np.asarray(4 * np.pi * cfg.radiation_scale * pr["nec"] * g) * vol  # W per cell, optically thin
     hot = np.argwhere(power > 1e-6 * power.max())
     X, Y = np.meshgrid(geo["x"], geo["y"], indexing="ij")
@@ -629,26 +653,105 @@ def scalings(cfg: Arc, geo, s: State, em, pr):
     return rows
 
 
-def solve(cfg: Arc, steps=20000, chunk=50, tol=5e6, drift=20.0, min_time=5e-4, state=None, log=print, energy_tol=0.02):
-    """March up to `steps` field updates in chunks of `chunk`, to a steady state.
+def solve(cfg: Arc, steps=20000, chunk=50, tol=5e6, drift=20.0, min_time=5e-4, state=None, log=print, energy_tol=0.02, mean_tol=0.02):
+    """March up to `steps` field updates in chunks of `chunk`; returns the state, geometry, history and statistics.
 
-    Stops once `min_time` seconds of pseudo-time have passed, T changes by less than `tol` kelvin per second and
-    the peak gas and cathode temperatures, peak speed and voltage each drift by less than the fraction `drift` per second,
-    and the volume energy balance closes to `energy_tol` of the Joule power."""
+    With `cfg.local_time` (pseudo-time to a steady state) it stops once `min_time` seconds of pseudo-time have passed, T
+    changes by less than `tol` kelvin per second, the peak gas and cathode temperatures, peak speed and voltage each drift
+    by less than the fraction `drift` per second, and the volume energy balance closes to `energy_tol` of the Joule power;
+    the statistics are None. Time-accurate (`local_time=False`), it samples the monitors and anode maps after each chunk
+    and stops once the record is statistically stationary (see stationary()); the statistics are the mean and rms of the
+    samples in the second half of the record."""
     geo = setup(cfg)
     s = initial(geo) if state is None else state
-    history, elapsed = [], 0.0
+    history, samples = [], []
     for done in range(chunk, steps + 1, chunk):
         s, mon = advance(cfg, geo, s, chunk)
         history.append({k: float(v) for k, v in mon.items()})
-        h, span = history[-1], float(mon["dt"]) * chunk * cfg.em_every
-        elapsed += span
+        h = history[-1]
         h["solver_capped"] = float(max(h["pcg_phi"], h["pcg_p"]) >= cfg.pcg_steps)
         if log:
             log(f"{done:7d} " + " ".join(f"{k}={v:.4g}" for k, v in h.items()), flush=True)
             if h["solver_capped"]:
                 log(f"warning: a pressure or potential solve reached its {cfg.pcg_steps}-iteration cap", flush=True)
-        steady = len(history) > 1 and all(abs(h[k] - history[-2][k]) < drift * span * abs(h[k]) for k in ("t_max", "u_max", "volts", "t_rod"))
-        if not np.isfinite(h["t_max"]) or (elapsed >= min_time and steady and (cfg.local_time or h["change"] < tol * h["dt"]) and abs(h["energy"]) < energy_tol):
+        try:
+            check(cfg, geo, s, h, done)
+        except Diverged as e:
+            e.history = history
+            raise
+        if cfg.local_time:
+            h["stop"] = float(stop_met(history, cfg, chunk, tol, drift, min_time, energy_tol))
+        else:
+            em = fields(cfg, geo, s.T, s.phi)
+            samples.append(anode_maps(cfg, geo, s, em, geo["gas"](s.T)))
+            h["stop"] = float(stationary(history, cfg, chunk, min_time, mean_tol, energy_tol))
+        if h["stop"]:
             break
-    return s, geo, history
+    return s, geo, history, None if cfg.local_time else statistics(history, samples)
+
+
+def _window(history):
+    return slice(len(history) // 2, len(history))
+
+
+def stationary(history, cfg, chunk=50, min_time=5e-4, mean_tol=0.02, energy_tol=0.02):
+    """Time-accurate stop test (batch means): after `min_time` seconds, over the second half of the record, the means of
+    the voltage, peak temperature and peak speed in its two halves agree to `mean_tol` of the mean, and the mean energy
+    residual (heat stored) is below `energy_tol` of the Joule power."""
+    win = history[_window(history)]
+    if sum(r["dt"] for r in history) * chunk * cfg.em_every < min_time or len(win) < 4:
+        return False
+    a, b = win[: len(win) // 2], win[len(win) // 2:]
+    mean = lambda rows, k: np.mean([r[k] for r in rows])
+    return all(abs(mean(a, k) - mean(b, k)) < mean_tol * abs(mean(win, k)) for k in ("volts", "t_max", "u_max")) and abs(mean(win, "energy")) < energy_tol
+
+
+def statistics(history, samples):
+    """Mean and rms deviation of the monitors and anode maps over the second half of a time-accurate record."""
+    win = _window(history)
+    out = {k: dict(mean=float(np.mean(v)), rms=float(np.std(v))) for k in history[0] for v in [[r[k] for r in history[win]]]}
+    maps = {k: np.array([m[k] for m in samples[win]]) for k in samples[0]}
+    return dict(monitors=out, updates=[win.start, len(history)], maps={k: dict(mean=v.mean(0), rms=v.std(0)) for k, v in maps.items()})
+
+
+def stop_met(history, cfg, chunk=50, tol=5e6, drift=20.0, min_time=5e-4, energy_tol=0.02):
+    """The stop test of solve() on the last record of `history` (also for runs whose json predates the `stop` flag)."""
+    h, span = history[-1], history[-1]["dt"] * chunk * cfg.em_every
+    steady = len(history) > 1 and all(abs(h[k] - history[-2][k]) < drift * span * abs(h[k]) for k in ("t_max", "u_max", "volts", "t_rod"))
+    elapsed = sum(r["dt"] for r in history) * chunk * cfg.em_every
+    return elapsed >= min_time and steady and (cfg.local_time or h["change"] < tol * h["dt"]) and abs(h["energy"]) < energy_tol
+
+
+class Diverged(RuntimeError):
+    """The march left the range where the model is defined; the message names the field update and the cell."""
+
+
+def check(cfg, geo, s: State, h, done):
+    """Raise Diverged on a non-finite field, a gas temperature at either end of the property table (the clip would
+    otherwise hide it; the lower end only where it is below every boundary temperature) or a Mach number of 1 or more, where the low-Mach (pressure projection) formulation does not apply."""
+    gas, g, T = geo["gas"], np.asarray(geo["gasmask"]) > 0, np.asarray(s.T)
+    bad = {f"non-finite {k}": ~np.isfinite(np.asarray(v).reshape((-1,) + T.shape)).any(0) for k, v in s._asdict().items() if k != "F"}
+    floor = gas.t0 if gas.t0 < min(cfg.t_ambient, float(np.min(geo["anode_T"]))) else -np.inf  # 300 K can be a boundary value
+    bad["T at an end of the property table"] = g & ((T <= floor) | (T >= gas.t0 + gas.dt * (gas.table.shape[0] - 1)))
+    bad["Mach number >= 1"] = np.isin(np.arange(T.size), [int(h["where"])] if not h["mach"] < 1.0 else []).reshape(T.shape)
+    for k, v in bad.items():
+        if v.any():
+            i = tuple(int(c) for c in np.argwhere(v)[0])
+            raise Diverged(f"field update {done}: {k} at cell {i}, (x, y, z) = ({geo['x'][i[0]]:.4g}, {geo['y'][i[1]]:.4g}, {geo['z'][i[2]]:.4g}) m; "
+                           f"T_max {h['t_max']:.4g} K, u_max {h['u_max']:.4g} m/s, Mach {h['mach']:.3g}")
+
+
+def summary(history, cfg, steps, chunk=50):
+    """Convergence record of a run: whether the stop test was met or the run ended at the update cap, final residuals, and
+    for each monitor over the last third of the run whether it moved monotonically or oscillated (direction reversals in
+    more than half of the intervals) and its relative range."""
+    last = history[max(0, len(history) - max(3, len(history) // 3)):]
+    out = dict(mode="pseudo-time" if cfg.local_time else "time-accurate", converged=bool(history[-1].get("stop")), at_update_cap=len(history) * chunk >= steps and not history[-1].get("stop"),
+               field_updates=len(history) * chunk, energy_residual=history[-1]["energy"], last_change_K=history[-1]["change"],
+               solver_capped_records=int(sum(h["solver_capped"] for h in history)), max_pcg_phi=max(h["pcg_phi"] for h in history),
+               max_pcg_p=max(h["pcg_p"] for h in history), max_mach=max(h["mach"] for h in history))
+    for k in ("volts", "t_max", "u_max", "energy"):
+        d = np.diff([h[k] for h in last])
+        flips = int(np.sum(np.sign(d[1:]) * np.sign(d[:-1]) < 0))
+        out[k] = dict(monotone=flips == 0, oscillating=flips > len(d) // 2, range=float(np.ptp([h[k] for h in last]) / max(abs(last[-1][k]), 1e-300)))
+    return out

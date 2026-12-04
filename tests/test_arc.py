@@ -105,7 +105,7 @@ def test_field_of_the_tip_plane_arc_is_the_enclosed_current_field_and_its_pinch_
 @pytest.mark.slow
 def test_coarse_arc_reaches_a_steady_state_whose_energy_balance_closes():
     cfg = Arc(edges=uniform((24, 24, 18), (0.024, 0.024, 0.018)))
-    state, geo, history = solve(cfg, steps=400, chunk=50, tol=1e6, log=None)
+    state, geo, history, _ = solve(cfg, steps=400, chunk=50, tol=1e6, log=None)
     _, s = diagnostics(cfg, geo, state)
     assert history[-1]["change"] < 2.0  # kelvin per step
     assert s["current_anode"] == pytest.approx(200.0, rel=1e-4)
@@ -205,3 +205,18 @@ def test_merged_ring_thrust_reduces_to_one_channel_and_splitting_lowers_it():
     assert merged_ring_thrust(460.0, 1, 1e-3, 1e-3, 5e-3) == pytest.approx(jet_thrust(460.0, 1e-3, 5e-3), rel=1e-12)
     a_c = lambda i: np.sqrt(i / (np.pi * 1.2e8))  # equivalent radius of the tip-plane current
     assert merged_ring_thrust(460.0, 4, 2.5e-3, a_c(115.0), 5e-3) < merged_ring_thrust(460.0, 1, a_c(460.0), a_c(460.0), 5e-3)
+
+
+@pytest.mark.slow
+def test_coarse_furnace_march_keeps_the_minimum_principle_and_a_quiet_far_field():
+    # Four tilted 115 A arcs at 0.8 mm. With the temperature on local pseudo-time and the flow on the global step, the
+    # gas fell below every boundary temperature by update 375 and the cold far field accelerated until the run blew up
+    # (Mach 1 at update 1340 at 0.4 mm); the time-accurate march keeps T >= 1000 K and Mach < 0.2 (Mach 0.18 at 0.4 mm).
+    import sys
+    sys.path.insert(0, "scripts")
+    from run_arc import CASES
+    cfg = CASES["alloybot_4x115"](fine=8e-4, coarse=1.6e-3)
+    assert not cfg.local_time
+    _, _, history, stats = solve(cfg, steps=450, chunk=25, min_time=1.0, log=None)
+    assert min(h["t_min"] for h in history) >= min(cfg.t_ambient, cfg.t_anode) - 1e-6
+    assert max(h["mach"] for h in history) < 0.2 and stats["monitors"]["energy"]["rms"] < 1.0

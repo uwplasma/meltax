@@ -59,6 +59,17 @@ def load(stem):
     return json.loads((RES / f"{stem}.json").read_text())["scalars"], np.load(RES / "full" / f"{stem}.npz")
 
 
+def converged(stem):
+    """Whether the run met its stop test (recomputed from the history for runs older than the `convergence` record)."""
+    from types import SimpleNamespace
+    from alloybot.arc import stop_met
+    d = json.loads((RES / f"{stem}.json").read_text())
+    if "convergence" in d["scalars"]:
+        return d["scalars"]["convergence"]["converged"]
+    c = d["scalars"]["config"]
+    return stop_met(d["history"], SimpleNamespace(em_every=c["em_every"], local_time=c.get("local_time", True)), 50, 1e6, 5.0, 4e-3)
+
+
 def axis(d, tip):
     """On-axis T (K), downward speed (m/s), pressure (Pa), |J_z|, |E_z|, potential above the tip value; and depth below the tip in mm."""
     ix, iy = np.argmin(np.abs(d["x"])), np.argmin(np.abs(d["y"]))
@@ -126,7 +137,7 @@ def main(out):
         hs = sorted(grids, reverse=True)
         vals = {h: table_ii(*load(grids[h])) for h in hs}
         w(f"\n## {current} A, 10 mm: Hsu et al. Table II (p. 1297) against the model, tip spacing in um\n")
-        w("| quantity | Table II | " + " | ".join(f"{h} um" for h in hs) + " | finest / reference | grid convergence |")
+        w("| quantity | Table II | " + " | ".join(f"{h} um" + ("" if converged(grids[h]) else " (not converged)") for h in hs) + " | finest / reference | grid convergence |")
         w("|" + "---|" * (len(hs) + 4))
         for i, n in enumerate(NAMES):
             ref, v = TABLE_II[current][i], [vals[h][i] for h in hs]
