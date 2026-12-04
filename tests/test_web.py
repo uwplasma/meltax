@@ -86,7 +86,7 @@ def test_http_api(server):
         assert call(server, "GET", path)[0] == 400
     assert call(server, "GET", "/api/jobs/zzzz")[0] == 404 and call(server, "GET", "/api/jobs/0123456789abcdef")[0] == 404
     assert call(server, "GET", "/web.py")[0] == 404 and call(server, "PUT", "/api/instant")[0] == 501
-    for name in ("pool/case_steady_4x115_n32", "arc/alloybot_4x115_200um"):
+    for name in (next(c for c in meta["cases"] if c.startswith("pool/")), next(c for c in meta["cases"] if c.startswith("arc/"))):
         st, d = call(server, "GET", "/api/case?name=" + name)
         assert st == 200 and d["source"].startswith("precomputed")
     assert len(d["maps"]["q"]["data"]) == d["nx"] * d["ny"]

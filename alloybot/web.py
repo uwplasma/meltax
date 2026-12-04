@@ -352,14 +352,15 @@ def job_result(key):
 
 
 def cases():
-    """Precomputed cases: name -> path stem, for the arc and pool .npz files under results/."""
-    return {f"{kind}/{f.stem}": f.with_suffix("") for kind in ("arc", "pool") for f in sorted((RESULTS / kind).glob("*.npz")) if f.with_suffix(".json").exists()}
+    """Precomputed cases: name -> path stem, for the .npz files of results/arc, results/pool and results/arc/superseded."""
+    return {f"{kind}/{f.stem}": f.with_suffix("") for kind in ("arc", "pool", "arc/superseded") for f in sorted((RESULTS / kind).glob("*.npz"))
+            if f.with_suffix(".json").exists()}
 
 
 def case_payload(name):
     stem = cases()[name]
     a, j = np.load(stem.with_suffix(".npz")), json.loads(stem.with_suffix(".json").read_text())
-    src = f"precomputed: results/{name}.npz"
+    src = f"precomputed: results/{name}.npz" + (" (superseded: see results/arc/superseded/README.md)" if "superseded" in name else "")
     if name.startswith("pool/"):
         x, z = a["x"], a["z"]
         R, H = j.get("R", x.max()), j.get("H", z.max() + 0.5 * (z[-1] - z[-2]))
@@ -389,7 +390,7 @@ def case_payload(name):
 
 
 # ---------------------------------------------------------------- status and documentation, read at request time
-DOCS = ("arc/README.md", "arc/HANDOFF.md", "pool/README.md", "pool/validation.md", "pool/HANDOFF.md")
+DOCS = ("arc/README.md", "arc/HANDOFF.md", "arc/superseded/README.md", "pool/README.md", "pool/validation.md", "pool/HANDOFF.md")
 
 
 def status_text():

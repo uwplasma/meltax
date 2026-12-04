@@ -170,7 +170,7 @@ function viewer(host){
       :[[["map","anode map"],["map3d","anode map, 3-D"],["plane","temperature plane"]],Object.entries(D.maps).map(([k,v])=>[k,`${v.label} (${v.unit})`])];
     V.view.replaceChildren(...opts[0].map(([v,t])=>el("option",{value:v},t)));V.field.replaceChildren(...opts[1].map(([v,t])=>el("option",{value:v},t)));
     V.trow.replaceChildren(lab("Time",V.time),V.tl,V.pl);V.time.max=(D.frames?.length||1)-1;V.time.value=V.fi;V.trow.style.display=D.frames?.length>1?"":"none";
-    V.head.replaceChildren(el("span",{class:"chip"},D.source),el("span",{class:"chip prelim",title:D.kind==="arc"?"pressures and speeds of filament-rod runs are upper bounds; voltage 20-27 % low against Hsu":"hot-spot temperatures and Al loss are being corrected"},"preliminary"));
+    V.head.replaceChildren(el("span",{class:"chip"+(D.source.includes("superseded")?" prelim":"")},D.source),el("span",{class:"chip prelim",title:D.kind==="arc"?"pressures and speeds of filament-rod runs are upper bounds; voltage 20-27 % low against Hsu":"hot-spot temperatures and Al loss are being corrected"},"preliminary"));
     V.sc.replaceChildren(el("table",{},...Object.entries(D.scalars).filter(([k,v])=>v!=null).map(([k,v])=>el("tr",{},el("td",{},k),el("td",{class:"num"},typeof v==="number"?fmt(v):v)))));
     V.setPos();draw(V);history(V)};
   return V}
