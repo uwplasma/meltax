@@ -42,7 +42,7 @@ PARAMS.update({
     "tilt": ("Rod tilt from the vertical", "deg", 35.0, (0.0, 60.0), (25.0, 45.0), "estimated", "from photographs; arc runs 25-45 deg", math.pi / 180),
     "gap": ("Tip height above the melt", "mm", 5.0, (1.0, 15.0), (3.0, 8.0), "assumed", "not published; arc runs 3-8 mm", 1e-3),
     "r_tip": ("Radius of the circle of tips", "mm", 6.0, (0.0, 20.0), (5.0, 7.0), "estimated", "from photographs; only 6 mm was run", 1e-3),
-    "rod": ("Rod diameter", "mm", 3.2, (1.0, 6.4), (2.4, 4.0), "assumed", "common welding rod, 60 deg cone; bounds the cathode spot", 1e-3),
+    "rod": ("Rod diameter", "mm", 3.2, (1.0, 6.4), (2.4, 4.0), "assumed", "common welding rod, 60 deg cone; drawn in the scene, enters only the arc model", 1e-3),
     "pressure": ("Argon pressure", "kPa", 101.325, (10.0, 200.0), (90.0, 110.0), "assumed", "1 atm; the gas tables and the 3-D run are at 1 atm, pressure enters the Al loss only", 1e3),
     "volume": ("Button volume", "cm3", 3.4, (0.3, 60.0), (1.0, 25.0), "published", "1-5 cm3 basic crucible (3.4 shown), 25 cm3 large crucible", 1e-6),
     "h_contact": ("Contact conductance, button to hearth", "W/m2K", 3.0e3, (100.0, 1e5), (375.0, 1e4), "assumed", M.P["h_contact"][3], 1.0),
@@ -63,25 +63,47 @@ UNKNOWN.update({
     "j_max": (1.2e8, 6e7, 2.4e8, "cathode current density", "A/m2", "Hsu et al. 1983; assumption for 3.2 mm rods (results/arc/ASSUMPTIONS.md)"),
     "film": (1e-3, 3e-4, 1e-3, "argon film thickness for evaporation", "m", "assumed, 0.3-1 mm (results/pool/HANDOFF.md)"),
 })
-# output: label, unit, display scale from SI, provenance, preliminary, formula
+# output: label, unit, display scale from SI, provenance, preliminary, formula (text), formula (TeX), group, sparkline input
+G_ARC, G_HEAT, G_MELT, G_FLOW, G_EVAP = "Arc", "Heat to the button", "Melt", "Flow and mixing", "Evaporation"
 OUTPUTS = {
-    "E_col": ("Column electric field", "V/mm", 1e-3, "formula", False, "E = sqrt(4 pi eps_N / sigma) at the column temperature (theory.column_field)"),
-    "a_col": ("Column radius, largest current", "mm", 1e3, "formula", False, "a = sqrt(I / (pi sigma E)) (theory.column_radius)"),
-    "p_pinch": ("Pinch pressure at the cathode", "Pa", 1.0, "formula", True, "p = mu0 I^2 / (4 pi^2 a_c^2), a_c = min(sqrt(I / (pi j_max)), rod radius) (theory.pinch_pressure)"),
-    "u_jet": ("Cathode jet speed", "m/s", 1.0, "formula", True, "v = sqrt(2 p / rho(T_jet)) (theory.jet_speed)"),
-    "P_anode": ("Arc heat landing on the button", "W", 1.0, "formula", True, "P = eta V sum(I) x captured fraction of a Gaussian of radius sigma_q at the arc foot (pool.captured_fraction)"),
-    "q_peak": ("Peak heat flux, largest current", "MW/m2", 1e-6, "formula", True, "q = eta V I / (2 pi sigma_q^2)"),
-    "u_L": ("Lorentz speed in the melt", "m/s", 1.0, "formula", False, "u = I / (2 pi a_eff) sqrt(mu0 / rho), a_eff^2 = sigma_j^2 + r_f^2 / 2 (theory.lorentz_speed_ring)"),
-    "u_M": ("Marangoni surface speed", "m/s", 1.0, "formula", False, "u = sqrt(|dgamma/dT| q sqrt(alpha nu) / (mu k)) (theory.marangoni_speed)"),
-    "dT_spot": ("Superheat under the arc spot", "K", 1.0, "formula", True, "dT = (q / k) sqrt(alpha sigma_q / u_M) (theory.marangoni_superheat)"),
-    "skull": ("Skull thickness", "mm", 1e3, "reduced model", False, "steady balance of a sessile drop, 150 deg contact angle (pool.drop_balance)"),
-    "melt_fraction": ("Melt fraction", "%", 100.0, "reduced model", False, "1 - skull volume / button volume (pool.drop_balance)"),
-    "T_bulk": ("Bulk melt temperature", "K", 1.0, "reduced model", False, "well-mixed liquid; the melting point while a skull exists (pool.drop_balance)"),
-    "T_peak": ("Hottest surface temperature", "K", 1.0, "reduced model", True, "T_bulk + superheat under the spots (pool.drop_balance)"),
-    "t_melt_min": ("Time to melt, energy bound", "s", 1.0, "formula", False, "t >= m (c_p (T_sol - T_water) + L) f / P: all landed heat goes into the button"),
-    "al_loss": ("Al evaporation rate", "mg/s", 1e6, "reduced model", True, "metal.evaporation through the argon film at T_peak on the spots and T_bulk elsewhere"),
-    "al_loss_wt": ("Al lost per melt (melt time input)", "wt.%", 100.0, "reduced model", True, "Al evaporation rate x melt time / button mass"),
-    "t_mix": ("Mixing time", "s", 1.0, "formula", False, "t = (L / 2u) ln(u L / D), L = contact radius, u = max(u_L, u_M), D = 5e-9 m2/s (theory.mixing_time)"),
+    "E_col": ("Column electric field", "V/mm", 1e-3, "formula", False, "radiation-limited column at the column temperature (theory.column_field)",
+              r"E=\sqrt{4\pi\varepsilon_N(T_c)/\sigma(T_c)}", G_ARC, "T_col"),
+    "a_col": ("Column radius, largest current", "mm", 1e3, "formula", False, "channel that carries the current at that field (theory.column_radius)",
+              r"a=\sqrt{I_{\max}/(\pi\sigma E)}", G_ARC, "scale"),
+    "p_pinch": ("Pinch pressure at the cathode", "Pa", 1.0, "formula", True, "exponential cathode current profile (theory.pinch_pressure_exponential)",
+                r"p_c=\left(\ln 2-\tfrac12\right)\frac{\mu_0 I_{\max} j_{\max}}{2\pi}", G_ARC, "scale"),
+    "u_jet": ("Cathode jet speed", "m/s", 1.0, "formula", True, "Maecker jet from the pinch pressure, gas density at the peak arc temperature",
+              r"v=\sqrt{2p_c/\rho(T_{\rm jet})}", G_ARC, "scale"),
+    "P_anode": ("Arc heat landing on the button", "W", 1.0, "formula", True, "a Gaussian of radius sigma_q at each arc foot, the part that falls on the button (pool.captured_fraction)",
+                r"P=\eta V\sum_k I_k\,f_{\rm cap}(R,r_f,\sigma_q)", G_HEAT, "scale"),
+    "q_peak": ("Peak heat flux, largest current", "MW/m2", 1e-6, "formula", True, "peak of the Gaussian heat flux of the largest current",
+               r"q=\eta V I_{\max}/(2\pi\sigma_q^2)", G_HEAT, "scale"),
+    "P_rad": ("Radiated by the button", "W", 1.0, "reduced model", False, "free surface at the bulk temperature, spots at the peak temperature (pool.drop_balance)",
+              r"P_{\rm rad}=\epsilon\sigma_{SB}\left[(T^4-T_w^4)(A_f-A_s)+((T+\Delta T)^4-T_w^4)A_s\right]", G_HEAT, "emissivity"),
+    "P_hearth": ("Into the water-cooled hearth", "W", 1.0, "reduced model", False, "through the skull and the contact conductance (pool.drop_balance)",
+                 r"P_h=A_c\,(T_m-T_w)/(s/k_s+1/h)", G_HEAT, "h_contact"),
+    "melt_fraction": ("Melt fraction", "%", 100.0, "reduced model", False, "steady balance of a sessile drop, 150 deg contact angle; well-mixed liquid (pool.drop_balance)",
+                      r"f=1-V_{\rm skull}(s)/V", G_MELT, "h_contact"),
+    "skull": ("Skull thickness", "mm", 1e3, "reduced model", False, "solid layer that carries the heat left over to the hearth (pool.drop_balance)",
+              r"s=k_s\left[(T_m-T_w)A_c/P_{\rm free}-1/h\right]", G_MELT, "h_contact"),
+    "T_bulk": ("Bulk melt temperature", "K", 1.0, "reduced model", False, "melting point while a skull exists, else the balance temperature (pool.drop_balance)",
+               r"P=\text{losses}(T)+hA_c(T-T_w)", G_MELT, "h_contact"),
+    "T_peak": ("Hottest surface temperature", "K", 1.0, "reduced model", True, "bulk temperature plus the superheat under the spots (pool.drop_balance)",
+               r"T_{\rm peak}=T+\Delta T", G_MELT, "scale"),
+    "dT_spot": ("Superheat under an arc spot", "K", 1.0, "formula", True, "thermocapillary boundary layer under the spot (theory.marangoni_superheat)",
+                r"\Delta T=\frac{q}{k}\sqrt{\alpha\sigma_q/u_M}", G_MELT, "scale"),
+    "t_melt_min": ("Time to melt, lower bound", "s", 1.0, "formula", False, "all landed heat goes into heating and melting the button",
+                   r"t\ge m\,[c_p(T_s-T_w)+L]\,f/P", G_MELT, "volume"),
+    "u_L": ("Lorentz speed in the melt", "m/s", 1.0, "formula", False, "spot currents merged into one column below the surface (theory.lorentz_speed_ring)",
+            r"u_L=\frac{I}{2\pi a_{\rm eff}}\sqrt{\mu_0/\rho},\ a_{\rm eff}^2=\sigma_j^2+r_f^2/2", G_FLOW, "scale"),
+    "u_M": ("Marangoni surface speed", "m/s", 1.0, "formula", False, "thermocapillary flow under the heat flux at low Prandtl number (theory.marangoni_speed)",
+            r"u_M=\sqrt{|\gamma_T|\,q\sqrt{\alpha\nu}/(\mu k)}", G_FLOW, "scale"),
+    "t_mix": ("Mixing time, lower bound", "s", 1.0, "formula", False, "chaotic stirring at the fastest speed; the coarse 3-D runs mix 3-15 times slower (theory.mixing_time)",
+              r"t\ge\frac{L}{2u}\ln\frac{uL}{D},\ u=\max(u_L,u_M)", G_FLOW, "scale"),
+    "al_loss": ("Al evaporation rate", "mg/s", 1e6, "reduced model", True, "Hertz-Knudsen in series with Stefan flow through the argon film, spots at the peak temperature (metal.evaporation)",
+                r"\dot m=\sum_{\rm surface} j_{\rm Al}(T)\,A", G_EVAP, "h_contact"),
+    "al_loss_wt": ("Al lost per melt", "wt.%", 100.0, "reduced model", True, "evaporation rate times the melt time, over the button mass",
+                   r"\Delta w=\dot m\,t_{\rm melt}/m", G_EVAP, "h_contact"),
 }
 
 
@@ -151,7 +173,6 @@ def reduced(s, u):
     v = {**M.V, **ALLOYS[s["alloy"]], **{k: u[k] for k in u if k in M.V}, "emissivity": s["emissivity"]}
     gc, gj = gas(u["T_col"]), gas(u["T_jet"])
     E = T.column_field(gc["sigma"], gc["nec"])
-    a_c = min(np.sqrt(Imax / (np.pi * u["j_max"])), 0.5 * s["rod"])
     drop = P.sessile_drop(s["volume"])
     r_f = abs(s["r_tip"] - s["gap"] * np.tan(s["tilt"]))  # arc foot: the rod axis continued to the melt (pool.electrodes)
     eta_V = v["arc_efficiency"] * v["arc_voltage"]
@@ -161,12 +182,14 @@ def reduced(s, u):
     uM = T.marangoni_speed(v["dgamma_dT"], q, v["mu"], v["k_liq"], nu, alpha)
     uL = T.lorentz_speed_ring(Itot, nact, v["sigma_j"], r_f, v["rho"])
     b = _balance(s["volume"], power, s["h_contact"], u["film"], q, nact, tuple(sorted((k, x) for k, x in v.items() if k != "h_contact")))
-    al = lambda T_: float(M.evaporation(np.float64(T_), u["film"], p=s["pressure"])[0]["Al"])
+    vap = {**M.VAPOUR, "Al": (*M.VAPOUR["Al"][:3], u["gamma_Al"] * M.X["Al"])}  # the activity coefficient is an unknown input
+    al = lambda T_: float(M.evaporation(np.float64(T_), u["film"], p=s["pressure"], species=vap)[0]["Al"])
     As = min(nact * np.pi * v["sigma_q"] ** 2, b["free_area"])
     loss = al(b["T_peak"]) * As + al(b["T_bulk"]) * (b["free_area"] - As)
     mass = v["rho"] * s["volume"]
-    return dict(E_col=E, a_col=T.column_radius(Imax, gc["sigma"], gc["nec"]), p_pinch=T.pinch_pressure(Imax, a_c), u_jet=T.jet_speed(Imax, a_c, gj["rho"]),
-                P_anode=power, q_peak=q, u_L=uL, u_M=uM, dT_spot=T.marangoni_superheat(q, v["sigma_q"], uM, v["k_liq"], alpha), skull=b["skull"],
+    p_c = T.pinch_pressure_exponential(Imax, u["j_max"])
+    return dict(E_col=E, a_col=T.column_radius(Imax, gc["sigma"], gc["nec"]), p_pinch=p_c, u_jet=np.sqrt(2 * p_c / gj["rho"]),
+                P_anode=power, P_rad=b["P_rad"], P_hearth=b["P_hearth"], q_peak=q, u_L=uL, u_M=uM, dT_spot=T.marangoni_superheat(q, v["sigma_q"], uM, v["k_liq"], alpha), skull=b["skull"],
                 melt_fraction=b["melt_fraction"], T_bulk=b["T_bulk"], T_peak=b["T_peak"], al_loss=loss, al_loss_wt=loss * s["t_melt"] / mass,
                 t_melt_min=mass * (v["cp_sol"] * (v["T_sol"] - v["T_water"]) + v["latent"]) * b["melt_fraction"] / power,
                 t_mix=T.mixing_time(drop["contact_radius"], max(uL, uM), 5e-9), boils=b["boils"])
@@ -185,7 +208,7 @@ def _instant(key):
             for k in OUTPUTS:
                 dev[k].append((name, float(f[k] - f0[k])))
     out = []
-    for k, (label, unit, scale, prov, prelim, formula) in OUTPUTS.items():
+    for k, (label, unit, scale, prov, prelim, formula, *_) in OUTPUTS.items():
         up = math.sqrt(sum(max(d, 0.0) ** 2 for _, d in dev[k]))
         dn = math.sqrt(sum(min(d, 0.0) ** 2 for _, d in dev[k]))
         drivers = {}
@@ -224,7 +247,7 @@ def job_key(p):
     return hashlib.sha256(json.dumps(keep, sort_keys=True).encode()).hexdigest()[:16]
 
 
-def run_job(p, out, frames=20):
+def run_job(p, out, frames=20, dt_scale=1.0):
     """Coarse 3-D run of the button under the electrode currents; one frame of the fields per 1/frames of the melt time.
 
     The top cell is 4 times thinner than the others (as in the furnace runs): with equal cells the surface Newton
@@ -242,6 +265,7 @@ def run_job(p, out, frames=20):
     cur = (lambda t: I) if per <= 0 else (lambda t: I[(jnp.arange(4) + jnp.floor(4 * t / per).astype(int)) % 4])
     el = P.electrodes(H, n=4, r_tip=s["r_tip"], tilt=p["tilt"], gap=s["gap"])
     pool = P.Pool(R, H, el, cur, n=int(p["n"]), top=4.0, h_contact=s["h_contact"], emissivity=s["emissivity"], **ALLOYS[p["alloy"]])
+    pool.dt_scale = dt_scale
     st, hist, F, err = pool.init(300.0), [], {k: [] for k in ("t", "T", "f", "U", "c")}, None
     for i in range(frames):
         try:
@@ -263,7 +287,7 @@ def run_job(p, out, frames=20):
     if not F["t"]:
         raise FloatingPointError(err)
     np.savez_compressed(out / "result.npz", **{k: np.stack(a) for k, a in F.items()}, x=pool.g["x"], z=pool.g["z"])
-    res = dict(params=p, R=R, H=H, error=err, grid=list(pool.g["n"]), wall_s=time.time() - t0, final=hist[-1] if hist else {}, retries=getattr(pool, "retries", 0),
+    res = dict(params=p, R=R, H=H, error=err, dt_scale=dt_scale, grid=list(pool.g["n"]), wall_s=time.time() - t0, final=hist[-1] if hist else {}, retries=getattr(pool, "retries", 0),
                history=[{k: h[k] for k in ("t", "melt_fraction", "T_max", "u_max", "cov")} for h in hist])
     (out / "result.tmp").write_text(json.dumps(res))
     os.replace(out / "result.tmp", out / "result.json")
@@ -417,8 +441,9 @@ def meta():
 
 # ---------------------------------------------------------------- HTTP
 JOB_RE = re.compile(r"^/api/jobs/([0-9a-f]{16})(/result)?$")
-CSP = ("default-src 'none'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://cdn.jsdelivr.net; style-src 'unsafe-inline'; "
-       "img-src 'self' data: blob:; connect-src 'self'; font-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+DATA_RE = re.compile(r"^/data/((?:library/)?[A-Za-z0-9_][A-Za-z0-9_.-]{0,80}\.(?:json|bin))$")
+CSP = ("default-src 'none'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://cdn.jsdelivr.net; style-src 'unsafe-inline' https://cdn.jsdelivr.net; "
+       "img-src 'self' data: blob:; connect-src 'self'; font-src data: https://cdn.jsdelivr.net; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 
 
 def _reject(c):
@@ -467,7 +492,15 @@ class Handler(BaseHTTPRequestHandler):
         url = urlparse(self.path)
         try:
             if method == "GET" and url.path in ("/", "/index.html"):
-                return self.send(200, (HERE / "web.html").read_bytes(), "text/html; charset=utf-8")
+                return self.send(200, (HERE / "web.html").read_bytes().replace(b"<head>", b'<head><meta name="alloybot-server" content="1">', 1), "text/html; charset=utf-8")
+            if method == "GET" and url.path == "/web.js":
+                return self.send(200, (HERE / "web.js").read_bytes(), "text/javascript; charset=utf-8")
+            m = DATA_RE.match(url.path)
+            if method == "GET" and m:
+                f = ROOT / "site" / "data" / m.group(1)
+                if not f.is_file():
+                    return self.send(404, dict(error="site data missing: run python scripts/build_site.py"))
+                return self.send(200, f.read_bytes(), "application/json" if f.suffix == ".json" else "application/octet-stream")
             if method == "GET" and url.path == "/api/meta":
                 return self.send(200, meta())
             if method == "GET" and url.path == "/api/docs":
@@ -533,6 +566,8 @@ def main(argv=None):
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--out", help="job: directory for result.npz/result.json (default: the cache)")
+    ap.add_argument("--frames", type=int, default=20, help="job: number of saved frames")
+    ap.add_argument("--dt-scale", type=float, default=1.0, help="job: time step as a fraction of the stable one")
     a = ap.parse_args(argv)
     raw = {}
     for kv in a.values:
@@ -549,7 +584,7 @@ def main(argv=None):
         os.nice(10)
         out = Path(a.out or CACHE / job_key(p))
         out.mkdir(parents=True, exist_ok=True)
-        run_job(p, out)
+        run_job(p, out, a.frames, a.dt_scale)
         print(out / "result.json")
 
 

@@ -1,5 +1,7 @@
 """The web front end: input validation, rejection of bad requests, tier-1 numbers against theory.py, a tiny 3-D job."""
 import http.client
+import shutil
+import subprocess
 import json
 import threading
 import time
@@ -54,12 +56,11 @@ def test_instant_equals_theory():
     gas, u = load(), {k: v[0] for k, v in W.UNKNOWN.items()}
     gc, gj = gas(np.asarray(u["T_col"])), gas(np.asarray(u["T_jet"]))
     I, v = 50.0, M.V
-    a_c = np.sqrt(I / (np.pi * u["j_max"]))
     q = v["arc_efficiency"] * v["arc_voltage"] * I / (2 * np.pi * v["sigma_q"] ** 2)
     alpha, nu = v["k_liq"] / (v["rho"] * v["cp_liq"]), v["mu"] / v["rho"]
     r_f = 6e-3 - 5e-3 * np.tan(np.deg2rad(35.0))
     ref = dict(E_col=1e-3 * float(T.column_field(gc["sigma"], gc["nec"])), a_col=1e3 * float(T.column_radius(I, gc["sigma"], gc["nec"])),
-               p_pinch=T.pinch_pressure(I, a_c), u_jet=float(T.jet_speed(I, a_c, gj["rho"])), q_peak=1e-6 * q,
+               p_pinch=T.pinch_pressure_exponential(I, u["j_max"]), u_jet=float(np.sqrt(2 * T.pinch_pressure_exponential(I, u["j_max"]) / gj["rho"])), q_peak=1e-6 * q,
                u_M=T.marangoni_speed(v["dgamma_dT"], q, v["mu"], v["k_liq"], nu, alpha), u_L=T.lorentz_speed_ring(140.0, 4, v["sigma_j"], r_f, v["rho"]))
     for k, x in ref.items():
         assert out[k]["value"] == pytest.approx(x, rel=1e-6), k
@@ -108,3 +109,48 @@ def test_job_lifecycle(server):
     st, r2 = call(server, "POST", "/api/jobs", {**raw, "t_melt": 30.0})
     assert call(server, "DELETE", f"/api/jobs/{r2['id']}")[1]["state"] == "cancelled"
     assert call(server, "GET", f"/api/jobs/{r2['id']}")[1]["state"] == "cancelled" and not W.JOBS.running()
+
+
+SITE = W.ROOT / "site" / "data"
+CLOSED = ("E_col", "a_col", "p_pinch", "u_jet", "q_peak", "u_L", "u_M", "dT_spot")
+NODE = """const T=require(process.argv[1]).Twin,fs=require("fs");T.init(JSON.parse(fs.readFileSync(process.argv[2])));
+const cases=JSON.parse(fs.readFileSync(0));console.log(JSON.stringify(cases.map(p=>{const r=T.instant(p);const o={};for(const k in r.outputs)o[k]=[r.outputs[k].value,r.outputs[k].lo,r.outputs[k].hi];return o})))"""
+
+
+@pytest.mark.skipif(shutil.which("node") is None or not (SITE / "meta.json").exists(), reason="needs node and a built site (scripts/build_site.py)")
+def test_browser_model_equals_python():
+    """alloybot/web.js against web.instant on random inputs: closed forms to 1e-6, the drop balance to the drop-table error."""
+    rng, cases, ref = np.random.default_rng(7), [], []
+    for i in range(6):
+        raw = {k: float(rng.uniform(*v[4])) for k, v in W.PARAMS.items() if k != "n"}
+        if i == 5:
+            raw.update(I2=0.0, I3=0.0, I4=0.0)
+        p, _ = W.validate(raw)
+        cases.append(p)
+        ref.append({o["key"]: (o["value"], o["lo"], o["hi"]) for o in W.instant(p)["outputs"]})
+    js = json.loads(subprocess.run(["node", "-e", NODE, str(W.HERE / "web.js"), str(SITE / "meta.json")], input=json.dumps(cases),
+                                   capture_output=True, text=True, check=True).stdout)
+    for r, j in zip(ref, js):
+        for k, v in r.items():
+            assert np.allclose(j[k], v, rtol=1e-6 if k in CLOSED else 3e-3, atol=1e-12), (k, v, j[k])
+
+
+def test_privacy_check(tmp_path):
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("build_site", W.ROOT / "scripts" / "build_site.py")
+    B = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(B)
+    assert "office" not in B.public_markdown("# A\nkeep\nrun on the office machine\n## Running jobs\nhidden\n## B\nok").lower()
+    (tmp_path / "a.json").write_text('{"x": "Math.log(2)", "y": "plotly.js-dist-min@2.35.2"}')
+    B.privacy_check(tmp_path)
+    for bad in ("/Users/someone/x", "name@example.org", "see ~/results", "ssh host"):
+        (tmp_path / "b.json").write_text(bad)
+        with pytest.raises(SystemExit):
+            B.privacy_check(tmp_path)
+
+
+def test_static_files(server):
+    assert call(server, "GET", "/web.js")[0] == 200
+    for path in ("/data/../web.py", "/data/x.py", "/data/library/../../a.json"):
+        assert call(server, "GET", path)[0] == 404

@@ -3,260 +3,450 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="description" content="furnace model of a four-electrode argon arc-melting furnace: arc, heat, melt, flow and evaporation estimates with uncertainty, and 3-D melt-pool runs.">
 <title>AlloyBot furnace model</title>
-<link rel="icon" href="data:,">
-<script src="https://cdn.jsdelivr.net/npm/plotly.js-dist-min@2.35.2/plotly.min.js"></script>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='9' r='6' fill='%23f98e09'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" crossorigin="anonymous">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js" crossorigin="anonymous"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/plotly.js-dist-min@2.35.2/plotly.min.js" crossorigin="anonymous"></script>
+<script src="web.js"></script>
 <style>
-:root{--bg:#f7f7f5;--panel:#fff;--ink:#1d1d1f;--mute:#5f6368;--line:#d9d9d6;--accent:#b4451f;--warn-bg:#fff4d6;--warn:#8a5a00;--bad:#b3261e;
---pub:#1e6b3a;--est:#7a5c00;--ass:#8a3b12;--num:#3f4d8c;--chip:#eef0f2}
-@media (prefers-color-scheme:dark){:root{--bg:#161718;--panel:#202124;--ink:#e8eaed;--mute:#a0a4a8;--line:#3c4043;--accent:#f08a5d;--warn-bg:#3a2f12;
---warn:#f2c46d;--bad:#f28b82;--pub:#81c995;--est:#e8c56b;--ass:#f6ae7c;--num:#a8b4f0;--chip:#2c2e31}}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
-header{padding:12px 16px 4px}h1{font-size:20px;margin:0}.sub{color:var(--mute)}
-.banner{margin:8px 16px;padding:8px 12px;background:var(--warn-bg);color:var(--ink);border-left:4px solid var(--warn);border-radius:4px}
-.banner summary{cursor:pointer;color:var(--warn);font-weight:600}
-main{display:grid;grid-template-columns:minmax(300px,380px) minmax(0,1fr);gap:12px;padding:8px 16px 24px}
-@media (max-width:900px){main{grid-template-columns:minmax(0,1fr)}}
-.card{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:10px 12px;min-width:0}
-h2{font-size:15px;margin:10px 0 6px}h3{font-size:14px;margin:12px 0 4px}
-.inp{padding:5px 0;border-bottom:1px solid var(--line)}.inp.out{background:var(--warn-bg)}
-.inp .top{display:flex;gap:6px;align-items:baseline;flex-wrap:wrap}.inp label{flex:1;min-width:140px}
-.inp .row{display:flex;gap:6px;align-items:center}.inp input[type=range]{flex:1;min-width:0}
-.inp input[type=number]{width:84px;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:3px;padding:2px 4px}
-.unit{color:var(--mute);min-width:44px}.range{font-size:12px;color:var(--mute)}.out .range{color:var(--warn);font-weight:600}
-.badge{font-size:11px;padding:0 5px;border-radius:8px;background:var(--chip);white-space:nowrap}
-.b-published{color:var(--pub)}.b-literature{color:var(--pub)}.b-estimated{color:var(--est)}.b-assumed,.b-not.published{color:var(--ass)}.b-numerical{color:var(--num)}
-button,select{background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:4px;padding:4px 8px;font:inherit;cursor:pointer}
-button.primary{background:var(--accent);color:#fff;border-color:var(--accent)}button:disabled{opacity:.5;cursor:default}
-.btns{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0}
-.tabs{display:flex;gap:4px;flex-wrap:wrap;border-bottom:1px solid var(--line);margin-bottom:8px}
-.tabs button{border:none;border-bottom:3px solid transparent;border-radius:0;background:none}.tabs button.on{border-bottom-color:var(--accent);font-weight:600}
-.tier{font-size:12px;color:var(--mute);margin:0 0 6px}.tier b{color:var(--ink)}
-.scroll{overflow-x:auto}table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
-td,th{padding:4px 6px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}th{font-weight:600;font-size:12px;color:var(--mute)}
-td.num{text-align:right;white-space:nowrap}tr.click{cursor:pointer}tr.sel{background:var(--chip)}
-.chip{display:inline-block;font-size:11px;padding:0 6px;border-radius:8px;background:var(--chip);white-space:nowrap;margin:1px}
-.prelim{color:var(--bad);font-weight:600}
-.warns div{color:var(--warn);background:var(--warn-bg);padding:3px 6px;margin:3px 0;border-radius:3px;font-size:12px}.err{color:var(--bad)}
-pre{white-space:pre-wrap;word-break:break-all;background:var(--chip);padding:6px;border-radius:4px;font-size:12px;margin:4px 0}
-.bar{height:10px;background:var(--chip);border-radius:5px;overflow:hidden;flex:1;min-width:80px}.bar>div{height:100%;width:0;background:var(--accent);transition:width .3s}
-.plot{width:100%;height:460px}.plot.small{height:260px}
-#out{min-width:560px}#unk{min-width:640px}#unk td:last-child{min-width:280px}select{max-width:100%}.chip{white-space:normal;word-break:break-all}
-@media (max-width:600px){.plot{height:380px}}
-.ctl{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:6px 0}.ctl label{font-size:12px;color:var(--mute)}
-.ctl input[type=range]{width:140px}.hidden{display:none}
-.md table{font-size:12px;display:block;overflow-x:auto}.md td,.md th{white-space:normal;min-width:60px}.md p,.md li{max-width:80em}
-.md details{margin:6px 0}.md summary{cursor:pointer;font-weight:600}
+:root{--bg:#f6f5f2;--panel:#fff;--ink:#1b1c1e;--mute:#5d6166;--line:#dcdad5;--soft:#efeee9;--accent:#c2410c;--accent-ink:#fff;--warn:#8a5300;--warn-bg:#fff3d4;
+--bad:#b42318;--good:#1b6b3a;--chip:#eceae4;--shadow:0 1px 2px rgba(0,0,0,.06),0 4px 16px rgba(0,0,0,.05);--scene:#f2f1ed;color-scheme:light}
+:root[data-theme=dark]{--bg:#111214;--panel:#1b1d20;--ink:#ecedee;--mute:#a3a8ad;--line:#2e3135;--soft:#24272b;--accent:#fb923c;--accent-ink:#111;--warn:#f6c26b;--warn-bg:#332811;
+--bad:#ff8a80;--good:#7fd19b;--chip:#2a2d31;--shadow:none;--scene:#15171a;color-scheme:dark}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#111214;--panel:#1b1d20;--ink:#ecedee;--mute:#a3a8ad;--line:#2e3135;--soft:#24272b;--accent:#fb923c;--accent-ink:#111;
+--warn:#f6c26b;--warn-bg:#332811;--bad:#ff8a80;--good:#7fd19b;--chip:#2a2d31;--shadow:none;--scene:#15171a;color-scheme:dark}}
+*{box-sizing:border-box}html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-font-smoothing:antialiased}
+a{color:var(--accent)}code{font:12.5px ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--chip);padding:1px 4px;border-radius:4px}
+button,select,input{font:inherit;color:inherit}
+button{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:5px 11px;cursor:pointer}button:hover{border-color:var(--mute)}
+button.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);font-weight:600}button[aria-pressed=true],.overlay button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+select{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:4px 8px;max-width:100%}
+.bar{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:12px;padding:10px 20px;background:color-mix(in srgb,var(--bg) 88%,transparent);backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
+.brand{display:flex;align-items:center;gap:10px;min-width:0}.brand b{font-size:17px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.brand span{color:var(--mute);font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.logo{width:26px;height:26px;border-radius:50%;background:radial-gradient(circle at 50% 60%,#fcffa4,#f98e09 45%,#bc3754 75%,#57106e);flex:none}
+nav.links{display:flex;gap:14px;margin-left:auto;font-size:14px}nav.links a{color:var(--mute);text-decoration:none}nav.links a:hover{color:var(--ink)}
+.tools{display:flex;gap:6px}
+.status{margin:12px 20px 0;padding:9px 14px;border-radius:10px;background:var(--warn-bg);color:var(--ink);font-size:13.5px}.status summary{cursor:pointer}
+.pill{font-size:11.5px;font-weight:700;letter-spacing:.03em;text-transform:uppercase;padding:1px 8px;border-radius:99px;background:var(--bad);color:var(--panel);white-space:nowrap}
+#hero{display:grid;grid-template-columns:minmax(0,1fr) 380px;gap:16px;padding:16px 20px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow)}
+#stage{position:relative;min-height:560px;overflow:hidden;background:var(--scene)}#scene{position:absolute;inset:0}
+.overlay{position:absolute;z-index:2;display:flex;gap:6px;flex-wrap:wrap}.overlay button{background:color-mix(in srgb,var(--panel) 85%,transparent);font-size:13px;padding:4px 10px}
+#camctl{left:12px;top:12px}#playctl{right:12px;top:12px;align-items:center}#scenenote{right:12px;bottom:10px;font-size:12px;color:var(--mute);max-width:55%;text-align:right}
+#headline{position:absolute;right:12px;top:54px;z-index:2;display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;max-width:70%}
+.hl{background:color-mix(in srgb,var(--panel) 88%,transparent);border:1px solid var(--line);border-radius:10px;padding:6px 10px;min-width:110px}
+.hl small{display:block;color:var(--mute);font-size:11.5px;line-height:1.2}.hl b{font-size:20px;font-variant-numeric:tabular-nums}.hl i{font-style:normal;color:var(--mute);font-size:12px;margin-left:3px}
+#panel{padding:14px 16px;display:flex;flex-direction:column;gap:10px;max-height:calc(100vh - 120px);overflow:auto}
+#panel h3{margin:4px 0 0;font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--mute)}
+.chips{display:flex;gap:6px;flex-wrap:wrap}.chips button{border-radius:99px;font-size:13px;padding:3px 11px}
+#dial{width:100%;max-width:250px;aspect-ratio:1;flex:none;display:block;margin:0 auto}#dial .el{cursor:pointer}#dial .el:focus{outline:none}#dial .el:focus circle.knob{stroke:var(--accent);stroke-width:3}
+.row{display:grid;grid-template-columns:minmax(0,1fr) 92px;gap:2px 8px;align-items:center;padding:3px 0}
+.row label{font-size:13.5px;display:flex;gap:6px;align-items:baseline;min-width:0}.row label span.t{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.row .num{display:flex;align-items:center;gap:4px}.row input[type=number]{width:64px;padding:2px 4px;border:1px solid var(--line);border-radius:6px;background:var(--panel);text-align:right}
+.row .u{font-size:12px;color:var(--mute);min-width:20px}.row input[type=range]{grid-column:1/-1;width:100%;accent-color:var(--accent);margin:0}
+.row.out{background:var(--warn-bg);border-radius:6px;padding:3px 6px}.row .why{grid-column:1/-1;font-size:11.5px;color:var(--warn)}
+.tag{font-size:10.5px;padding:0 6px;border-radius:99px;background:var(--chip);color:var(--mute);white-space:nowrap;text-transform:lowercase}
+.tag.published,.tag.literature{color:var(--good)}.tag.assumed,.tag.estimated,.tag.not.published{color:var(--warn)}
+details.adv summary{cursor:pointer;font-size:13.5px;font-weight:600}
+.warns{font-size:12.5px;color:var(--warn)}.warns div{background:var(--warn-bg);border-radius:6px;padding:4px 8px;margin-top:4px}
+main{padding:0 20px 40px}section{margin-top:28px}
+h2{font-size:22px;margin:0 0 4px;letter-spacing:-.01em}.lead{color:var(--mute);margin:0 0 14px;max-width:70em}
+.grouph{display:flex;align-items:baseline;gap:10px;margin:18px 0 8px}.grouph h3{margin:0;font-size:15px}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:12px}
+.oc{padding:12px 14px;display:flex;flex-direction:column;gap:6px;min-width:0}
+.oc .lab{font-size:13.5px;color:var(--mute);display:flex;justify-content:space-between;gap:6px}
+.oc .big{font-size:30px;font-weight:650;font-variant-numeric:tabular-nums;letter-spacing:-.02em;line-height:1.1}.oc .big i{font-size:14px;font-style:normal;font-weight:500;color:var(--mute);margin-left:4px}
+.oc .rng{font-size:12px;color:var(--mute);font-variant-numeric:tabular-nums}.oc .delta{font-size:12.5px;font-weight:600}.oc .delta.up{color:var(--accent)}.oc .delta.dn{color:#3b82c4}
+.ibar{position:relative;height:6px;border-radius:3px;background:var(--soft)}.ibar span{position:absolute;top:0;bottom:0;border-radius:3px;background:color-mix(in srgb,var(--accent) 45%,transparent)}.ibar b{position:absolute;top:-3px;width:3px;height:12px;border-radius:2px;background:var(--ink)}
+.spark{width:100%;height:50px;display:block}.spark path.l{fill:none;stroke:var(--accent);stroke-width:1.8}.spark path.b{fill:color-mix(in srgb,var(--accent) 14%,transparent);stroke:none}.spark circle{fill:var(--ink)}.spark text{font-size:9px;fill:var(--mute)}
+.chipline{display:flex;gap:5px;flex-wrap:wrap;align-items:center}.prov{font-size:11px;padding:0 7px;border-radius:99px;border:1px solid var(--line);color:var(--mute)}.prelim{font-size:11px;padding:0 7px;border-radius:99px;background:var(--bad);color:var(--panel);font-weight:600}
+.oc details summary{cursor:pointer;font-size:12.5px;color:var(--accent);list-style:none}.oc details summary::-webkit-details-marker{display:none}
+.oc details div{font-size:12.5px;color:var(--mute);margin-top:6px}.oc .tex{color:var(--ink);overflow-x:auto;padding:4px 0}
+.two{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:16px}.pad{padding:14px 16px}
+.ctl{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px;font-size:13.5px}.ctl label{color:var(--mute)}
+.plot{width:100%;height:440px}.plot.sm{height:230px}
+.notice{padding:30px;text-align:center;color:var(--mute)}
+.meas{display:flex;flex-direction:column;gap:8px}.meas .m{display:grid;grid-template-columns:minmax(0,190px) minmax(0,1fr);gap:10px;align-items:center;font-size:13.5px}
+.meas .m div.b{height:12px;border-radius:6px;background:var(--accent)}.meas small{color:var(--mute);grid-column:2}
+.lim li{margin:4px 0}.md{overflow-wrap:anywhere}.md table{border-collapse:collapse;font-size:12.5px;display:block;overflow-x:auto;margin:8px 0}.md td,.md th{border-bottom:1px solid var(--line);padding:3px 6px;text-align:left;vertical-align:top}
+.md details{border-top:1px solid var(--line);padding:6px 0}.md summary{cursor:pointer;font-weight:600}
+table.diag{border-collapse:collapse;font-size:12.5px}table.diag td,table.diag th{padding:2px 8px;border-bottom:1px solid var(--line);text-align:right}
+footer{padding:20px;color:var(--mute);font-size:13px;border-top:1px solid var(--line)}
+#tour{display:none}
+/* presentation mode */
+body.present .bar,body.present #panel,body.present main,body.present footer,body.present .status{display:none}
+body.present #hero{grid-template-columns:1fr;padding:0;height:100vh}body.present #stage{border-radius:0;border:0;height:100vh;min-height:0}
+body.present .hl{min-width:170px;padding:10px 16px}body.present .hl b{font-size:38px}body.present .hl small{font-size:15px}body.present .hl i{font-size:18px}
+body.present #headline{bottom:auto;top:16px;right:16px}body.present #camctl,body.present #scenenote{display:none}
+body.present #tour{display:block;position:absolute;left:110px;bottom:24px;z-index:3;max-width:min(760px,60vw);background:color-mix(in srgb,var(--panel) 90%,transparent);border:1px solid var(--line);border-radius:14px;padding:16px 22px}
+#tour h2{font-size:30px}#tour p{font-size:19px;margin:6px 0}#tour .nav{font-size:14px;color:var(--mute)}
+body.present #playctl{top:auto;bottom:24px;right:24px}
+@media (max-width:1100px){#hero{grid-template-columns:minmax(0,1fr)}#panel{max-height:none}#stage{min-height:460px}.two{grid-template-columns:minmax(0,1fr)}nav.links{display:none}}
+@media (max-width:600px){.bar{padding:8px 12px}.brand span{display:none}#hero,main{padding-left:12px;padding-right:12px}.status{margin:10px 12px 0}#stage{min-height:0}
+#headline{position:static;max-width:none;padding:8px;justify-content:flex-start;background:var(--panel)}#stage{display:flex;flex-direction:column}#scene{position:relative;height:380px;inset:auto}.hl{min-width:0;padding:4px 8px}.hl b{font-size:16px}#scenenote{display:none}#playctl{top:auto;bottom:auto;right:8px;top:340px}#present{display:none}.status summary{font-size:13px}.oc .big{font-size:26px}.plot{height:360px}}
 </style>
 </head>
 <body>
-<header><h1>AlloyBot furnace model</h1>
-<div class="sub">Four tilted tungsten electrodes in argon above an alloy button on a water-cooled copper hearth. Set the inputs on the left; every number carries a unit and its source.</div></header>
-<div class="banner"><details><summary>Model status: outputs tagged <span class="prelim">preliminary</span> are being recomputed or corrected (read more)</summary><div id="status" class="md"></div></details></div>
+<header class="bar">
+  <div class="brand"><div class="logo" aria-hidden="true"></div><b>AlloyBot furnace model</b><span>four-electrode argon arc melting of a Ti-6Al-4V button</span></div>
+  <nav class="links" aria-label="Sections"><a href="#estimates">Estimates</a><a href="#runs">3-D runs</a><a href="#explore">Explore</a><a href="#measure">What to measure</a><a href="#validation">Validation</a></nav>
+  <div class="tools"><button id="present" title="Presentation mode (P)">Present</button><button id="theme" title="Switch light or dark theme" aria-label="Switch theme">◐</button><button id="share" title="Copy a link to this configuration">Share</button></div>
+</header>
+<details class="status" id="status"><summary><span class="pill">preliminary</span> Arc fields are being recomputed and the melt-pool hot spots corrected; numbers tagged preliminary will change. <a href="#validation">Known limitations</a></summary><p id="statustext" style="margin:6px 0 0"></p></details>
+<div id="hero">
+  <div class="card" id="stage">
+    <div id="scene" role="img" aria-label="3-D view of the furnace: hearth, button, four tilted electrodes and the arcs"></div>
+    <div class="overlay" id="camctl"><button data-cam="iso">Iso</button><button data-cam="top">Top</button><button data-cam="side">Side</button><button data-cam="cut">Cut-away</button><button id="png" title="Save the 3-D view as PNG">PNG</button></div>
+    <div class="overlay" id="playctl"><button id="play" aria-pressed="false">▶ Step pattern</button><span id="clock" class="tag"></span></div>
+    <div id="headline" aria-live="polite"></div>
+    <div class="overlay" id="scenenote">Schematic: arcs are cones scaled by the column-radius estimate and coloured by current (arc fields are being recomputed); button coloured by the reduced-model temperatures. Geometry assumed.</div>
+    <div id="tour" aria-live="polite"><h2 id="tourh"></h2><p id="tourp"></p><div class="nav">← → step · Esc leaves · <span id="tourn"></span></div></div>
+  </div>
+  <aside class="card" id="panel" aria-label="Inputs">
+    <div class="chips" id="presets" role="group" aria-label="Current presets"></div>
+    <svg id="dial" viewBox="-125 -125 250 250" aria-label="Top view of the four electrodes; select one to set its current"></svg>
+    <div id="elrow"></div>
+    <div id="inputs"></div>
+    <details class="adv"><summary>Unknown inputs (advanced)</summary><p style="font-size:12.5px;color:var(--mute);margin:6px 0">Not measured on AlloyBot. Their low and high values set the intervals; move a nominal value to test a guess.</p><div id="unknowns"></div></details>
+    <div class="warns" id="warns" aria-live="polite"></div>
+  </aside>
+</div>
 <main>
-<aside class="card" id="inputs">
-  <h2>Inputs</h2>
-  <div class="btns" id="presets"></div>
-  <div id="fields"></div>
-  <div class="warns" id="warns"></div>
-  <h3>Export</h3>
-  <div class="btns"><button id="copycmd" title="Copy the equivalent command line">Copy command</button><button id="xjson">JSON</button><button id="xcsv">CSV</button><button id="reset">Defaults</button></div>
-  <pre id="cmd"></pre>
-</aside>
-<section class="card">
-  <nav class="tabs" id="tabs"><button data-t="instant" class="on">1 · Instant estimates</button><button data-t="run">2 · 3-D run (minutes)</button><button data-t="pre">3 · Precomputed results</button><button data-t="docs">What was validated</button></nav>
-  <div id="t-instant">
-    <p class="tier"><b>Tier 1, instant.</b> Closed-form estimates (<i>formula</i>) and the steady drop heat balance (<i>reduced model</i>), recomputed on every change. The interval combines one-at-a-time changes of the unknown inputs to their low and high values (in quadrature); hover a row for its formula, click it for what drives the interval. <span id="wall"></span></p>
-    <div class="scroll"><table id="out"><thead><tr><th>Quantity</th><th class="num">Value</th><th class="num">Interval</th><th>Unit</th><th>Source</th></tr></thead><tbody></tbody></table></div>
-    <h3 id="tornado-title">Drivers of the interval</h3><div id="tornado" class="plot small"></div>
-    <h3>Unknown inputs behind the intervals</h3><div class="scroll"><table id="unk"><thead><tr><th>Input</th><th class="num">Nominal</th><th class="num">Low</th><th class="num">High</th><th>Unit</th><th>Source</th></tr></thead><tbody></tbody></table></div>
-  </div>
-  <div id="t-run" class="hidden">
-    <p class="tier"><b>Tier 2, minutes.</b> A coarse 3-D melt-pool run (enthalpy, melting, flow with Lorentz, Marangoni and buoyancy forces, tracer) with the inputs on the left, on this computer. Gaussian arc spots of the reduced model, no arc solve (a coarse arc run does not fit in minutes on a laptop). Results are cached: the same inputs load at once. Coarse grids are qualitative.</p>
-    <div class="ctl"><button class="primary" id="runbtn">Run 3-D</button><button id="cancel" disabled>Cancel</button><div class="bar"><div id="prog"></div></div><span id="runmsg"></span></div>
-    <pre id="runcmd" class="hidden"></pre>
-    <div id="v-run"></div>
-  </div>
-  <div id="t-pre" class="hidden">
-    <p class="tier"><b>Tier 3, precomputed.</b> Fields saved by the high-resolution arc (anode maps, temperature planes) and melt-pool (final 3-D state) runs in <code>results/</code>. Full 3-D arc fields stay on the office machine.</p>
-    <div class="ctl"><label for="case">Case</label><select id="case"></select></div>
-    <div id="v-pre"></div>
-  </div>
-  <div id="t-docs" class="hidden md"><p class="tier">Read from the results files when this page loads, so it matches the repository.</p><div id="docs"></div></div>
+<section id="estimates">
+  <h2>Instant estimates</h2>
+  <p class="lead">Closed-form physics (<b>formula</b>) and a steady heat balance of the button (<b>reduced model</b>), computed in your browser on every change. Bars show the range from the unknown inputs; the small curve shows how each number moves with the input named under it. Open “why” for the formula and what drives the uncertainty.</p>
+  <div class="ctl"><button id="pin">Pin this configuration</button><button id="unpin" hidden>Clear pin</button><span id="pininfo" class="tag" hidden></span><span style="flex:1"></span><button id="csv">CSV</button><button id="json">JSON</button></div>
+  <div id="groups"></div>
 </section>
+<section id="runs">
+  <h2>3-D melt-pool runs</h2>
+  <p class="lead">A library of precomputed coarse 3-D runs (melting, flow driven by Lorentz, Marangoni and buoyancy forces, a tracer for mixing). The run closest to your inputs is shown, with the distance. To run your own inputs, start the local server from the repository: <code>python -m alloybot.web</code>.</p>
+  <div class="card pad">
+    <div class="ctl"><label for="run">Run</label><select id="run"></select><span id="dist" class="tag"></span><span id="runlive"></span></div>
+    <div class="ctl"><label for="view">View</label><select id="view"><option value="3d">3-D melt front and surface</option><option value="cut">Vertical cut</option><option value="top">Top surface</option><option value="flow">Flow</option></select>
+      <label for="field">Field</label><select id="field"><option value="T">temperature (K)</option><option value="f">liquid fraction (1)</option><option value="u">flow speed (m/s)</option><option value="c">tracer (1)</option></select>
+      <button id="rplay">▶ Play</button><input id="rtime" type="range" min="0" max="0" value="0" aria-label="Time" style="flex:1;min-width:120px"><span id="rt" class="tag"></span><button id="rpng">PNG</button></div>
+    <div id="rplot" class="plot"></div><div id="rhist" class="plot sm"></div><div id="rinfo" style="font-size:13px;color:var(--mute)"></div>
+  </div>
+  <div class="card pad" style="margin-top:12px"><b>Arc fields are being recomputed.</b> <span style="color:var(--mute)">The 3-D arc runs (temperature, current and gas velocity, the heat and pressure maps on the button) are being repeated after the December 2026 audit of the arc model. They will appear here when the production runs are in; until then the arc numbers above are closed-form estimates.</span></div>
+</section>
+<section id="explore">
+  <h2>Explore</h2>
+  <p class="lead">Any output against any input, with the uncertainty band. Everything else stays at the values in the panel.</p>
+  <div class="two">
+    <div class="card pad"><div class="ctl"><label for="ex-y">Output</label><select id="ex-y"></select><label for="ex-x">versus</label><select id="ex-x"></select><button id="expng">PNG</button></div><div id="explot" class="plot"></div></div>
+    <div class="card pad" id="measure"><h3 style="margin-top:0">What should we measure?</h3><p class="lead" style="font-size:13.5px">Unknown inputs ranked by how much of the uncertainty they cause in melt fraction, peak temperature, heat to the button, Al loss and surface speed, at the inputs in the panel. From the instant-estimate sensitivities; a dedicated design study will replace this ranking.</p><div class="meas" id="meas"></div></div>
+  </div>
+</section>
+<section id="validation">
+  <h2>Validation and known limitations</h2>
+  <p class="lead" id="built"></p>
+  <div class="two"><div class="card pad"><h3 style="margin-top:0">Known limitations</h3><ul class="lim" id="limits"></ul><h3>What each input is</h3><p style="font-size:13.5px;color:var(--mute)"><b style="color:var(--good)">published</b>: stated in the AlloyBot preprint; <b style="color:var(--good)">literature</b>: a measured material value; <b style="color:var(--warn)">estimated</b>: read from photographs; <b style="color:var(--warn)">assumed</b>: not published, our baseline. Values outside the validated range are computed but flagged.</p></div>
+  <div class="card pad md" id="docs"></div></div>
+</section>
+<section id="diag" hidden><h2>Diagnostics</h2><p class="lead">This page's model against the Python reference cases shipped with the site.</p><div class="card pad" id="diagout"></div></section>
 </main>
+<footer>Model: closed forms of the manuscript, a sessile-drop heat balance and 3-D enthalpy-flow simulations of the melt pool; material data with sources in the validation notes. Device facts from the AlloyBot preprint (Selvaraj &amp; Kube 2026); geometry not stated there is labelled assumed or estimated. <span id="selfcheck"></span></footer>
 <script>
 "use strict";
-const $=id=>document.getElementById(id), el=(t,a={},...c)=>{const e=document.createElement(t);for(const k in a)k==="class"?e.className=a[k]:k.startsWith("on")?e.addEventListener(k.slice(2),a[k]):e.setAttribute(k,a[k]);for(const x of c)e.append(x);return e};
+const $=id=>document.getElementById(id),T=window.Twin;
+const el=(t,a={},...c)=>{const e=t.includes(":")?document.createElementNS("http://www.w3.org/2000/svg",t.split(":")[1]):document.createElement(t);
+  for(const k in a){if(k.startsWith("on"))e.addEventListener(k.slice(2),a[k]);else if(k==="text")e.textContent=a[k];else e.setAttribute(k,a[k])}for(const x of c)if(x!=null)e.append(x);return e};
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-const fmt=v=>v==null||!isFinite(v)?"–":(v!==0&&(Math.abs(v)>=1e5||Math.abs(v)<1e-3))?v.toExponential(2):String(+v.toPrecision(3));
-const dark=()=>matchMedia("(prefers-color-scheme: dark)").matches;
-const base=()=>({paper_bgcolor:"rgba(0,0,0,0)",plot_bgcolor:"rgba(0,0,0,0)",font:{color:dark()?"#e8eaed":"#1d1d1f",size:12},margin:{l:56,r:16,t:30,b:44}});
-const CFG={responsive:true,displaylogo:false,modeBarButtonsToRemove:["sendDataToCloud"]};
-async function api(path,opt={}){const r=await fetch(path,{...opt,headers:opt.body?{"Content-Type":"application/json"}:{}});const j=await r.json();if(!r.ok)throw new Error(j.error||r.status);return j}
-function md(t){ // minimal markdown: headings, tables, bullets, paragraphs, bold, code
-  const inl=s=>esc(s).replace(/\*\*(.+?)\*\*/g,"<b>$1</b>").replace(/`([^`]+)`/g,"<code>$1</code>").replace(/\[([^\]]+)\]\([^)]*\)/g,"$1");
-  const out=[];let tbl=null,ul=null,para=[];
-  const flush=()=>{if(para.length)out.push("<p>"+inl(para.join(" "))+"</p>");para=[];if(tbl){out.push("<table>"+tbl.join("")+"</table>");tbl=null}if(ul){out.push("<ul>"+ul.join("")+"</ul>");ul=null}};
-  for(const l of t.split("\n")){
-    if(/^\|/.test(l)){if(/^\|[\s:|-]+\|$/.test(l))continue;if(!tbl){flush();tbl=[]}const c=l.replace(/^\||\|$/g,"").split("|");const tag=tbl.length?"td":"th";tbl.push("<tr>"+c.map(x=>`<${tag}>${inl(x.trim())}</${tag}>`).join("")+"</tr>");continue}
-    if(tbl)flush();
-    let m=l.match(/^(#{1,4})\s+(.*)/);if(m){flush();out.push(`<h${Math.min(+m[1].length+2,6)}>${inl(m[2])}</h${Math.min(+m[1].length+2,6)}>`);continue}
-    m=l.match(/^\s*[-*]\s+(.*)/);if(m){if(para.length){out.push("<p>"+inl(para.join(" "))+"</p>");para=[]}(ul=ul||[]).push("<li>"+inl(m[1])+"</li>");continue}
-    if(!l.trim()){flush();continue}if(ul&&/^\s+/.test(l)){ul[ul.length-1]=ul[ul.length-1].replace("</li>"," "+inl(l.trim())+"</li>");continue}
-    if(ul)flush();para.push(l)}
-  flush();return out.join("")}
-let META,P={},LAST=null,timer=null,JOB=null;
-const GROUPS=[["Electrodes",["I1","I2","I3","I4","period"]],["Geometry",["tilt","gap","r_tip","rod"]],["Button and hearth",["alloy","volume","h_contact","emissivity","pressure"]],["3-D run",["t_melt","n"]]];
-const logk=k=>k==="h_contact";
-function field(k){
-  const m=META.params[k],[lo,hi]=m.hard,step=k==="n"||k.startsWith("I")?1:+((hi-lo)/400).toPrecision(1);
-  const num=el("input",{type:"number",min:lo,max:hi,step:"any",id:"n-"+k,"aria-label":m.label});
-  const sl=el("input",{type:"range",min:logk(k)?Math.log10(lo):lo,max:logk(k)?Math.log10(hi):hi,step:logk(k)?0.01:step,id:"s-"+k,"aria-label":m.label+" slider"});
-  const row=el("div",{class:"inp",id:"r-"+k},el("div",{class:"top"},el("label",{for:"n-"+k,title:m.source},m.label),el("span",{class:"badge b-"+m.status.replace(" ","."),title:m.source},m.status)),
-    el("div",{class:"row"},sl,num,el("span",{class:"unit"},m.unit)),el("div",{class:"range",id:"v-"+k,title:m.source},`validated ${fmt(m.valid[0])}–${fmt(m.valid[1])} ${m.unit}`));
-  sl.addEventListener("input",()=>set(k,logk(k)?+(10**sl.value).toPrecision(3):+sl.value));
-  num.addEventListener("change",()=>{const v=parseFloat(num.value);if(isFinite(v))set(k,v);else show(k)});
-  return row}
-function show(k){const v=P[k],m=META.params[k];$("n-"+k).value=v;$("s-"+k).value=logk(k)?Math.log10(v):v;$("r-"+k).classList.toggle("out",v<m.valid[0]||v>m.valid[1])}
-function set(k,v,quiet){const [lo,hi]=META.params[k].hard;P[k]=Math.min(hi,Math.max(lo,k==="n"?Math.round(v):v));show(k);if(!quiet)schedule()}
-function schedule(){clearTimeout(timer);timer=setTimeout(update,150)}
-async function update(){
-  $("wall").textContent="computing…";
-  try{LAST=await api("/api/instant",{method:"POST",body:JSON.stringify(P)});renderOut()}
-  catch(e){$("warns").replaceChildren(el("div",{class:"err"},"Not computed: "+e.message));$("wall").textContent=""}}
-let SEL="T_peak";
-function renderOut(){
-  const tb=$("out").tBodies[0];tb.replaceChildren();
-  for(const o of LAST.outputs){
-    const tip=`${o.formula}\nInterval from: ${o.drivers.length?o.drivers.map(([n,d])=>`${META.unknown[n].label} (±${fmt(d)} ${o.unit})`).join(", "):"none of the unknown inputs"}`;
-    const tr=el("tr",{class:"click"+(o.key===SEL?" sel":""),title:tip,onclick:()=>{SEL=o.key;renderOut()}},el("td",{},o.label),el("td",{class:"num"},fmt(o.value)),
-      el("td",{class:"num"},`${fmt(o.lo)} – ${fmt(o.hi)}`),el("td",{},o.unit),el("td",{},el("span",{class:"chip"},o.provenance),o.preliminary?el("span",{class:"chip prelim"},"preliminary"):""));
-    tb.append(tr)}
-  $("warns").replaceChildren(...LAST.warnings.map(w=>el("div",{},"⚠ "+w)));
-  $("cmd").textContent=LAST.command;$("wall").textContent=`(${LAST.wall_ms.toFixed(0)} ms on the server)`;
-  const o=LAST.outputs.find(x=>x.key===SEL),d=[...o.drivers].reverse();
-  $("tornado-title").textContent=`Drivers of the interval: ${o.label} (${o.unit})`;
-  Plotly.react("tornado",[{type:"bar",orientation:"h",x:d.map(x=>x[1]),y:d.map(x=>META.unknown[x[0]].label),marker:{color:"#b4451f"},hovertemplate:"%{y}: ±%{x:.3g} "+o.unit+"<extra></extra>"}],
-    {...base(),margin:{l:20,r:16,t:10,b:40},xaxis:{title:{text:`largest change (${o.unit})`},rangemode:"tozero"},yaxis:{automargin:true}},CFG)}
+const fmt=(v,d=3)=>v==null||!isFinite(v)?"–":(v!==0&&(Math.abs(v)>=1e5||Math.abs(v)<1e-3))?v.toExponential(d-1).replace("e+","e"):Number(v.toPrecision(d)).toLocaleString("en-US",{maximumFractionDigits:6});
+const UNIT=u=>({"m2":"m²","MW/m2":"MW/m²","W/m2K":"W/m²K","cm3":"cm³","A/m2":"A/m²","1":""}[u]??u);
+// palettes: hot = bright (inferno), current (cividis), both colour-blind safe and perceptually uniform
+const INFERNO=[[0,"#000004"],[0.13,"#1b0c41"],[0.25,"#4a0c6b"],[0.38,"#781c6d"],[0.5,"#a52c60"],[0.63,"#cf4446"],[0.75,"#ed6925"],[0.88,"#fb9b06"],[1,"#fcffa4"]];
+const ARC=[[0,"#2d1e6b"],[0.35,"#5b4fcf"],[0.7,"#9fb4ff"],[1,"#eef6ff"]],CIVIDIS=[[0,"#00224e"],[0.25,"#35456c"],[0.5,"#666970"],[0.75,"#a59c74"],[1,"#fee838"]],VIRIDIS="Viridis";
+function cmap(stops,t){t=Math.min(1,Math.max(0,t));let i=1;while(i<stops.length-1&&stops[i][0]<t)i++;const[a,c0]=stops[i-1],[b,c1]=stops[i],f=(t-a)/(b-a||1);
+  const h=c=>[1,3,5].map(k=>parseInt(c.slice(k,k+2),16)),x=h(c0),y=h(c1);return`rgb(${x.map((v,k)=>Math.round(v+f*(y[k]-v))).join(",")})`}
+const css=v=>getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+const PL=()=>({paper_bgcolor:"rgba(0,0,0,0)",plot_bgcolor:"rgba(0,0,0,0)",font:{color:css("--ink"),size:13,family:"Inter,system-ui,sans-serif"},margin:{l:60,r:20,t:30,b:50}});
+const CFG={responsive:true,displaylogo:false,modeBarButtonsToRemove:["sendDataToCloud","toImage"]};
+const hasPlotly=()=>!!window.Plotly;
+let M,STATUS,LIB=[],P={},U={},R=null,PIN=null,SEL=0,PLAY=null,STEP=0,SERVER=false;
+const GROUPS=["Arc","Heat to the button","Melt","Flow and mixing","Evaporation"];
+const INPUT_GROUPS=[["Stepping",["period"]],["Geometry",["tilt","gap","r_tip","rod"]],["Button and hearth",["volume","h_contact","emissivity","pressure"]],["3-D run (local server)",["t_melt","n"]]];
+const LOG=new Set(["h_contact","volume"]);
+const HEAD=["P_anode","melt_fraction","T_peak","u_M"];
+// ------------------------------------------------------------ state, URL hash
+function readHash(){const h=new URLSearchParams(location.hash.slice(1));for(const[k,v]of h){if(k.startsWith("u.")&&M.unknown[k.slice(2)])U[k.slice(2)]=+v;else if(k in M.params)P[k]=+v;else if(k==="alloy")P.alloy=v}}
+function writeHash(){const h=new URLSearchParams();for(const k in M.params)if(P[k]!==M.params[k].default)h.set(k,+P[k].toPrecision(6));for(const k in U)if(U[k]!==M.unknown[k].nominal)h.set("u."+k,+U[k].toPrecision(6));
+  if(!$("diag").hidden)h.set("diag","");history.replaceState(null,"",h.toString()?"#"+h.toString().replace("diag=","diag"):location.pathname+location.search)}
+function defaults(){for(const k in M.params)P[k]=M.params[k].default;P.alloy=Object.keys(M.alloys)[0];for(const k in M.unknown)U[k]=M.unknown[k].nominal}
+// ------------------------------------------------------------ inputs
+function rowFor(k,m,val,onset,isU){
+  const lo=isU?Math.min(m.lo,m.nominal):m.hard[0],hi=isU?Math.max(m.hi,m.nominal):m.hard[1],lg=LOG.has(k)||(isU&&lo>0&&hi/lo>20);
+  const sl=el("input",{type:"range",min:lg?Math.log10(lo):lo,max:lg?Math.log10(hi):hi,step:"any","aria-label":m.label});
+  const nb=el("input",{type:"number",step:"any","aria-label":m.label+" value"});
+  const tip=isU?`${m.source}. Range ${fmt(m.lo)} to ${fmt(m.hi)} ${UNIT(m.unit)}.`:`${m.status}: ${m.source}. Validated ${fmt(m.valid[0])}–${fmt(m.valid[1])} ${UNIT(m.unit)}.`;
+  const r=el("div",{class:"row",title:tip},el("label",{},el("span",{class:"t",text:m.label}),isU?null:el("span",{class:"tag "+m.status,text:m.status})),
+    el("div",{class:"num"},nb,el("span",{class:"u",text:UNIT(m.unit)})),sl);
+  const show=v=>{nb.value=+(+v).toPrecision(4);sl.value=lg?Math.log10(v):v;if(!isU){const out=v<m.valid[0]||v>m.valid[1];r.classList.toggle("out",out);
+    let w=r.querySelector(".why");if(out&&!w)r.append(w=el("div",{class:"why"}));if(w)w.textContent=out?`outside the validated range ${fmt(m.valid[0])}–${fmt(m.valid[1])} ${UNIT(m.unit)}`:"";if(!out&&w)w.remove()}};
+  sl.addEventListener("input",()=>{const v=lg?10**+sl.value:+sl.value;onset(+v.toPrecision(4))});
+  nb.addEventListener("change",()=>{const v=parseFloat(nb.value);if(isFinite(v))onset(Math.min(hi,Math.max(lo,v)));else show(val())});
+  r.show=()=>show(val());return r}
+const ROWS={};
+function buildInputs(){
+  for(const[n,c]of Object.entries(M.presets))$("presets").append(el("button",{onclick:()=>{c.forEach((v,i)=>P["I"+(i+1)]=v);P.period=n.includes("stepped")?1:0;changed()},text:n}));
+  for(const[g,ks]of INPUT_GROUPS){$("inputs").append(el("h3",{text:g}));for(const k of ks){ROWS[k]=rowFor(k,M.params[k],()=>P[k],v=>{P[k]=k==="n"?Math.round(v):v;changed()});$("inputs").append(ROWS[k])}}
+  for(const k in M.unknown){ROWS["u."+k]=rowFor(k,M.unknown[k],()=>U[k],v=>{U[k]=v;changed()},true);$("unknowns").append(ROWS["u."+k])}
+  const k="I1";ROWS.cur=rowFor(k,{...M.params.I1,label:"Current"},()=>P["I"+(SEL+1)],v=>{P["I"+(SEL+1)]=v;changed()});$("elrow").append(ROWS.cur)}
+function currents(){const I=[1,2,3,4].map(k=>P["I"+k]);if(!PLAY||!(P.period>0))return I;return I.map((_,k)=>I[(k+STEP)%4])}
+function drawDial(){const s=$("dial"),I=currents(),R0=95;s.replaceChildren();
+  s.append(el("svg:circle",{r:115,fill:"none",stroke:css("--line"),"stroke-dasharray":"3 4"}),el("svg:circle",{r:44,fill:css("--soft"),stroke:css("--line")}),
+    el("svg:text",{y:4,"text-anchor":"middle","font-size":11,fill:css("--mute"),text:"button"}));
+  I.forEach((c,k)=>{const a=(45+90*k)*Math.PI/180,x=R0*Math.cos(a),y=-R0*Math.sin(a),r=10+Math.sqrt(c)*1.1,col=cmap(ARC,0.25+0.75*c/460);
+    const g=el("svg:g",{class:"el",tabindex:0,role:"button","aria-label":`Electrode ${k+1}, ${c} amperes${k===SEL?", selected":""}`,"aria-pressed":k===SEL});
+    g.append(el("svg:line",{x1:0.47*x,y1:0.47*y,x2:x,y2:y,stroke:c>0?col:css("--line"),"stroke-width":c>0?3+c/60:1.5,"stroke-linecap":"round",opacity:.8}),
+      el("svg:circle",{class:"knob",cx:x,cy:y,r,fill:col,stroke:k===SEL?css("--accent"):css("--panel"),"stroke-width":k===SEL?3:1.5}),
+      el("svg:text",{x,y:y+4,"text-anchor":"middle","font-size":11,"font-weight":700,fill:c>150?"#111":"#fff",text:`E${k+1}`}),
+      el("svg:text",{x,y:y+(y>0?r+14:-r-6),"text-anchor":"middle","font-size":12,fill:css("--ink"),text:`${fmt(c)} A`}));
+    const pick=()=>{SEL=k;ROWS.cur.querySelector(".t").textContent=`Electrode ${k+1} current`;ROWS.cur.show();drawDial();s.querySelectorAll(".el")[k].focus()};
+    g.addEventListener("click",pick);g.addEventListener("keydown",e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();pick()}
+      if(e.key==="ArrowUp"||e.key==="ArrowDown"){e.preventDefault();SEL=k;P["I"+(k+1)]=Math.max(0,Math.min(600,P["I"+(k+1)]+(e.key==="ArrowUp"?5:-5)));changed();s.querySelectorAll(".el")[k].focus()}});
+    s.append(g)})}
+// ------------------------------------------------------------ outputs: cards
+const CARDS={};
+function buildCards(){
+  for(const g of GROUPS){const box=el("div",{class:"cards"});$("groups").append(el("div",{class:"grouph"},el("h3",{text:g})),box);
+    for(const k in M.outputs){const o=M.outputs[k];if(o.group!==g)continue;
+      const c=el("article",{class:"card oc","aria-label":o.label});
+      c.innerHTML=`<div class="lab"><span>${esc(o.label)}</span></div><div class="big"><span class="v"></span><i>${esc(UNIT(o.unit))}</i></div>
+        <div class="ibar" aria-hidden="true"><span></span><b></b></div><div class="rng"></div><div class="delta" hidden></div><svg class="spark" viewBox="0 0 240 50" preserveAspectRatio="none" aria-hidden="true"></svg>
+        <div class="chipline"><span class="prov">${esc(o.provenance)}</span>${o.preliminary?'<span class="prelim" title="being recomputed or corrected">preliminary</span>':""}</div>
+        <details><summary>why ▸</summary><div><div class="tex" data-tex="${esc(o.tex)}"></div><p style="margin:4px 0">${esc(o.formula)}.</p><p class="drv" style="margin:4px 0"></p></div></details>`;
+      c.querySelector("details").addEventListener("toggle",e=>{const t=c.querySelector(".tex");if(e.target.open&&!t.dataset.done){t.dataset.done=1;
+        if(window.katex)katex.render(o.tex,t,{throwOnError:false,displayMode:true});else t.innerHTML=`<code>${esc(o.tex)}</code>`}});
+      CARDS[k]=c;box.append(c)}}}
+function sparkInput(o){const u=x=>UNIT(x)?` (${UNIT(x)})`:"";return o.spark==="scale"?"total current (A)":o.spark in M.params?M.params[o.spark].label.toLowerCase()+u(M.params[o.spark].unit):M.unknown[o.spark].label+u(M.unknown[o.spark].unit)}
+function sweep(key,n=17){ // nominal outputs along one input
+  const base={...P},xs=[],ys=[];let lo,hi,lg,cur;
+  if(key==="scale"){const tot=[1,2,3,4].reduce((a,k)=>a+P["I"+k],0);lo=0.25;hi=2;lg=false;cur=1;for(let i=0;i<n;i++){const f=lo+(hi-lo)*i/(n-1),p={...base};for(let k=1;k<=4;k++)p["I"+k]=base["I"+k]*f;xs.push(f*tot);ys.push(T.nominalOutputs(p,U))}return{xs,ys,cur:tot}}
+  const isU=!(key in M.params),m=isU?M.unknown[key]:M.params[key];
+  [lo,hi]=isU?[m.lo,m.hi]:[Math.max(m.hard[0],m.valid[0]*0.5||m.hard[0]),Math.min(m.hard[1],m.valid[1]*1.5)];lg=lo>0&&hi/lo>20;
+  for(let i=0;i<n;i++){const f=i/(n-1),x=lg?lo*(hi/lo)**f:lo+(hi-lo)*f;xs.push(x);
+    if(isU){const s=T.si(base),r=T.reduced(s,{...U,[key]:x}),o={};for(const k in M.outputs)o[k]=r[k]*M.outputs[k].scale;ys.push(o)}else ys.push(T.nominalOutputs({...base,[key]:x},U))}
+  return{xs,ys,cur:isU?U[key]:P[key],lg}}
+function drawSparks(){const by={};for(const k in M.outputs)(by[M.outputs[k].spark]??=[]).push(k);
+  for(const key in by){const S=sweep(key);for(const k of by[key]){const svg=CARDS[k].querySelector(".spark"),y=S.ys.map(o=>o[k]),ok=y.filter(isFinite);if(!ok.length)continue;
+    const y0=Math.min(...ok),y1=Math.max(...ok),X=i=>4+232*i/(S.xs.length-1),Y=v=>36-32*(y1>y0?(v-y0)/(y1-y0):0.5);
+    const xc=S.lg?Math.log(S.cur/S.xs[0])/Math.log(S.xs.at(-1)/S.xs[0]):(S.cur-S.xs[0])/(S.xs.at(-1)-S.xs[0]),pts=y.map((v,i)=>`${X(i).toFixed(1)},${Y(v).toFixed(1)}`);
+    svg.innerHTML=`<path class="b" d="M4,36L${pts.join("L")}L236,36Z"/><path class="l" d="M${pts.join("L")}"/>`+(xc>=0&&xc<=1?`<circle cx="${(4+232*xc).toFixed(1)}" cy="${Y(R.outputs[k].value).toFixed(1)}" r="3"/>`:"")+
+      `<text x="4" y="48">${esc(sparkInput(M.outputs[k]))}</text>`;svg.setAttribute("aria-label",`${M.outputs[k].label} versus ${sparkInput(M.outputs[k])}`)}}}
+function renderCards(){
+  for(const k in M.outputs){const o=M.outputs[k],r=R.outputs[k],c=CARDS[k];c.querySelector(".v").textContent=fmt(r.value);
+    const a=Math.min(r.lo,r.value),b=Math.max(r.hi,r.value),span=(b-a)||Math.abs(r.value)||1,x0=a-0.15*span,w=1.3*span,pc=v=>(100*(v-x0)/w).toFixed(1)+"%";
+    const bar=c.querySelector(".ibar span");bar.style.left=pc(r.lo);bar.style.width=`calc(${pc(r.hi)} - ${pc(r.lo)})`;c.querySelector(".ibar b").style.left=pc(r.value);
+    c.querySelector(".rng").textContent=r.hi>r.lo?`range ${fmt(r.lo)} – ${fmt(r.hi)} ${UNIT(o.unit)}`:"no spread from the unknown inputs";
+    c.querySelector(".drv").textContent=r.drivers.length?"Uncertainty driven by: "+r.drivers.slice(0,3).map(([n,d])=>`${M.unknown[n].label} (±${fmt(d,2)} ${UNIT(o.unit)})`).join(", ")+".":"None of the unknown inputs changes it.";
+    const d=c.querySelector(".delta");if(PIN){const p=PIN.outputs[k],rel=p?(r.value-p)/(Math.abs(p)||1):0;d.hidden=false;d.className="delta "+(rel>1e-9?"up":rel<-1e-9?"dn":"");
+      d.textContent=Math.abs(rel)<1e-9?"same as pinned":`${rel>0?"+":""}${fmt(100*rel,2)} % vs pinned (${fmt(p)})`}else d.hidden=true}
+  $("headline").replaceChildren(...HEAD.map(k=>el("div",{class:"hl"},el("small",{text:M.outputs[k].label}),el("b",{text:fmt(R.outputs[k].value)}),el("i",{text:UNIT(M.outputs[k].unit)}))))}
+function renderWarns(w){const extra=R.boils?[{text:"The heat balance reaches the boiling point: outside the validity of the reduced model."}]:[];
+  $("warns").replaceChildren(...[...w,...extra].map(x=>el("div",{text:"⚠ "+x.text})))}
+// ------------------------------------------------------------ 3-D furnace scene
+function frustum(a,b,r0,r1,n=20){ // mesh between points a and b, radii r0 and r1, with caps
+  const ax=b.map((v,i)=>v-a[i]),L=Math.hypot(...ax),w=ax.map(v=>v/L),t=Math.abs(w[2])<0.9?[0,0,1]:[1,0,0];
+  const u=[w[1]*t[2]-w[2]*t[1],w[2]*t[0]-w[0]*t[2],w[0]*t[1]-w[1]*t[0]],nu=Math.hypot(...u),e1=u.map(v=>v/nu),e2=[w[1]*e1[2]-w[2]*e1[1],w[2]*e1[0]-w[0]*e1[2],w[0]*e1[1]-w[1]*e1[0]];
+  const x=[],y=[],z=[],I=[],J=[],K=[];
+  for(const[p,r]of[[a,r0],[b,r1]])for(let k=0;k<n;k++){const f=2*Math.PI*k/n,c=Math.cos(f)*r,s=Math.sin(f)*r;x.push(p[0]+c*e1[0]+s*e2[0]);y.push(p[1]+c*e1[1]+s*e2[1]);z.push(p[2]+c*e1[2]+s*e2[2])}
+  x.push(a[0],b[0]);y.push(a[1],b[1]);z.push(a[2],b[2]);
+  for(let k=0;k<n;k++){const k1=(k+1)%n;I.push(k,k1,2*n,2*n+1);J.push(k1,n+k1,k1,n+k);K.push(n+k,n+k,k,n+k1)}
+  return{x,y,z,i:I,j:J,k:K}}
+const CAM={iso:{eye:{x:1.35,y:-1.35,z:0.85},center:{x:0,y:0,z:-0.12}},top:{eye:{x:0,y:0,z:2.2},up:{x:0,y:1,z:0},center:{x:0,y:0,z:0}},side:{eye:{x:0,y:-2.1,z:0.25},center:{x:0,y:0,z:-0.1}},cut:{eye:{x:0.25,y:-1.9,z:0.55},center:{x:0,y:0,z:-0.1}}};
+let CAMNOW="iso",SCENE_INIT=false;
+function sceneData(){
+  const g=R.geometry,s=T.si(P),I=currents(),Imax=Math.max(...I,1e-9),Rb=g.R_drop*1e3,Hb=g.H_drop*1e3,v=M.const.V,sq=U.sigma_q*1e3,cut=CAMNOW==="cut";
+  const tilt=s.tilt,tipz=Hb+s.gap*1e3,rt=s.r_tip*1e3,len=26,rod=Math.max(P.rod/2,0.3),traces=[];
+  const Tm=0.5*(v.T_sol+v.T_liq),Tb=R.outputs.T_bulk.value,dT=R.outputs.T_peak.value-Tb,skull=R.outputs.skull.value,Tmin=300,Tmax=Math.max(Tb+dT,Tm+200);
+  // hearth
+  const H=frustum([0,0,-5],[0,0,0],Rb*1.45,Rb*1.45,48);traces.push({type:"mesh3d",...H,color:"#9a5a32",opacity:1,flatshading:true,hoverinfo:"skip",lighting:{ambient:.55,diffuse:.6,specular:.4,roughness:.4}});
+  // button: surface of revolution of the drop profile, coloured by a schematic surface temperature
+  const t=M.drop,iv=Math.round(T.interp(Math.log(s.volume),t.logv,t.logv.map((_,i)=>i))),pr=t.profile_r[iv],pz=t.profile_z[iv],nphi=56,X=[],Y=[],Z=[],C=[];
+  const feet=I.map((c,k)=>{const a=(45+90*k)*Math.PI/180,rf=(s.r_tip-s.gap*Math.tan(tilt))*1e3;return[rf*Math.cos(a),rf*Math.sin(a),c]});
+  for(let j=0;j<pr.length;j++){const xr=[],yr=[],zr=[],cr=[],zz=Hb*pz[j],rr=Rb*pr[j];
+    for(let i=0;i<=nphi;i++){const f=(cut?1.5:2)*Math.PI*i/nphi,x=rr*Math.cos(f),y=rr*Math.sin(f);xr.push(x);yr.push(y);zr.push(zz);
+      let T0=zz<skull?Tmin+(Tm-Tmin)*(zz/Math.max(skull,1e-6)):Tb;const up=Math.max(0,(zz/Hb-0.6)/0.4)**2;
+      for(const[fx,fy,c]of feet)T0+=up*dT*(c/Imax)*Math.exp(-((x-fx)**2+(y-fy)**2)/(2*sq*sq));cr.push(T0)}
+    X.push(xr);Y.push(yr);Z.push(zr);C.push(cr)}
+  traces.push({type:"surface",x:X,y:Y,z:Z,surfacecolor:C,colorscale:INFERNO,cmin:Tmin,cmax:Tmax,showscale:true,colorbar:{title:{text:"K"},len:.4,x:0.01,xanchor:"left",y:.5,thickness:12},
+    lighting:{ambient:.75,diffuse:.5,specular:.25},hovertemplate:"surface ≈ %{surfacecolor:.0f} K<extra>schematic</extra>"});
+  if(cut){const xs=[],ys=[],zs=[],cs=[]; // cut face: liquid above the skull at the bulk temperature
+    for(const sgn of[1]){for(let j=0;j<pr.length;j++){const zz=Hb*pz[j],rr=Rb*pr[j],row=[],rz=[],ry=[],rc=[];for(let i=0;i<=20;i++){const x=rr*i/20;row.push(x);ry.push(0);rz.push(zz);rc.push(zz<skull?Tmin+(Tm-Tmin)*zz/Math.max(skull,1e-6):Tb)}xs.push(row);ys.push(ry);zs.push(rz);cs.push(rc)}}
+    traces.push({type:"surface",x:xs,y:ys,z:zs,surfacecolor:cs,colorscale:INFERNO,cmin:Tmin,cmax:Tmax,showscale:false,hoverinfo:"skip"},
+      {type:"surface",x:xs.map(r=>r.map(()=>0)),y:xs.map(r=>r.map(v=>-v)),z:zs,surfacecolor:cs,colorscale:INFERNO,cmin:Tmin,cmax:Tmax,showscale:false,hoverinfo:"skip"})}
+  // electrodes and arcs
+  const acol=R.outputs.a_col.value;
+  I.forEach((c,k)=>{const a=(45+90*k)*Math.PI/180,ax=[Math.sin(tilt)*Math.cos(a),Math.sin(tilt)*Math.sin(a),Math.cos(tilt)],tip=[rt*Math.cos(a),rt*Math.sin(a),tipz];
+    const cone=rod/Math.tan(Math.PI/6),p1=tip.map((v,i)=>v+cone*ax[i]),p2=tip.map((v,i)=>v+len*ax[i]);
+    traces.push({type:"mesh3d",...frustum(tip,p1,0.15,rod,16),color:"#9aa0a6",flatshading:true,hoverinfo:"skip"},{type:"mesh3d",...frustum(p1,p2,rod,rod,16),color:"#9aa0a6",hovertext:`electrode ${k+1}: ${fmt(c)} A`,hoverinfo:"text"});
+    if(c>0){const foot=tip.map((v,i)=>v-ax[i]*s.gap*1e3/Math.cos(tilt));foot[2]=Hb*(1-0.02);const r1=Math.max(0.3,acol*Math.sqrt(c/Imax)),m=frustum(tip,foot,0.35,r1,24);
+      traces.push({type:"mesh3d",...m,intensity:new Array(m.x.length).fill(c),colorscale:ARC,cmin:0,cmax:460,showscale:k===I.indexOf(Imax),
+        colorbar:{title:{text:"A"},len:.25,x:0.01,xanchor:"left",y:.14,thickness:12},opacity:.75,hovertext:`arc ${k+1}: ${fmt(c)} A, column radius ≈ ${fmt(r1,2)} mm`,hoverinfo:"text"})}});
+  const ext=Math.max(Rb*2,rt+len*Math.sin(tilt)+3),dark=document.documentElement.dataset.theme==="dark"||(!document.documentElement.dataset.theme&&matchMedia("(prefers-color-scheme: dark)").matches);
+  const axis=t=>({title:{text:t},showbackground:false,gridcolor:css("--line"),zerolinecolor:css("--line"),color:css("--mute"),visible:false});
+  return[traces,{...PL(),margin:{l:0,r:0,t:0,b:0},showlegend:false,uirevision:"scene",
+    scene:{aspectmode:"manual",aspectratio:{x:1,y:1,z:(tipz+len*Math.cos(tilt)+6)/(2*ext)},xaxis:{...axis("x (mm)"),range:[-ext,ext]},yaxis:{...axis("y (mm)"),range:[-ext,ext]},zaxis:{...axis("z (mm)"),range:[-6,tipz+len*Math.cos(tilt)]},bgcolor:"rgba(0,0,0,0)"}}]}
+function drawScene(force){if(!hasPlotly())return;const[d,l]=sceneData();if(!SCENE_INIT||force){l.scene.camera=CAM[CAMNOW];SCENE_INIT=true}Plotly.react("scene",d,l,{...CFG,displayModeBar:false})}
+function setCam(c){const old=CAMNOW;CAMNOW=c;document.querySelectorAll("#camctl [data-cam]").forEach(b=>b.setAttribute("aria-pressed",b.dataset.cam===c));
+  if(!hasPlotly())return;if((old==="cut")!==(c==="cut"))drawScene();Plotly.relayout("scene",{"scene.camera":CAM[c]})}
+// ------------------------------------------------------------ stepping animation
+function togglePlay(){if(!(P.period>0)){$("clock").textContent="steady: set a stepping period";return}
+  if(PLAY){clearInterval(PLAY);PLAY=null;$("play").setAttribute("aria-pressed","false");$("play").textContent="▶ Step pattern";STEP=0;$("clock").textContent="";drawDial();drawScene();return}
+  $("play").setAttribute("aria-pressed","true");$("play").textContent="❚❚ Pause";const t0=performance.now();
+  PLAY=setInterval(()=>{const t=(performance.now()-t0)/1000,st=Math.floor(4*t/P.period)%4;$("clock").textContent=`t = ${t.toFixed(1)} s`;if(st!==STEP){STEP=st;drawDial();drawScene()}},100)}
+// ------------------------------------------------------------ recompute
+let timer=null,sparkTimer=null;
+function changed(){writeHash();for(const k in ROWS)ROWS[k].show?.();drawDial();clearTimeout(timer);timer=setTimeout(compute,40)}
+function compute(){const[p,w]=T.validate(P);Object.assign(P,p);R=T.instant(P,U);R.boils=R.boils;renderCards();renderWarns(w);drawScene();
+  clearTimeout(sparkTimer);sparkTimer=setTimeout(()=>{drawSparks();drawExplore();drawMeasure();pickRun()},120)}
+// ------------------------------------------------------------ explore
+function exploreInputs(){const o=[];for(const k in M.params)if(!["t_melt","n","rod"].includes(k))o.push([k,`${M.params[k].label} (${UNIT(M.params[k].unit)})`]);o.unshift(["scale","total current, all electrodes scaled (A)"]);
+  for(const k in M.unknown)o.push([k,`${M.unknown[k].label} (${UNIT(M.unknown[k].unit)}), unknown`]);return o}
+function drawExplore(){if(!hasPlotly()){$("explot").innerHTML='<div class="notice">Plots need Plotly from cdn.jsdelivr.net, which did not load.</div>';return}
+  const yk=$("ex-y").value,xk=$("ex-x").value,o=M.outputs[yk],n=25,xs=[],v=[],lo=[],hi=[];let lg=false;
+  const isU=xk in M.unknown,m=isU?M.unknown[xk]:M.params[xk];let a,b;
+  if(xk==="scale"){a=0.25;b=2}else if(isU){a=m.lo;b=m.hi}else{a=m.hard[0];b=m.hard[1];if(xk.startsWith("I")||xk==="period"){a=0;b=Math.min(b,460)}if(xk==="n"){a=8}}
+  lg=xk!=="scale"&&a>0&&b/a>20;const tot=[1,2,3,4].reduce((s,k)=>s+P["I"+k],0);
+  for(let i=0;i<n;i++){const f=i/(n-1),x=lg?a*(b/a)**f:a+(b-a)*f;let r;
+    if(xk==="scale"){const p={...P};for(let k=1;k<=4;k++)p["I"+k]=P["I"+k]*x;if(tot*x<1)continue;r=T.instant(p,U);xs.push(tot*x)}
+    else if(isU){r=T.instant(P,{...U,[xk]:x});xs.push(x)}else{const p={...P,[xk]:x};if([1,2,3,4].reduce((s,k)=>s+p["I"+k],0)<1)continue;r=T.instant(p,U);xs.push(x)}
+    v.push(r.outputs[yk].value);lo.push(r.outputs[yk].lo);hi.push(r.outputs[yk].hi)}
+  const cur=xk==="scale"?tot:isU?U[xk]:P[xk],acc=css("--accent");
+  Plotly.react("explot",[{x:xs,y:lo,mode:"lines",line:{width:0},hoverinfo:"skip",showlegend:false},{x:xs,y:hi,mode:"lines",line:{width:0},fill:"tonexty",fillcolor:"rgba(249,142,9,.22)",name:"range from the unknown inputs",hoverinfo:"skip"},
+    {x:xs,y:v,mode:"lines",line:{color:acc,width:3},name:o.label,hovertemplate:`%{y:.3g} ${UNIT(o.unit)}<extra></extra>`},
+    {x:[cur],y:[R.outputs[yk].value],mode:"markers",marker:{size:11,color:css("--ink")},name:"your inputs",hovertemplate:`%{x:.3g}, %{y:.3g} ${UNIT(o.unit)}<extra>your inputs</extra>`}],
+    {...PL(),showlegend:true,legend:{orientation:"h",y:-0.22},xaxis:{title:{text:exploreInputs().find(e=>e[0]===xk)[1]},type:lg?"log":"linear",gridcolor:css("--line")},
+      yaxis:{title:{text:`${o.label} (${UNIT(o.unit)})`},gridcolor:css("--line"),rangemode:"tozero"},margin:{l:70,r:20,t:20,b:90}},CFG)}
+// ------------------------------------------------------------ what to measure
+function drawMeasure(){const keys=["melt_fraction","T_peak","P_anode","al_loss","u_M"],score={},why={};
+  for(const k of keys){const r=R.outputs[k],tot=r.drivers.reduce((a,[,d])=>a+d*d,0)||1;for(const[n,d]of r.drivers){score[n]=(score[n]||0)+d*d/tot/keys.length;(why[n]??=[]).push([M.outputs[k].label,d*d/tot])}}
+  const top=Object.entries(score).sort((a,b)=>b[1]-a[1]).slice(0,6),mx=top[0]?.[1]||1;
+  $("meas").replaceChildren(...top.map(([n,s])=>el("div",{class:"m"},el("span",{text:M.unknown[n].label}),el("div",{class:"b",style:`width:${(100*s/mx).toFixed(0)}%`,title:`${(100*s).toFixed(0)} % of the variance, averaged`}),
+    el("small",{text:"mostly "+why[n].sort((a,b)=>b[1]-a[1]).slice(0,2).map(x=>x[0].toLowerCase()).join(", ")}))))}
+// ------------------------------------------------------------ 3-D library
+const RUNS={};
+async function loadRun(e){if(RUNS[e.name])return RUNS[e.name];if(!("DecompressionStream"in window))throw new Error("this browser cannot decompress the run files");
+  const r=await fetch("data/library/"+e.name+".bin");if(!r.ok)throw new Error("run file missing");
+  const buf=await new Response(r.body.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer(),[nx,ny,nz]=e.shape,N=nx*ny*nz,F=e.frames;let o=0;
+  const T16=new Uint16Array(buf,o,N*F);o+=2*N*F;const f8=new Uint8Array(buf,o,N*F);o+=N*F;const c8=new Uint8Array(buf,o,N*F);o+=N*F;const U8=new Int8Array(buf,o,3*N*F);
+  const frames=[];for(let t=0;t<F;t++){const T=new Float32Array(N),f=new Float32Array(N),c=new Float32Array(N),Ux=new Float32Array(N),Uy=new Float32Array(N),Uz=new Float32Array(N),u=new Float32Array(N);
+    for(let i=0;i<N;i++){T[i]=e.T[0]+(e.T[1]-e.T[0])*T16[t*N+i]/65535;f[i]=f8[t*N+i]/255;c[i]=c8[t*N+i]/255;const b=3*N*t;Ux[i]=U8[b+i]*e.u_max/127;Uy[i]=U8[b+N+i]*e.u_max/127;Uz[i]=U8[b+2*N+i]*e.u_max/127;u[i]=Math.hypot(Ux[i],Uy[i],Uz[i])}
+    frames.push({t:e.t[t],T,f,c,u,U:[Ux,Uy,Uz]})}
+  return RUNS[e.name]={...e,y:e.x,frames}}
+function runDist(e){const p=e.params,tot=q=>[1,2,3,4].reduce((a,k)=>a+q["I"+k],0),mx=q=>Math.max(...[1,2,3,4].map(k=>q["I"+k]));
+  const d=[Math.log(tot(P)/tot(p)),mx(P)/tot(P)-mx(p)/tot(p),Math.log(P.volume/p.volume),Math.log(P.h_contact/p.h_contact)/2,(P.period>0)-(p.period>0)];return Math.hypot(...d)}
+function runLabel(e){const p=e.params,I=[1,2,3,4].map(k=>fmt(p["I"+k]));return`${I.join("/")} A${p.period>0?` stepped ${fmt(p.period)} s`:""}, ${fmt(p.volume)} cm³, h = ${fmt(p.h_contact)} W/m²K`}
+let VIEWRUN=null,RFI=0,RPLAY=null,AUTO=true;
+function pickRun(){if(!LIB.length)return;if(AUTO){const best=LIB.map((e,i)=>[runDist(e),i]).sort((a,b)=>a[0]-b[0])[0];if(VIEWRUN?.name!==LIB[best[1]].name){$("run").value=best[1];showRun()}}
+  const e=LIB[+$("run").value];$("dist").textContent=`distance to your inputs ${fmt(runDist(e),2)}${runDist(e)>0.5?" (far: read as indicative)":""}`}
+async function showRun(){const e=LIB[+$("run").value];$("rinfo").textContent="loading…";
+  try{VIEWRUN=await loadRun(e)}catch(err){$("rinfo").textContent="Could not load the run: "+err.message;return}
+  RFI=VIEWRUN.frames.length-1;$("rtime").max=RFI;$("rtime").value=RFI;drawRun();drawRunHist();
+  $("rinfo").innerHTML=`${esc(runLabel(e))}; grid ${e.shape.join("×")}; melt fraction at ${fmt(e.t.at(-1))} s: ${fmt(100*e.final.melt_fraction)} %; mixing time ${e.mixing_time!=null?fmt(e.mixing_time)+" s":"over "+fmt(e.mix_window)+" s"} (closed-form lower bound ${fmt(R.outputs.t_mix.value)} s). <span class="prelim">preliminary</span> coarse grid, not converged${e.error?"; "+esc(e.error):""}.`}
+function drawRun(){const D=VIEWRUN;if(!D||!hasPlotly())return;const F=D.frames[RFI],[nx,ny,nz]=D.shape,id=(i,j,k)=>(i*ny+j)*nz+k,fk=$("field").value,view=$("view").value;
+  $("rt").textContent=`t = ${fmt(F.t)} s`;const pal={T:INFERNO,f:CIVIDIS,u:VIRIDIS,c:"YlGnBu"}[fk],unit={T:"K",f:"1",u:"m/s",c:"1"}[fk],name={T:"temperature",f:"liquid fraction",u:"flow speed",c:"tracer"}[fk];
+  const inR=(x,y)=>x*x+y*y<=D.R*D.R,rng=fk==="T"?D.T:fk==="u"?[0,D.u_max]:[0,1],X=[],Y=[],Z=[];
+  for(let i=0;i<nx;i++)for(let j=0;j<ny;j++)for(let k=0;k<nz;k++){X.push(D.x[i]);Y.push(D.y[j]);Z.push(D.z[k])}
+  const front=op=>({type:"isosurface",x:X,y:Y,z:Z,value:Array.from(F.f),isomin:.5,isomax:.5,surface:{count:1},caps:{x:{show:false},y:{show:false},z:{show:false}},colorscale:[[0,"#fb9b06"],[1,"#fb9b06"]],showscale:false,opacity:op,hoverinfo:"skip"});
+  const top=[],k=nz-1;for(let j=0;j<ny;j++)top.push(D.x.map((x,i)=>inR(x,D.y[j])?F[fk][id(i,j,k)]:null));
+  const ax=t=>({title:{text:t},gridcolor:css("--line"),color:css("--mute"),showbackground:false});let data,lay={...PL(),uirevision:"run",showlegend:false,margin:{l:0,r:0,t:30,b:0}};
+  const scene={aspectmode:"data",xaxis:ax("x (mm)"),yaxis:ax("y (mm)"),zaxis:ax("z (mm)"),camera:CAM.iso};
+  if(view==="cut"||view==="top"){let x,y,z=[],fz=[];if(view==="top"){x=D.x;y=D.y;z=top;fz=D.y.map((_,j)=>D.x.map((_,i)=>F.f[id(i,j,k)]))}
+    else{const j0=Math.floor(ny/2);x=D.x;y=D.z;for(let kk=0;kk<nz;kk++){z.push(D.x.map((xx,i)=>inR(xx,D.y[j0])?F[fk][id(i,j0,kk)]:null));fz.push(D.x.map((_,i)=>F.f[id(i,j0,kk)]))}}
+    data=[{type:"heatmap",x,y,z,colorscale:pal,zmin:rng[0],zmax:rng[1],colorbar:{title:{text:UNIT(unit)||"–"}},hovertemplate:`%{z:.4g} ${UNIT(unit)}<extra></extra>`},
+      {type:"contour",x,y,z:fz,contours:{start:.5,end:.5,size:1,coloring:"none"},line:{color:"#fff",width:2,dash:"dot"},showscale:false,hoverinfo:"skip"}];
+    lay={...lay,margin:{l:60,r:20,t:30,b:50},title:{text:`${name}${view==="top"?" on the top cells":" in the vertical plane y = 0"}; dotted: melt front`,font:{size:13}},
+      xaxis:{title:{text:"x (mm)"},constrain:"domain",zeroline:false},yaxis:{title:{text:view==="top"?"y (mm)":"z (mm)"},scaleanchor:"x",zeroline:false}}}
+  else if(view==="flow"){const cx=[],cy=[],cz=[],u=[],v=[],w=[];for(let i=0;i<nx;i+=2)for(let j=0;j<ny;j+=2)for(let kk=nz-1;kk>=0;kk-=2){const n=id(i,j,kk);if(F.f[n]>.5&&inR(D.x[i],D.y[j])){cx.push(D.x[i]);cy.push(D.y[j]);cz.push(D.z[kk]);u.push(F.U[0][n]);v.push(F.U[1][n]);w.push(F.U[2][n])}}
+    data=[front(.2),cx.length?{type:"cone",x:cx,y:cy,z:cz,u,v,w,sizemode:"scaled",sizeref:1.2,anchor:"tail",colorscale:VIRIDIS,colorbar:{title:{text:"m/s"}},hovertemplate:"%{norm:.3g} m/s<extra></extra>"}:{type:"scatter3d",x:[0],y:[0],z:[D.H/2],mode:"text",text:["no liquid yet"]}];
+    lay={...lay,scene,title:{text:"flow in the liquid (m/s)",font:{size:13}}}}
+  else{data=[front(.55),{type:"surface",x:D.x,y:D.y,z:top.map(r=>r.map(c=>c==null?null:D.z[k])),surfacecolor:top.map(r=>r.map(c=>c==null?rng[0]:c)),colorscale:pal,cmin:rng[0],cmax:rng[1],cauto:false,colorbar:{title:{text:UNIT(unit)||"–"}},hovertemplate:`%{surfacecolor:.4g} ${UNIT(unit)}<extra>top cell</extra>`}];
+    lay={...lay,scene,title:{text:`${name} on the top surface; orange: melt front`,font:{size:13}}}}
+  Plotly.react("rplot",data,lay,CFG)}
+function drawRunHist(){if(!hasPlotly())return;const h=VIEWRUN.history,t=h.map(r=>r[0]),seed=h.findIndex(r=>r[4]>0),c0=seed>=0?h[seed][4]:1;
+  Plotly.react("rhist",[{x:t,y:h.map(r=>100*r[1]),name:"melt fraction (%)",line:{color:css("--accent"),width:2.5}},{x:t.slice(seed),y:h.slice(seed).map(r=>100*r[4]/c0),name:"tracer non-uniformity (% of start)",line:{color:"#3b82c4",dash:"dot"}},
+    {x:t,y:h.map(r=>r[2]),name:"peak temperature (K)",yaxis:"y2",line:{color:css("--mute")}}].map(d=>({type:"scatter",mode:"lines",...d})),
+    {...PL(),margin:{l:55,r:60,t:10,b:80},legend:{orientation:"h",y:-0.45},xaxis:{title:{text:"time (s)"},gridcolor:css("--line")},yaxis:{title:{text:"%"},range:[0,105],gridcolor:css("--line")},yaxis2:{title:{text:"K"},overlaying:"y",side:"right",showgrid:false}},CFG)}
+// ------------------------------------------------------------ local server: run your own inputs
+async function detectServer(){SERVER=!!document.querySelector("meta[name=alloybot-server]");
+  if(!SERVER)return;$("runlive").replaceChildren(el("button",{class:"primary",onclick:runLive,text:"Run these inputs here"}),el("span",{id:"livemsg",class:"tag"}))}
+async function runLive(){const msg=$("livemsg");try{let r=await fetch("api/jobs",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(P)});let j=await r.json();if(!r.ok)throw new Error(j.error);
+  const id=j.id;for(;;){j=await (await fetch("api/jobs/"+id)).json();msg.textContent=j.state==="running"?`running ${Math.round(100*j.progress)} %`:j.state;if(j.state!=="running")break;await new Promise(ok=>setTimeout(ok,1500))}
+  if(j.state!=="done")return;const d=await (await fetch(`api/jobs/${id}/result`)).json(),N=d.shape.reduce((a,b)=>a*b);
+  VIEWRUN={name:"local",shape:d.shape,x:d.x,y:d.y,z:d.z,R:d.R,H:d.H,T:[Math.min(...d.frames.map(f=>Math.min(...f.T))),Math.max(...d.frames.map(f=>Math.max(...f.T)))],u_max:Math.max(...d.frames.map(f=>Math.max(...f.u)),1e-9),
+    history:d.history.map(h=>[h.t,h.melt_fraction,h.T_max,h.u_max,h.cov||0]),frames:d.frames.map(f=>({t:f.t,T:f.T,f:f.f,c:f.c,u:f.u,U:f.U}))};AUTO=false;
+  RFI=VIEWRUN.frames.length-1;$("rtime").max=RFI;$("rtime").value=RFI;drawRun();drawRunHist();$("rinfo").textContent=`Your inputs, run on this computer (${d.source}). Coarse and preliminary.`;void N}
+  catch(err){msg.textContent="not run: "+err.message}}
+// ------------------------------------------------------------ presentation tour
+const TOUR=[["Geometry","Four tungsten rods, tilted about 35° and 5 mm above a 3.4 cm³ button on water-cooled copper. Tilt, height and tip radius are assumed from photographs.","iso",["P_anode","melt_fraction"]],
+  ["Arcs","Each arc carries 115 A. The column radius and the pinch pressure at the cathode follow from closed forms; full arc fields are being recomputed.","side",["a_col","p_pinch","u_jet","E_col"]],
+  ["Heat to the button","About two thirds of the electrical power lands on the button; the rest is lost. Most of what lands leaves again through the water-cooled hearth.","iso",["P_anode","P_hearth","P_rad","q_peak"]],
+  ["Melt","Whether the button melts through depends on the contact conductance to the hearth, which nobody has measured.","cut",["melt_fraction","skull","T_bulk","T_peak"]],
+  ["Mixing","Surface-tension (Marangoni) flow dominates over the Lorentz force at 115 A per arc; the liquid mixes within seconds.","top",["u_M","u_L","t_mix","al_loss"]],
+  ["What we do not know yet","Arc efficiency and voltage, the size of the hot spots and the contact conductance set most of the uncertainty. These are the measurements that would sharpen the twin.","iso",["P_anode","melt_fraction","T_peak","al_loss_wt"]]];
+let TI=-1;
+function tour(i){TI=(i+TOUR.length)%TOUR.length;const[h,p,cam,keys]=TOUR[TI];$("tourh").textContent=h;$("tourp").textContent=p;$("tourn").textContent=`${TI+1} / ${TOUR.length}`;HEAD.splice(0,HEAD.length,...keys);renderCards();setCam(cam)}
+function present(on){document.body.classList.toggle("present",on);$("present").setAttribute("aria-pressed",on);if(on){if(document.fullscreenEnabled&&!document.fullscreenElement)document.documentElement.requestFullscreen?.().catch(()=>{});tour(TI<0?0:TI)}
+  else{if(document.fullscreenElement)document.exitFullscreen?.();HEAD.splice(0,HEAD.length,"P_anode","melt_fraction","T_peak","u_M");renderCards();setCam("iso")}setTimeout(()=>hasPlotly()&&Plotly.Plots.resize("scene"),80)}
+// ------------------------------------------------------------ status, docs, diagnostics, export
+function md(t){const inl=s=>esc(s).replace(/\*\*(.+?)\*\*/g,"<b>$1</b>").replace(/`([^`]+)`/g,"<code>$1</code>").replace(/\[([^\]]+)\]\([^)]*\)/g,"$1");
+  const out=[];let tbl=null,ul=null,para=[];const flush=()=>{if(para.length)out.push("<p>"+inl(para.join(" "))+"</p>");para=[];if(tbl){out.push("<table>"+tbl.join("")+"</table>");tbl=null}if(ul){out.push("<ul>"+ul.join("")+"</ul>");ul=null}};
+  for(const l of t.split("\n")){if(/^\|/.test(l)){if(/^\|[\s:|-]+\|$/.test(l))continue;if(!tbl){flush();tbl=[]}const c=l.replace(/^\||\|$/g,"").split("|"),tg=tbl.length?"td":"th";tbl.push("<tr>"+c.map(x=>`<${tg}>${inl(x.trim())}</${tg}>`).join("")+"</tr>");continue}
+    if(tbl)flush();let m=l.match(/^(#{1,4})\s+(.*)/);if(m){flush();out.push(`<h4>${inl(m[2])}</h4>`);continue}m=l.match(/^\s*(?:[-*]|\d+\.)\s+(.*)/);if(m){if(para.length){out.push("<p>"+inl(para.join(" "))+"</p>");para=[]}(ul??=[]).push("<li>"+inl(m[1])+"</li>");continue}
+    if(!l.trim()){flush();continue}if(ul&&/^\s+/.test(l)){ul[ul.length-1]=ul.at(-1).replace("</li>"," "+inl(l.trim())+"</li>");continue}if(ul)flush();para.push(l)}flush();return out.join("")}
+function renderStatus(){$("statustext").textContent=STATUS.banner.map(([a,b])=>`${a}: ${b.replace(/`/g,"")}`).join(" ");
+  $("built").textContent=`Site built ${STATUS.built} from commit ${STATUS.commit}. Texts below are generated from the results notes at build time.`;
+  $("limits").replaceChildren(...STATUS.limitations.map(x=>el("li",{text:x})));
+  $("docs").replaceChildren(el("h3",{style:"margin-top:0",text:"Benchmarks and validation notes"}),...STATUS.docs.map((d,i)=>{const x=el("details",i?{}:{open:""},el("summary",{text:d.name}));x.insertAdjacentHTML("beforeend",md(d.text));return x}))}
+async function selfCheck(full){const ref=await (await fetch("data/reference.json")).json(),rows=[];let worst=0;
+  for(const c of full?ref:ref.slice(0,3)){const r=T.instant(c.params,T.nominal());for(const k in c.outputs){const[v]=c.outputs[k],e=Math.abs(r.outputs[k].value-v)/(Math.abs(v)||1);worst=Math.max(worst,e);if(full)rows.push([k,v,r.outputs[k].value,e])}}
+  $("selfcheck").textContent=`Self-check against the Python model: largest relative difference ${worst.toExponential(1)} over ${full?ref.length:3} cases.`;
+  if(full){const by={};for(const[k,,,e]of rows)by[k]=Math.max(by[k]||0,e);$("diagout").innerHTML=`<table class="diag"><tr><th style="text-align:left">output</th><th>largest relative difference</th></tr>${Object.entries(by).map(([k,e])=>`<tr><td style="text-align:left">${esc(M.outputs[k].label)}</td><td>${e.toExponential(2)}</td></tr>`).join("")}</table>`}}
 function download(name,text,type){const a=el("a",{href:URL.createObjectURL(new Blob([text],{type})),download:name});document.body.append(a);a.click();a.remove()}
-function exportJSON(){download("alloybot_twin.json",JSON.stringify({inputs:P,warnings:LAST?.warnings,outputs:LAST?.outputs,command:LAST?.command,exported:new Date().toISOString()},null,1),"application/json")}
-function exportCSV(){const r=[["kind","name","value","low","high","unit","provenance","preliminary"]];
-  for(const k in META.params)r.push(["input",k,P[k],"","",META.params[k].unit,META.params[k].status,""]);r.push(["input","alloy",P.alloy,"","","","",""]);
-  for(const o of LAST?.outputs||[])r.push(["output",o.key,o.value,o.lo,o.hi,o.unit,o.provenance,o.preliminary]);
-  download("alloybot_twin.csv",r.map(x=>x.map(v=>/[",\n]/.test(String(v))?`"${String(v).replace(/"/g,'""')}"`:v).join(",")).join("\n"),"text/csv")}
-function copy(text,btn){const done=()=>{const t=btn.textContent;btn.textContent="Copied";setTimeout(()=>btn.textContent=t,1200)};
-  (navigator.clipboard?navigator.clipboard.writeText(text).then(done):Promise.reject()).catch(()=>{const r=document.createRange();r.selectNodeContents($("cmd"));getSelection().removeAllRanges();getSelection().addRange(r)})}
-// ------------------------------------------------------------ field viewer (tiers 2 and 3)
-const FIELDS={T:["temperature","K","Blackbody"],f:["liquid fraction","1","Cividis"],u:["flow speed","m/s","Viridis"],c:["tracer concentration","1","YlGnBu"]};
-const CAM={iso:{eye:{x:1.5,y:-1.5,z:1.1}},top:{eye:{x:0,y:0,z:2.4},up:{x:0,y:1,z:0}},side:{eye:{x:0,y:-2.4,z:0.25}}};
-function viewer(host){
-  host.replaceChildren();const V={host,D:null,fi:0,play:null};
-  const sel=(id,opts)=>el("select",{id},...opts.map(([v,t])=>el("option",{value:v},t)));
-  V.head=el("div",{class:"ctl"});V.view=sel("",[]);V.field=sel("",[]);V.axis=sel("",[["z","horizontal cut (z)"],["x","vertical cut (x)"],["y","vertical cut (y)"]]);
-  V.pos=el("input",{type:"range",min:0,max:1,step:1,"aria-label":"cut position"});V.time=el("input",{type:"range",min:0,max:0,step:1,value:0,"aria-label":"time"});
-  V.tl=el("span");V.pl=el("button",{},"Play");V.trow=el("div",{class:"ctl"});V.cams=el("span",{class:"btns"},...Object.keys(CAM).map(c=>el("button",{onclick:()=>Plotly.relayout(V.plot,{"scene.camera":CAM[c]})},c)));
-  V.png=el("button",{onclick:()=>Plotly.downloadImage(V.plot,{format:"png",filename:"alloybot_view",width:1200,height:800})},"PNG");
-  V.plot=el("div",{class:"plot"});V.hist=el("div",{class:"plot small"});V.sc=el("div",{class:"scroll"});
-  const lab=(t,x)=>el("label",{},t," ",x);
-  host.append(V.head,el("div",{class:"ctl"},lab("View",V.view),lab("Field",V.field),V.axis,lab("Cut",V.pos),V.cams,V.png),V.trow,V.plot,V.sc,V.hist);
-  for(const c of [V.view,V.field,V.axis])c.addEventListener("change",()=>{if(c!==V.field)V.setPos();draw(V)});
-  V.pos.addEventListener("input",()=>draw(V));V.time.addEventListener("input",()=>{V.fi=+V.time.value;draw(V)});
-  V.pl.addEventListener("click",()=>{if(V.play){clearInterval(V.play);V.play=null;V.pl.textContent="Play";return}V.pl.textContent="Pause";
-    V.play=setInterval(()=>{V.fi=(V.fi+1)%V.D.frames.length;V.time.value=V.fi;draw(V)},500)});
-  V.setPos=()=>{const D=V.D;if(!D)return;const n=D.kind==="arc"?1:{x:D.shape[0],y:D.shape[1],z:D.shape[2]}[V.axis.value];V.pos.max=n-1;V.pos.value=V.axis.value==="z"?n-1:Math.floor(n/2)};
-  V.set=D=>{if(V.play)V.pl.click();V.D=D;V.fi=(D.frames?.length||1)-1;
-    const opts=D.kind==="pool"?[[["3d","3-D melt front and surface"],["cut","cut plane"],["flow","3-D flow (cones)"]],Object.entries(FIELDS).map(([k,v])=>[k,`${v[0]} (${v[1]})`])]
-      :[[["map","anode map"],["map3d","anode map, 3-D"],["plane","temperature plane"]],Object.entries(D.maps).map(([k,v])=>[k,`${v.label} (${v.unit})`])];
-    V.view.replaceChildren(...opts[0].map(([v,t])=>el("option",{value:v},t)));V.field.replaceChildren(...opts[1].map(([v,t])=>el("option",{value:v},t)));
-    V.trow.replaceChildren(lab("Time",V.time),V.tl,V.pl);V.time.max=(D.frames?.length||1)-1;V.time.value=V.fi;V.trow.style.display=D.frames?.length>1?"":"none";
-    V.head.replaceChildren(el("span",{class:"chip"+(D.source.includes("superseded")?" prelim":"")},D.source),el("span",{class:"chip prelim",title:D.kind==="arc"?"pressures and speeds of filament-rod runs are upper bounds; voltage 20-27 % low against Hsu":"hot-spot temperatures and Al loss are being corrected"},"preliminary"));
-    V.sc.replaceChildren(el("table",{},...Object.entries(D.scalars).filter(([k,v])=>v!=null).map(([k,v])=>el("tr",{},el("td",{},k),el("td",{class:"num"},typeof v==="number"?fmt(v):v)))));
-    V.setPos();draw(V);history(V)};
-  return V}
-function grid(D){if(D._g)return D._g;const [nx,ny,nz]=D.shape,X=[],Y=[],Z=[],M=[];
-  for(let i=0;i<nx;i++)for(let j=0;j<ny;j++)for(let k=0;k<nz;k++){X.push(D.x[i]);Y.push(D.y[j]);Z.push(D.z[k]);M.push(D.x[i]**2+D.y[j]**2<=D.R*D.R)}
-  return D._g={X,Y,Z,M}}
-function range(D,f){if(D["_r"+f])return D["_r"+f];const g=grid(D);let lo=Infinity,hi=-Infinity;for(const F of D.frames)F[f].forEach((v,i)=>{if(g.M[i]){lo=Math.min(lo,v);hi=Math.max(hi,v)}});return D["_r"+f]=[lo,hi===lo?lo+1:hi]}
-function draw(V){const D=V.D;if(!D)return;const show=(e,on)=>e.style.display=on?"":"none";
-  show(V.axis,D.kind==="pool"&&V.view.value==="cut");show(V.pos.parentNode,D.kind==="pool"&&V.view.value==="cut");show(V.cams,["3d","flow","map3d"].includes(V.view.value));
-  show(V.field.parentNode,V.view.value!=="plane");
-  return D.kind==="pool"?drawPool(V):drawArc(V)}
-function drawPool(V){
-  const D=V.D,F=D.frames[V.fi],[nx,ny,nz]=D.shape,g=grid(D),f=V.field.value,[name,unit,cs]=FIELDS[f],[cmin,cmax]=range(D,f),id=(i,j,k)=>(i*ny+j)*nz+k;
-  V.tl.textContent=`t = ${fmt(F.t)} s (frame ${V.fi+1} of ${D.frames.length})`;
-  const scene={aspectmode:"data",xaxis:{title:{text:"x (mm)"}},yaxis:{title:{text:"y (mm)"}},zaxis:{title:{text:"z (mm)"}},camera:CAM.iso};
-  const front=op=>({type:"isosurface",x:g.X,y:g.Y,z:g.Z,value:F.f,isomin:0.5,isomax:0.5,surface:{count:1},caps:{x:{show:false},y:{show:false},z:{show:false}},
-    colorscale:[[0,"#d9603b"],[1,"#d9603b"]],showscale:false,opacity:op,name:"melt front",hovertemplate:"melt front (liquid fraction 0.5)<extra></extra>"});
-  const t=Array.from({length:65},(_,i)=>2*Math.PI*i/64),rim={type:"scatter3d",mode:"lines",x:t.map(a=>D.R*Math.cos(a)),y:t.map(a=>D.R*Math.sin(a)),z:t.map(()=>0),line:{color:"#888",width:3},name:"hearth contact",hoverinfo:"skip"};
-  let data,layout={...base(),uirevision:"keep",showlegend:false,title:{text:`${name} (${unit}) · melt front at liquid fraction 0.5`,font:{size:13}}};
-  if(V.view.value==="cut"){const ax=V.axis.value,p=+V.pos.value,inR=(a,b)=>a*a+b*b<=D.R*D.R;let x,y,z=[],fz=[],xl,yl;
-    if(ax==="z"){x=D.x;y=D.y;xl="x (mm)";yl="y (mm)";for(let j=0;j<ny;j++){z.push(D.x.map((xx,i)=>inR(xx,D.y[j])?F[f][id(i,j,p)]:null));fz.push(D.x.map((_,i)=>F.f[id(i,j,p)]))}}
-    else{x=ax==="x"?D.y:D.x;y=D.z;xl=(ax==="x"?"y":"x")+" (mm)";yl="z (mm)";const c=ax==="x"?D.x[p]:D.y[p];
-      for(let k=0;k<nz;k++){z.push(x.map((a,m)=>inR(a,c)?F[f][ax==="x"?id(p,m,k):id(m,p,k)]:null));fz.push(x.map((a,m)=>F.f[ax==="x"?id(p,m,k):id(m,p,k)]))}}
-    const where=ax==="z"?`z = ${fmt(D.z[p])} mm`:`${ax} = ${fmt((ax==="x"?D.x:D.y)[p])} mm`;
-    data=[{type:"heatmap",x,y,z,colorscale:cs,zmin:cmin,zmax:cmax,colorbar:{title:{text:unit}},hovertemplate:`${xl.split(" ")[0]} %{x} mm, ${yl.split(" ")[0]} %{y} mm: %{z:.4g} ${unit}<extra></extra>`},
-      {type:"contour",x,y,z:fz,contours:{start:0.5,end:0.5,size:1,coloring:"none"},line:{color:"#fff",width:2,dash:"dot"},showscale:false,hoverinfo:"skip"}];
-    layout={...layout,title:{text:`${name} (${unit}), ${where}`,font:{size:13}},xaxis:{title:{text:xl},constrain:"domain",zeroline:false},yaxis:{title:{text:yl},scaleanchor:"x",zeroline:false}}}
-  else if(V.view.value==="flow"){const cx=[],cy=[],cz=[],u=[],v=[],w=[],s=Math.max(1,Math.round(nx/12));
-    for(let i=0;i<nx;i+=s)for(let j=0;j<ny;j+=s)for(let k=nz-1;k>=0;k-=s){const n=id(i,j,k);if(F.f[n]>0.5&&g.M[n]){cx.push(g.X[n]);cy.push(g.Y[n]);cz.push(g.Z[n]);u.push(F.U[0][n]);v.push(F.U[1][n]);w.push(F.U[2][n])}}
-    data=[front(0.25),rim,cx.length?{type:"cone",x:cx,y:cy,z:cz,u,v,w,sizemode:"scaled",sizeref:1.2,anchor:"tail",colorscale:"Viridis",colorbar:{title:{text:"m/s"}},hovertemplate:"%{norm:.3g} m/s<extra></extra>"}:{type:"scatter3d",x:[0],y:[0],z:[0],mode:"text",text:["no liquid yet"]}];
-    layout={...layout,scene,title:{text:"flow in the liquid (m/s)",font:{size:13}}}}
-  else{const top=[],k=nz-1;for(let j=0;j<ny;j++)top.push(D.x.map((xx,i)=>g.M[id(i,j,k)]?F[f][id(i,j,k)]:null));
-    data=[front(0.6),rim,{type:"surface",x:D.x,y:D.y,z:top.map(r=>r.map(c=>c==null?null:D.z[k])),surfacecolor:top.map(r=>r.map(c=>c==null?cmin:c)),colorscale:cs,cmin,cmax,cauto:false,opacity:0.85,colorbar:{title:{text:unit}},hovertemplate:`top cell: %{surfacecolor:.4g} ${unit}<extra></extra>`}];
-    layout={...layout,scene,title:{text:`top: ${name} (${unit}); orange: melt front`,font:{size:13}}}}
-  Plotly.react(V.plot,data,layout,CFG)}
-function drawArc(V){const D=V.D,view=V.view.value;V.tl.textContent="";let data,layout={...base(),uirevision:"keep"};
-  if(view==="plane"){const P2=D.planes[V.field.value]||D.planes.T_y0,diag=P2===D.planes.T_diag,x=diag?D.x.map(a=>a*Math.SQRT2):D.x,nz=D.z.length;
-    const z=D.z.map((_,k)=>x.map((_,i)=>P2.data[i*nz+k]));
-    data=[{type:"heatmap",x,y:D.z,z,colorscale:"Blackbody",colorbar:{title:{text:P2.unit}},hovertemplate:"%{z:.3g} "+P2.unit+"<extra></extra>"}];
-    layout={...layout,title:{text:`${P2.label} (${P2.unit})`,font:{size:13}},xaxis:{title:{text:diag?"distance along the diagonal (mm)":"x (mm)"},constrain:"domain",zeroline:false},yaxis:{title:{text:"z above the anode (mm)"},scaleanchor:"x",zeroline:false}}}
-  else{const m=D.maps[V.field.value],z=D.y.map((_,j)=>D.x.map((_,i)=>m.data[i*D.ny+j]));
-    data=[view==="map"?{type:"heatmap",x:D.x,y:D.y,z,colorscale:"Hot",reversescale:true,colorbar:{title:{text:m.unit}},hovertemplate:"%{z:.3g} "+m.unit+"<extra></extra>"}
-      :{type:"surface",x:D.x,y:D.y,z,colorscale:"Hot",reversescale:true,colorbar:{title:{text:m.unit}}}];
-    layout={...layout,title:{text:`${m.label} (${m.unit})`,font:{size:13}},xaxis:{title:{text:"x (mm)"},constrain:"domain",zeroline:false},yaxis:{title:{text:"y (mm)"},scaleanchor:"x",zeroline:false},
-      scene:{xaxis:{title:{text:"x (mm)"}},yaxis:{title:{text:"y (mm)"}},zaxis:{title:{text:m.unit}},camera:CAM.iso}}}
-  Plotly.react(V.plot,data,layout,CFG)}
-function history(V){const h=V.D.history||[];if(!h.length){V.hist.style.display="none";return}V.hist.style.display="";
-  const pick=k=>h.filter(r=>r[k]!=null),tr=[];const a=pick("melt_fraction"),b=pick("T_max"),c=pick("cov");
-  if(a.length)tr.push({x:a.map(r=>r.t),y:a.map(r=>100*r.melt_fraction),name:"melt fraction (%)",line:{color:"#d9603b"}});
-  if(c.length)tr.push({x:c.map(r=>r.t),y:c.map(r=>100*r.cov),name:"tracer variation coefficient (%)",line:{color:"#3f8fb4",dash:"dot"}});
-  if(b.length)tr.push({x:b.map(r=>r.t),y:b.map(r=>r.T_max),name:"T max (K)",yaxis:"y2",line:{color:"#888"}});
-  Plotly.react(V.hist,tr.map(t=>({type:"scatter",mode:"lines",...t})),{...base(),margin:{l:56,r:60,t:10,b:90},legend:{orientation:"h",y:-0.3},
-    xaxis:{title:{text:"time (s)"}},yaxis:{title:{text:"%"},rangemode:"tozero"},yaxis2:{title:{text:"K"},overlaying:"y",side:"right"}},CFG)}
-// ------------------------------------------------------------ tier 2 jobs
-const VR={},VP={};
-async function run(){$("runbtn").disabled=true;$("runmsg").textContent="starting…";
-  try{const r=await api("/api/jobs",{method:"POST",body:JSON.stringify(P)});JOB=r.id;$("runcmd").textContent=r.command;$("runcmd").classList.remove("hidden");poll()}
-  catch(e){$("runmsg").textContent="Not started: "+e.message;$("runbtn").disabled=false}}
-async function poll(){if(!JOB)return;let s;try{s=await api("/api/jobs/"+JOB)}catch(e){$("runmsg").textContent=e.message;return done()}
-  $("prog").style.width=(100*s.progress).toFixed(0)+"%";$("cancel").disabled=s.state!=="running";
-  if(s.state==="running"){const d=s.detail||{};$("runmsg").textContent=d.t!=null?`t = ${fmt(d.t)} s of ${fmt(P.t_melt)} s · melt ${fmt(100*d.melt_fraction)} % · wall ${fmt(d.wall_s)} s`:"compiling…";return setTimeout(poll,1500)}
-  if(s.state==="done"){$("runmsg").textContent="done; loading fields…";const R=await api(`/api/jobs/${JOB}/result`);VR.v=VR.v||viewer($("v-run"));VR.v.set(R);$("runmsg").textContent=`done (${R.scalars["wall time (s)"].toFixed(0)} s wall, cached)`}
-  else $("runmsg").textContent=s.state+(s.log?": "+s.log.split("\n").filter(Boolean).slice(-2).join(" "):"");done()}
-function done(){$("runbtn").disabled=false;$("cancel").disabled=true}
-async function cancel(){if(!JOB)return;await api("/api/jobs/"+JOB,{method:"DELETE"});$("runmsg").textContent="cancelled";$("prog").style.width="0";JOB=null;done()}
-async function loadCase(){VP.v=VP.v||viewer($("v-pre"));try{VP.v.set(await api("/api/case?name="+encodeURIComponent($("case").value)))}catch(e){$("v-pre").prepend(el("div",{class:"err"},e.message))}}
+function rows(){const r=[["kind","name","label","value","low","high","unit","provenance","preliminary"]];for(const k in M.params)r.push(["input",k,M.params[k].label,P[k],"","",M.params[k].unit,M.params[k].status,""]);
+  for(const k in M.unknown)r.push(["unknown",k,M.unknown[k].label,U[k],M.unknown[k].lo,M.unknown[k].hi,M.unknown[k].unit,"",""]);
+  for(const k in M.outputs){const o=R.outputs[k];r.push(["output",k,M.outputs[k].label,o.value,o.lo,o.hi,M.outputs[k].unit,M.outputs[k].provenance,M.outputs[k].preliminary])}return r}
 // ------------------------------------------------------------ start
-async function init(){
-  META=await api("/api/meta");
-  $("status").innerHTML=md(META.status);
-  for(const [g,ks] of GROUPS){$("fields").append(el("h3",{},g));for(const k of ks){
-    if(k==="alloy"){$("fields").append(el("div",{class:"inp"},el("div",{class:"top"},el("label",{for:"alloy"},"Alloy"),el("span",{class:"badge b-published"},"published")),
-      el("select",{id:"alloy",onchange:e=>{P.alloy=e.target.value;schedule()}},...META.alloys.map(a=>el("option",{value:a},a)))));continue}
-    $("fields").append(field(k))}}
-  for(const [n,c] of Object.entries(META.presets))$("presets").append(el("button",{onclick:()=>{c.forEach((v,i)=>set("I"+(i+1),v,true));set("period",n.includes("stepped")?1:0)}},n));
-  const reset=()=>{for(const k in META.params)set(k,META.params[k].default,true);P.alloy=META.alloys[0];$("alloy").value=P.alloy;schedule()};reset();
-  $("unk").tBodies[0].append(...Object.values(META.unknown).map(u=>el("tr",{},el("td",{},u.label),el("td",{class:"num"},fmt(u.nominal)),el("td",{class:"num"},fmt(u.lo)),el("td",{class:"num"},fmt(u.hi)),el("td",{},u.unit),el("td",{},u.source))));
-  $("case").append(...META.cases.map(c=>el("option",{value:c},c)));$("case").value=META.cases.find(c=>c.includes("f34_prescribed_h10000_n32"))||META.cases[0];
-  $("case").addEventListener("change",loadCase);$("reset").addEventListener("click",reset);
-  $("copycmd").addEventListener("click",e=>copy($("cmd").textContent,e.target));$("xjson").addEventListener("click",exportJSON);$("xcsv").addEventListener("click",exportCSV);
-  $("runbtn").addEventListener("click",run);$("cancel").addEventListener("click",cancel);
-  document.querySelectorAll("#tabs button").forEach(b=>b.addEventListener("click",()=>{document.querySelectorAll("#tabs button").forEach(x=>x.classList.toggle("on",x===b));
-    for(const t of ["instant","run","pre","docs"])$("t-"+t).classList.toggle("hidden",t!==b.dataset.t);
-    if(b.dataset.t==="pre"&&!VP.v)loadCase();if(b.dataset.t==="docs"&&!$("docs").childElementCount)api("/api/docs").then(ds=>$("docs").replaceChildren(...ds.map((d,i)=>{const x=el("details",i?{}:{open:""},el("summary",{},d.name));x.insertAdjacentHTML("beforeend",md(d.text));return x})));
-    window.dispatchEvent(new Event("resize"))}))}
-init().catch(e=>document.body.prepend(el("div",{class:"banner err"},"Could not load the page data: "+e.message)));
+function theme(){const r=document.documentElement,dark=r.dataset.theme?r.dataset.theme==="dark":matchMedia("(prefers-color-scheme: dark)").matches;r.dataset.theme=dark?"light":"dark";
+  try{localStorage.setItem("theme",r.dataset.theme)}catch{}drawDial();drawScene(true);drawExplore();drawRun();if(VIEWRUN)drawRunHist()}
+async function init(){const DIAG=location.hash.includes("diag");
+  try{const t=localStorage.getItem("theme");if(t)document.documentElement.dataset.theme=t}catch{}
+  [M,STATUS,LIB]=await Promise.all(["meta","status","library"].map(n=>fetch(`data/${n}.json`).then(r=>{if(!r.ok)throw new Error(n+".json "+r.status);return r.json()})));
+  T.init(M);defaults();readHash();renderStatus();buildInputs();buildCards();
+  for(const[k,o]of Object.entries(M.outputs))$("ex-y").append(el("option",{value:k,text:`${o.label} (${UNIT(o.unit)})`}));$("ex-y").value="melt_fraction";
+  for(const[k,t]of exploreInputs())$("ex-x").append(el("option",{value:k,text:t}));$("ex-x").value="h_contact";
+  LIB.forEach((e,i)=>$("run").append(el("option",{value:i,text:runLabel(e)})));if(!LIB.length){$("rplot").innerHTML='<div class="notice">The 3-D library is being computed.</div>';$("rhist").hidden=true}
+  ROWS.cur.querySelector(".t").textContent="Electrode 1 current";changed();compute();
+  if(!hasPlotly()){const n='<div class="notice">The 3-D view needs Plotly from cdn.jsdelivr.net, which did not load (offline or blocked). All numbers on this page still work.</div>';$("scene").innerHTML=n;$("rplot").innerHTML=n}
+  document.querySelectorAll("#camctl [data-cam]").forEach(b=>b.addEventListener("click",()=>setCam(b.dataset.cam)));setCam("iso");
+  $("play").addEventListener("click",togglePlay);$("present").addEventListener("click",()=>present(!document.body.classList.contains("present")));$("theme").addEventListener("click",theme);
+  $("share").addEventListener("click",e=>{navigator.clipboard?.writeText(location.href).then(()=>{e.target.textContent="Link copied";setTimeout(()=>e.target.textContent="Share",1500)},()=>prompt("Copy this link",location.href))});
+  $("png").addEventListener("click",()=>hasPlotly()&&Plotly.downloadImage("scene",{format:"png",filename:"alloybot_furnace",width:1600,height:1000}));
+  $("rpng").addEventListener("click",()=>hasPlotly()&&Plotly.downloadImage("rplot",{format:"png",filename:"alloybot_3d_run",width:1400,height:900}));
+  $("expng").addEventListener("click",()=>hasPlotly()&&Plotly.downloadImage("explot",{format:"png",filename:"alloybot_explore",width:1400,height:900}));
+  $("csv").addEventListener("click",()=>download("alloybot_twin.csv",rows().map(r=>r.map(v=>/[",\n]/.test(String(v))?`"${String(v).replace(/"/g,'""')}"`:v).join(",")).join("\n"),"text/csv"));
+  $("json").addEventListener("click",()=>download("alloybot_twin.json",JSON.stringify({link:location.href,inputs:P,unknown:U,outputs:Object.fromEntries(Object.entries(R.outputs).map(([k,o])=>[k,{...o,unit:M.outputs[k].unit,provenance:M.outputs[k].provenance,preliminary:M.outputs[k].preliminary}])),built:STATUS.built,commit:STATUS.commit},null,1),"application/json"));
+  $("pin").addEventListener("click",()=>{PIN={outputs:Object.fromEntries(Object.entries(R.outputs).map(([k,o])=>[k,o.value]))};$("unpin").hidden=false;$("pininfo").hidden=false;$("pininfo").textContent="pinned: cards show the change";renderCards()});
+  $("unpin").addEventListener("click",()=>{PIN=null;$("unpin").hidden=true;$("pininfo").hidden=true;renderCards()});
+  for(const id of["ex-y","ex-x"])$(id).addEventListener("change",drawExplore);
+  $("run").addEventListener("change",()=>{AUTO=false;showRun();pickRun()});for(const id of["view","field"])$(id).addEventListener("change",drawRun);
+  $("rtime").addEventListener("input",()=>{RFI=+$("rtime").value;drawRun()});
+  $("rplay").addEventListener("click",()=>{if(RPLAY){clearInterval(RPLAY);RPLAY=null;$("rplay").textContent="▶ Play";return}if(!VIEWRUN)return;$("rplay").textContent="❚❚ Pause";
+    RPLAY=setInterval(()=>{RFI=(RFI+1)%VIEWRUN.frames.length;$("rtime").value=RFI;drawRun()},180)});
+  document.addEventListener("keydown",e=>{if(e.target.matches("input,select,textarea")||e.metaKey||e.ctrlKey||e.altKey)return;const pr=document.body.classList.contains("present");
+    if(e.key==="p"||e.key==="P")present(!pr);else if(pr&&(e.key==="ArrowRight"||e.key===" "||e.key==="PageDown")){e.preventDefault();tour(TI+1)}else if(pr&&(e.key==="ArrowLeft"||e.key==="PageUp")){e.preventDefault();tour(TI-1)}
+    else if(pr&&e.key==="Escape")present(false);else if(e.key==="D"){$("diag").hidden=false;selfCheck(true);$("diag").scrollIntoView()}});
+  window.addEventListener("hashchange",()=>{if(location.hash.includes("diag")){$("diag").hidden=false;selfCheck(true)}readHash();changed()});
+  if(LIB.length)pickRun();detectServer();if(DIAG)$("diag").hidden=false;selfCheck(DIAG).catch(()=>{})}
+const start=()=>init().catch(e=>{document.querySelector("main").prepend(el("div",{class:"card pad",text:"The page data did not load: "+e.message}))});
+if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",start);else start();
 </script>
 </body>
 </html>

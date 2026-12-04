@@ -26,7 +26,7 @@ python -m alloybot.web job n=16 t_melt=20 --out run1                            
 
 | tier | what | source | time on a laptop |
 |---|---|---|---|
-| 1 instant | column field and radius, pinch pressure, jet speed, landed arc heat, peak heat flux, Lorentz and Marangoni speeds, spot superheat, skull, melt fraction, bulk and peak temperature, time-to-melt bound, Al loss, mixing time | `alloybot/theory.py`, `pool.captured_fraction`, `pool.drop_balance`, `metal.evaporation` | 0.1-0.3 s per change (8 s for a new button volume: drop shape) |
+| 1 instant | column field and radius, pinch pressure (exponential cathode profile), jet speed, landed arc heat, peak heat flux, radiated and hearth power, Lorentz (merged spots) and Marangoni speeds, spot superheat, skull, melt fraction, bulk and peak temperature, time-to-melt and mixing-time lower bounds, Al loss | `alloybot/theory.py`, `pool.captured_fraction`, `pool.drop_balance`, `metal.evaporation`; in the browser `alloybot/web.js` | 7 ms in the browser; 0.1-0.3 s in Python |
 | 2 minutes | coarse 3-D melt-pool run: melt front, surface temperature, flow, tracer; 20 frames | `pool.Pool` with Gaussian arc spots, one run at a time in a child process | 12 cells, 6 s: 1.5 min; 16 cells, 6 s: 2.5 min; 16 cells, 20 s: about 10 min (measured at load average 100-300) |
 | 3 precomputed | anode maps and temperature planes of the arc runs, final 3-D state of the pool runs | `results/arc/*.npz`, `results/pool/*.npz` | instant |
 
@@ -76,13 +76,53 @@ then open http://localhost:8765/. If 8765 is taken on either side, change the fi
 (`salloc`, then tunnel to the compute node through the login node with `-J`). Login nodes usually forbid
 long CPU jobs; tier 1 and tier 3 are light.
 
-## A static read-only version (not built)
+## The public static site
 
-Tier 1 and tier 3 need no server. A static site could be produced by a script that (a) exports the tier-3 payloads
-(`web.case_payload(name)` for every case) to JSON files, and (b) evaluates tier 1 on a grid of the inputs that
-matter most (total and largest current, button volume, contact conductance, emissivity) and stores the outputs
-and intervals as a table, which the page interpolates; or ports the closed forms of `theory.py` and the drop balance
-to JavaScript (a few hundred lines; the drop shape would be tabulated by volume). `web.html` would read
-`meta.json`, the case files and the table instead of calling `/api/*`, hide the 3-D run tab, and could then be
-served from any static host (GitHub Pages, an institutional web space). The status banner and the validation
-texts would be frozen at export time, so the export must be rerun whenever `results/` changes.
+`python scripts/build_site.py` writes `site/` (about 1 MB plus the 3-D library), which needs no server and works on
+GitHub Pages or any static host:
+
+| file | content |
+|---|---|
+| `index.html`, `web.js` | the page (copied from `alloybot/web.html`) and the browser port of tier 1 (`alloybot/web.js`) |
+| `data/meta.json` | inputs, unknown inputs, outputs with formulas, constants, the argon table and the sessile-drop table |
+| `data/reference.json` | Python results of `web.instant` on 24 inputs; the page checks itself against them (footer; full table with `#diag`) |
+| `data/status.json` | status banner, limitations and validation notes from the results READMEs, build date and commit |
+| `data/library.json`, `data/library/*.bin` | the 3-D library: gzip of uint16 temperature, uint8 liquid fraction and tracer, int8 velocity per frame |
+
+Commands: `build_site.py` (all tables, a few minutes), `build_site.py light` (page, status and privacy check only;
+what the Pages workflow runs, needs only numpy and scipy), `build_site.py library-run DIR` (the coarse 3-D runs of
+`LIBRARY`, one at a time, retrying runs that stop early at half the time step), `build_site.py library-pack DIR...`.
+Every build ends with a privacy check that fails on home-directory paths, host or user names and e-mail addresses.
+
+Tier 1 in the browser is a line-by-line port of `web.reduced`, not an emulator: the closed forms and the drop heat
+balance (`pool.drop_balance`, 100-step bisection) take about 7 ms per evaluation with its 26 one-at-a-time changes.
+The only tabulated part is the sessile-drop shape (61 volumes, 0.2-80 cm3, interpolated in log volume, and the
+skull volume on 201 heights). Measured against Python on the reference cases and in `tests/test_web.py`: closed forms
+agree to 3e-7 (the argon table is stored to 12 decimals), the drop-balance outputs to 8e-4 (largest, melt fraction;
+temperatures 1e-5). A multilinear emulator over (current, split, volume, conductance, emissivity, time) would have
+been coarser and larger than this; it remains the plan for `alloybot/design.py` if that model is too slow to port.
+
+The 3-D library (`LIBRARY` in `scripts/build_site.py`): 3 current patterns (4 x 115 A, 50/20/30/40 A stepped every
+1 s, one electrode at 460 A) x 2 button volumes (3.4, 25 cm3) x 2 contact conductances (3e3, 1e4 W/m2K), 24 cells,
+20 s, 40 frames, Gaussian arc spots. About 45 min per run on one shared workstation core pair. The page shows the run
+nearest to the inputs (distance in log total current, current split, log volume, half log conductance and stepping)
+and says when it is far. Runs are coarse and tagged preliminary.
+
+### Publishing
+
+On this repository: Settings, Pages, Source "GitHub Actions"; the workflow `.github/workflows/pages.yml` then deploys
+`site/` on every push to main that touches the page, the build script, `site/` or the results notes (or by hand from
+the Actions tab). A private repository needs a plan that allows Pages from private repositories.
+
+As a separate public repository: `site/` is self-contained (relative paths, no calls to this repository):
+
+```bash
+python scripts/build_site.py light
+cd site && git init -b main && git add -A && git commit -m "AlloyBot furnace model site"
+git remote add origin <public repository URL> && git push -u origin main
+# then Settings, Pages, "Deploy from a branch", main, / (root)
+```
+
+The page loads Plotly 2.35.2 and KaTeX 0.16.11 from cdn.jsdelivr.net; without them the numbers still work and the
+plots show a notice. The local server (`python -m alloybot.web`) serves the same page and adds a "Run these inputs here"
+button for tier 2.

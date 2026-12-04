@@ -1,0 +1,38 @@
+# Public site of the furnace model. The heavy data (site/data: model tables, 3-D library) is built locally with
+# scripts/build_site.py and committed; this job refreshes the page, the status notes and the privacy check, then deploys.
+name: pages
+on:
+  push:
+    branches: [main]
+    paths: ["alloybot/web.html", "alloybot/web.js", "alloybot/web.py", "scripts/build_site.py", "site/**", "results/**/*.md", ".github/workflows/pages.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install numpy scipy
+      - run: python scripts/build_site.py light
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
