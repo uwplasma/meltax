@@ -77,6 +77,8 @@ def heat_balance(R, H, current, nusselt=np.inf, r_foot=2.5e-3, power=None, film=
     a surface temperature above the boiling point, where the balance needs evaporation and is not valid.
     """
     v = {**M.V, **over}
+    if "emissivity" in over and "emissivity_liquid" not in over:  # one value given: use it for both phases
+        v["emissivity_liquid"] = over["emissivity"]
     A, Tm = np.pi * R**2, 0.5 * (v["T_sol"] + v["T_liq"])
     P_in = v["arc_efficiency"] * v["arc_voltage"] * current * captured_fraction(R, r_foot, v["sigma_q"]) if power is None else power
     evap = (lambda T: 0.0) if film is None else (lambda T: M.evaporation(T, film or None)[1])
@@ -102,34 +104,40 @@ def heat_balance(R, H, current, nusselt=np.inf, r_foot=2.5e-3, power=None, film=
                 P_rad=P_in - q * A - evap(lo) * A, P_evap=evap(lo) * A, P_hearth=q * A, q=q, boils=bool(lo > M.T_BOIL))
 
 
-def drop_balance(volume, power, h_contact, theta=np.deg2rad(150.0), film=1e-3, q_peak=None, a_spot=None, n_spots=4, **over):
+def drop_balance(volume, power, h_contact, theta=np.deg2rad(150.0), film=1e-3, q_peak=None, a_spot=None, n_spots=4, h_liquid=None, R_seat=0.0, **over):
     """Steady balance of a sessile-drop button (``sessile_drop``) receiving ``power`` W from the arcs.
 
-    The liquid is taken as well mixed. While a skull exists the liquid sits at the melting point and the hearth
-    takes (T_m - T_w)/(s/k_s + 1/h) over the contact area through a skull of thickness s; the skull volume is the
-    drop below height s. Without a skull the bulk temperature T rises until the hearth, radiation and evaporation
+    The liquid is taken as well mixed. While a skull exists its top is at the solidus and the hearth takes
+    (T_sol - T_w)/(s/k_s + 1/h + R_seat) over the contact area through a skull of thickness s, k_s the Kirchhoff mean of
+    the solid conductivity between T_w and T_sol (exact for the linear k(T) of metal.py); the skull volume is the drop
+    below height s. ``h_contact`` is the solid-contact conductance, ``h_liquid`` (default the same) applies when no skull
+    is left and liquid touches the copper; ``R_seat`` is the series resistance of the crucible seat. Without a skull the bulk temperature T rises until the hearth, radiation and evaporation
     from the whole free surface carry ``power``. Under each of ``n_spots`` arcs of radius ``a_spot`` and peak flux
     ``q_peak`` the surface is hotter than the bulk by the thermocapillary boundary-layer estimate
     (q/k) sqrt(alpha a/u_M), u_M = sqrt(|gamma_T| q sqrt(alpha nu)/(mu k)); those spots radiate and evaporate at
     that temperature. ``film`` as in ``metal.evaporation`` (None: no evaporation, 0: vacuum bound).
     """
     v = {**M.V, **over}
+    if "emissivity" in over and "emissivity_liquid" not in over:  # one value given: use it for both phases
+        v["emissivity_liquid"] = over["emissivity"]
     a_spot = v["sigma_q"] if a_spot is None else a_spot  # hot-spot radius: the Gaussian heat-flux radius
     d = sessile_drop(volume, theta, v["gamma"], v["rho"])
-    Ac, Af, H, Tm, Tw = d["area_contact"], d["area_free"], d["height"], 0.5 * (v["T_sol"] + v["T_liq"]), v["T_water"]
+    Ac, Af, H, Tm, Tw = d["area_contact"], d["area_free"], d["height"], v["T_sol"], v["T_water"]
+    h_liquid = h_contact if h_liquid is None else h_liquid
     ks = 0.5 * (v["k_300"] + v["k_sol"])
-    evap = (lambda T: 0.0) if film is None else (lambda T: float(M.evaporation(T, film or None)[1]))
+    evap = (lambda T: 0.0) if film is None else (lambda T: float(M.evaporation(T, film or None, species=v.get("vapour"))[1]))
+    al = (lambda T: 0.0) if film is None else (lambda T: float(M.evaporation(T, film or None, species=v.get("vapour"))[0]["Al"]))
     dT = 0.0
     if q_peak:
         alpha, nu = v["k_liq"] / (v["rho"] * v["cp_liq"]), v["mu"] / v["rho"]
         uM = np.sqrt(abs(v["dgamma_dT"]) * q_peak * np.sqrt(alpha * nu) / (v["mu"] * v["k_liq"]))
         dT = q_peak / v["k_liq"] * np.sqrt(alpha * a_spot / uM)
     As = min(n_spots * np.pi * a_spot**2, Af)
-    flux = lambda T: v["emissivity"] * M.SB * (T**4 - Tw**4) + evap(T)
+    flux = lambda T: float(M.radiation(T, v)) + evap(T)
     loss = lambda T: flux(T) * (Af - As) + flux(T + dT) * As
     slab = lambda s: np.pi * float(np.sum(d["r_of_z"](np.linspace(0, s, 400)) ** 2) * s / 400) if s > 0 else 0.0
     P_free = power - loss(Tm)
-    s = ks * ((Tm - Tw) * Ac / max(P_free, 1e-9) - 1.0 / h_contact)
+    s = ks * ((Tm - Tw) * Ac / max(P_free, 1e-9) - 1.0 / h_contact - R_seat)
     if s >= H:
         s, T = H, Tm
     elif s > 0:
@@ -138,12 +146,12 @@ def drop_balance(volume, power, h_contact, theta=np.deg2rad(150.0), film=1e-3, q
         lo, hi = Tm, 2e4
         for _ in range(100):
             mid = 0.5 * (lo + hi)
-            lo, hi = (mid, hi) if power - loss(mid) - h_contact * Ac * (mid - Tw) > 0 else (lo, mid)
+            lo, hi = (mid, hi) if power - loss(mid) - Ac * (mid - Tw) / (1 / h_liquid + R_seat) > 0 else (lo, mid)
         s, T = 0.0, lo
-    P_h = power - loss(T) if s < H else Ac * (Tm - Tw) / (H / ks + 1 / h_contact)
+    P_h = power - loss(T) if s < H else Ac * (Tm - Tw) / (H / ks + 1 / h_contact + R_seat)
     return dict(melt_fraction=1 - slab(min(s, H)) / volume if s < H else 0.0, skull=s, T_bulk=T, T_peak=T + dT, dT_spot=dT, P_in=power,
-                P_rad=v["emissivity"] * M.SB * ((T**4 - Tw**4) * (Af - As) + ((T + dT) ** 4 - Tw**4) * As), P_evap=evap(T) * (Af - As) + evap(T + dT) * As,
-                P_hearth=P_h, contact_area=Ac, free_area=Af, height=H, contact_radius=d["contact_radius"], boils=bool(T + dT > M.T_BOIL))
+                P_rad=float(M.radiation(T, v)) * (Af - As) + float(M.radiation(T + dT, v)) * As, P_evap=evap(T) * (Af - As) + evap(T + dT) * As,
+                P_hearth=P_h, al_loss_kg_s=al(T) * (Af - As) + al(T + dT) * As, contact_area=Ac, free_area=Af, height=H, contact_radius=d["contact_radius"], boils=bool(T + dT > M.T_BOIL))
 
 
 # ---------------------------------------------------------------- geometry and fields
@@ -365,6 +373,8 @@ class Pool:
     def __init__(self, R, H, el, currents, n=40, tau=None, flow=True, D=5e-9, margin=1.1, frozen=False, sweeps=2, top=1.0,
                  forces=("lorentz", "marangoni", "buoyancy", "shear"), maps=None, film=1e-3, ny=None, slip_y=False, walls=None, maps_period=None, **over):
         v = self.v = {**M.V, **over}
+        if "emissivity" in over and "emissivity_liquid" not in over:  # one value given: use it for both phases
+            v["emissivity_liquid"] = over["emissivity"]
         g, gu = grid(R, H, n, margin, top, ny=ny), grid(R, H, n, margin, ny=ny)
         self.walls, self.slip_y = walls, slip_y
         self.g = g
@@ -430,6 +440,8 @@ class Pool:
         lor = on["lorentz"] * jnp.cross(jnp.tensordot(I, self.Jb[ph], 1), jnp.tensordot(I, self.Bb[ph], 1), axis=0)
         buo = on["buoyancy"] * v["rho"] * v.get("gravity", M.G) * v["beta"] * (T - v["T_liq"]) * f
         Ts, gT = self.surface(T, self.conductivity(T, f), t, par=par)[0], on["marangoni"] * v["dgamma_dT"] * (1.0 if par is None else par["dgamma_dT"])
+        if v.get("sulphur") is not None:  # temperature-dependent d gamma/dT of a sulphur-bearing steel (Sahoo et al. 1988)
+            gT = gT / v["dgamma_dT"] * M.dgamma_dT_sahoo(Ts, v["sulphur"])
         mar = jnp.stack([gT * jnp.gradient(Ts, dx, axis=0), gT * jnp.gradient(Ts, dy, axis=1)])
         gas = self.tau(t) * on.get("shear", 1.0) if self.tau is not None else 0 * mar
         fl = f[..., -1] * jnp.roll(f[..., -1], 1, 0) * jnp.roll(f[..., -1], -1, 0) * jnp.roll(f[..., -1], 1, 1) * jnp.roll(f[..., -1], -1, 1)
@@ -449,7 +461,7 @@ class Pool:
     def loss(self, Ts):
         """Radiation plus evaporation from a surface at Ts, W/m^2."""
         v = self.v
-        out = v["emissivity"] * M.SB * (Ts**4 - v["T_water"] ** 4)
+        out = M.radiation(Ts, v)
         return out if self.film is None else out + M.evaporation(Ts, self.film or None, species=v.get("vapour"))[1]
 
     def surface(self, T, k, t, iterations=40, par=None):
@@ -457,14 +469,17 @@ class Pool:
 
         The face lies half a cell above the top cell centre: Ts = T_top + (q_arc - loss(Ts)) dz/(2 k). The residual is
         increasing in Ts but nearly discontinuous at the boiling point (the film-limited evaporation jumps to the
-        Hertz-Knudsen rate), so the root is bracketed and bisected, between 250 K and the loss-free value capped at
-        T_boil + 500 K (where Hertz-Knudsen evaporation, ~2e9 W/m2, exceeds any arc flux). One Newton step on the
+        Hertz-Knudsen rate), so the root is bracketed and bisected, between T_top - loss(T_top) dz/(2k) and the loss-free
+        value capped at T_boil + 500 K (where Hertz-Knudsen evaporation, ~2e9 W/m2, exceeds any arc flux). One Newton step on the
         bisected root carries the derivative (implicit function theorem); ``diagnose`` reports the relative residual.
         """
         arc = jnp.tensordot(self.currents(t), self.qb[self.phase(t)], 1) * (1.0 if par is None else par["current"] * par["arc_efficiency"])
         c = 0.5 * self.d[2][-1] / jnp.maximum(k[..., -1], 1e-9)
         res = lambda x: x - T[..., -1] - (arc - self.loss(x)) * c
-        lo, hi = 250.0 + 0 * arc, jnp.maximum(jnp.minimum(T[..., -1] + arc * c, M.T_BOIL + 500.0), T[..., -1])
+        # bracket: below, T_top - loss(T_top) c (residual <= 0 there since the loss increases with temperature); above, the
+        # loss-free value capped at T_boil + 500 K (residual >= 0)
+        lo = T[..., -1] - self.loss(T[..., -1]) * c
+        hi = jnp.maximum(jnp.minimum(T[..., -1] + arc * c, M.T_BOIL + 500.0), T[..., -1])
 
         def bisect(i, b):
             mid = 0.5 * (b[0] + b[1])
@@ -480,15 +495,19 @@ class Pool:
         Ts = jnp.where(self.metal[..., -1] > 0, Ts, T[..., -1])
         # the cell receives what half a cell of conduction carries from the face, (Ts - T_top)/c; the face loses the rest.
         # This equals loss(Ts) wherever the balance holds and stays consistent where the face pins at the boiling point
-        # (evaporation takes up any extra arc flux). With Ts >= 250 K the cooling of the cell is bounded by its conduction,
-        # which the diffusion step limit keeps positive.
+        # (evaporation takes up any extra arc flux). The cell then never loses more than loss(T_top), the loss it would have
+        # at its own temperature, which keeps coarse top cells positive.
         return Ts, arc, (arc - (Ts - T[..., -1]) / c) * self.metal[..., -1]
 
     def fluxes(self, T, k, t, par=None):
         """Arc heating, radiation plus evaporation, and hearth loss, W/m^2, on the top and base faces."""
         v = self.v
         _, arc, rad = self.surface(T, k, t, par=par)
-        base = (T[..., 0] - v["T_water"]) / (1 / (v["h_contact"] * (1.0 if par is None else par["h_contact"])) + 0.5 * self.d[2][0] / jnp.maximum(k[..., 0], 1e-9)) * self.metal[..., 0]
+        # contact conductance: the solid-contact value, rising to ``h_liquid`` where the bottom cell is molten; in series
+        # with the crucible seat (``R_seat`` m2K/W) and half the bottom cell
+        f0 = jnp.clip((T[..., 0] - v["T_sol"]) / (v["T_liq"] - v["T_sol"]), 0.0, 1.0)
+        h = v["h_contact"] + f0 * (v.get("h_liquid", v["h_contact"]) - v["h_contact"])
+        base = (T[..., 0] - v["T_water"]) / (1 / (h * (1.0 if par is None else par["h_contact"])) + v.get("R_seat", 0.0) + 0.5 * self.d[2][0] / jnp.maximum(k[..., 0], 1e-9)) * self.metal[..., 0]
         return arc, rad, base
 
     def euler(self, s, dt):
@@ -501,7 +520,7 @@ class Pool:
         q = diffuse(T, k, d, df).at[..., -1].add((arc - rad) / d[2][-1]).at[..., 0].add(-base / d[2][0])
         if self.walls is not None:  # walls x = -L, +L held at the given temperatures (side-heated cavity)
             q = q.at[0].add(k[0] * (self.walls[0] - T[0]) / (0.5 * d[0] ** 2)).at[-1].add(k[-1] * (self.walls[1] - T[-1]) / (0.5 * d[0] ** 2))
-        q = q - self.side * v["emissivity"] * M.SB * (T**4 - v["T_water"] ** 4)
+        q = q - self.side * M.radiation(T, v)
         U, uf, p = s["U"], s["uf"], s["p"]
         if self.flow:
             F, _ = self.force(T, f, s["t"], par)
@@ -583,7 +602,7 @@ class Pool:
         Ts = self.surface(T, self.conductivity(T, f), s["t"])[0]
         newton_residual = float(self._newton_residual)  # relative residual of the face balance before the last Newton step
         dV = self.d[0] * self.d[1] * self.d[2]
-        P_side = float((self.side * self.v["emissivity"] * M.SB * (T**4 - self.v["T_water"] ** 4) * dV).sum())
+        P_side = float((self.side * M.radiation(T, self.v) * dV).sum())
         return dict(t=float(s["t"]), P_arc=P[0], P_rad=P[1], P_hearth=P[2], P_side=P_side, H_total=float((s["h"] * self.metal * dV).sum() * self.v["rho"]),
                     melt_fraction=float((f * dV).sum() / (self.metal * dV).sum()), u_surface=float(jnp.max(speed[..., -1] * liq[..., -1])), T_max=float(jnp.max(jnp.where(m, T, 0))),
                     T_surf_mean=float((Ts * self.metal[..., -1]).sum() / self.metal[..., -1].sum()), T_surf_max=float(jnp.max(jnp.where(self.metal[..., -1] > 0, Ts, 0))), surface_residual=newton_residual,

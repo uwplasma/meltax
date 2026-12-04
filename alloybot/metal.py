@@ -23,7 +23,8 @@ P = {
     "gamma": (1.493, 1.353, 1.497, "Mohr et al. 2020, (1.493+-0.008)-(1.9+-0.5)e-4 (T-1933 K) N/m, ISS [read]; 1.353 ground EML and 1.497 parabolic flight, Mohr Table 2 [read]"),
     "dgamma_dT": (-1.9e-4, -2.6e-4, -1.4e-4, "Mohr et al. 2020, -(1.9+-0.5)e-4 N/m/K, five ISS cycles [read]; -2.6e-4 arXiv:2206.04799 [read, secondary]"),
     "emissivity": (0.39, 0.30, 0.45, "hemispherical total emittance 0.39 (s.d. 2 %, +-5 %) of solid Ti-6Al-4V at 1700-1900 K, normal spectral 0.395 at the melting point, Cezairliyan, McClure & Taylor 1977, J. Res. NBS 81A, 251 [read]; no liquid value found (Mohr 2020 measured it, figure only [read]); range [assumed]"),
-    "h_contact": (3.0e3, 3.75e2, 1.0e4, "1e4-1e5 liquid Cu splat on a cold metal substrate, 1e3-1e4 after solid contact, Wang & Matthys, OSTI 462604 [read, abstract]; 300 VAR Ti ingot bottom, arXiv:cond-mat/0506314 [read]; 140 radiation-only VAR gap, Hosamani thesis 1988 [read]; 375 mould wall, Materials 15, 820 [read]"),
+    "emissivity_liquid": (0.32, 0.25, 0.36, "total hemispherical, undercooled liquid 0.25-0.32 at 1710-1890 K read from Mohr et al. 2020 Fig. 4b [read, figure]; no value in their text"),
+    "h_contact": (1.0e4, 3.0e2, 1.0e5, "1e4-1e5 liquid Cu splat on a cold metal substrate, 1e3-1e4 after solid contact, Wang & Matthys, OSTI 462604 [read, abstract]; 300 VAR Ti ingot bottom, arXiv:cond-mat/0506314 [read]; 140 radiation-only VAR gap, Hosamani thesis 1988 [read]; 375 mould wall, Materials 15, 820 [read]"),
     "arc_efficiency": (0.67, 0.60, 0.90, "GTA DCEN calorimetry: review mean 0.77+-0.07, range 0.36-0.90, Stenbacka, Soldagem & Inspecao 18 (2013) [read]; 0.80-0.90 to a water-cooled Cu anode, Wilkinson & Milner 1960 [read, abstract]; 0.6 at 100 A, 12 V, Tsai & Eagar 1984 conference paper [read]"),
     "arc_voltage": (13.0, 11.0, 16.0, "13.3 V for a 100 A, 10 mm argon arc (Hsu et al. as quoted in arXiv:2201.05383) [summary]; AlloyBot value unpublished"),
     "sigma_q": (2.5e-3, 1.5e-3, 4.0e-3, "Gaussian anode heat-flux radius; Tsai & Eagar 1985 report it grows with arc length; number [assumed]"),
@@ -109,3 +110,35 @@ def al_flux_diffusion(T, delta, p=101325.0, T_gas=3000.0, D0=1.0e-4):
 
 T_BOIL = boiling_point()  # K, where the Ti + Al partial pressures of the fits above sum to 1 atm (about 3585 K);
 # arXiv:2206.04799 Table 4 lists 3533 K [read, secondary]
+
+
+SAHOO_FES = dict(A=4.3e-4, Gamma_s=1.3e-8, k1=3.18e-3, dH0=-1.662e8)  # Fe-S, Sahoo, DebRoy & McNallan 1988, as tabulated
+# in arXiv:2011.07415 Table 2 [read, secondary]; Gamma_s in kmol/m2, dH0 in J/kmol, sulphur activity in wt.%
+
+
+def dgamma_dT_sahoo(T, a_s, A=SAHOO_FES["A"], Gamma_s=SAHOO_FES["Gamma_s"], k1=SAHOO_FES["k1"], dH0=SAHOO_FES["dH0"]):
+    """d gamma/dT of gamma = gamma_m - A (T - T_m) - R T Gamma_s ln(1 + K a_s), K = k1 exp(-dH0/(R T)), N/m/K.
+
+    Positive below a critical temperature (about 2100 K for 0.022 wt.% S) and negative above. Works on jax arrays."""
+    import jax.numpy as jnp
+
+    R = 8314.462618  # J/(kmol K)
+    Ka = k1 * jnp.exp(-dH0 / (R * T)) * a_s
+    return -A - R * Gamma_s * jnp.log1p(Ka) - Ka / (1 + Ka) * Gamma_s * dH0 / T
+
+
+def emissivity(T, v=None):
+    """Total hemispherical emittance: the solid value below the solidus, the liquid value above the liquidus, linear between."""
+    import jax.numpy as jnp
+
+    v = V if v is None else v
+    w = jnp.clip((T - v["T_sol"]) / (v["T_liq"] - v["T_sol"]), 0.0, 1.0)
+    return v["emissivity"] + w * (v.get("emissivity_liquid", v["emissivity"]) - v["emissivity"])
+
+
+def radiation(T, v=None):
+    """Net grey radiation to the surroundings, W/m2: water-cooled walls at T_water, a fraction ``lid_view`` of the view
+    taken by a lid at ``T_lid`` (vapour-containment lid; default none)."""
+    v = V if v is None else v
+    env = (1 - v.get("lid_view", 0.0)) * v["T_water"] ** 4 + v.get("lid_view", 0.0) * v.get("T_lid", v["T_water"]) ** 4
+    return emissivity(T, v) * SB * (T**4 - env)
