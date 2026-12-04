@@ -7,8 +7,8 @@
 <title>AlloyBot furnace model</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='9' r='6' fill='%23f98e09'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" crossorigin="anonymous">
-<script>const BUILD="24dbfe9"</script>
-<script src="web.js?v=24dbfe9"></script>
+<script>const BUILD="e769fd8"</script>
+<script src="web.js?v=e769fd8"></script>
 <style>
 :root{--bg:#f6f5f2;--panel:#fff;--ink:#1b1c1e;--mute:#5d6166;--line:#dcdad5;--soft:#efeee9;--accent:#c2410c;--accent-ink:#fff;--warn:#8a5300;--warn-bg:#fff3d4;
 --bad:#b42318;--good:#1b6b3a;--chip:#eceae4;--shadow:0 1px 2px rgba(0,0,0,.06),0 4px 16px rgba(0,0,0,.05);--scene:#f2f1ed;color-scheme:light}
@@ -73,7 +73,8 @@ h2{font-size:22px;margin:0 0 4px;letter-spacing:-.01em}.lead{color:var(--mute);m
 .notice{padding:30px;text-align:center;color:var(--mute)}.notice.scenenote{position:absolute;inset:60px 20px auto;color:#cfd3d8}
 .meas{display:flex;flex-direction:column;gap:8px}.meas .m{display:grid;grid-template-columns:minmax(0,190px) minmax(0,1fr);gap:10px;align-items:center;font-size:13.5px}
 .meas .m div.b{height:12px;border-radius:6px;background:var(--accent)}.meas small{color:var(--mute);grid-column:2}
-.lim li{margin:4px 0}.oc.grey{opacity:.5;filter:grayscale(1)}table.tbl{border-collapse:collapse;font-size:12.5px;min-width:640px}table.tbl td,table.tbl th{padding:4px 6px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}table.tbl th{font-weight:600;color:var(--mute);font-size:12px}table.tbl td.num{text-align:right;white-space:nowrap}.scroll{overflow-x:auto}.md{overflow-wrap:break-word}.md td{min-width:72px}.md table{border-collapse:collapse;font-size:12.5px;display:block;overflow-x:auto;margin:8px 0}.md td,.md th{border-bottom:1px solid var(--line);padding:3px 6px;text-align:left;vertical-align:top}
+.lim li{margin:4px 0}.mgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:8px 14px}.mgrid label{font-size:13px;display:flex;flex-direction:column;gap:2px}.mgrid input{width:100%;padding:3px 6px;border:1px solid var(--line);border-radius:6px;background:var(--panel)}
+@media print{.bar,#hero,#panel,#overview,#plan,#map,#explore,#runs,#mymeas,#diag,.status,footer .two>div:last-child,.ctl button,details summary{display:none!important}body{background:#fff;color:#000}.card{box-shadow:none;break-inside:avoid}#printhead{display:block!important}}.oc.grey{opacity:.5;filter:grayscale(1)}table.tbl{border-collapse:collapse;font-size:12.5px;min-width:640px}table.tbl td,table.tbl th{padding:4px 6px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}table.tbl th{font-weight:600;color:var(--mute);font-size:12px}table.tbl td.num{text-align:right;white-space:nowrap}.scroll{overflow-x:auto}.md{overflow-wrap:break-word}.md td{min-width:72px}.md table{border-collapse:collapse;font-size:12.5px;display:block;overflow-x:auto;margin:8px 0}.md td,.md th{border-bottom:1px solid var(--line);padding:3px 6px;text-align:left;vertical-align:top}
 .md details{border-top:1px solid var(--line);padding:6px 0}.md summary{cursor:pointer;font-weight:600}
 table.diag{border-collapse:collapse;font-size:12.5px}table.diag td,table.diag th{padding:2px 8px;border-bottom:1px solid var(--line);text-align:right}
 footer{padding:20px;color:var(--mute);font-size:13px;border-top:1px solid var(--line)}footer h3{color:var(--ink);font-size:14px}
@@ -96,7 +97,7 @@ body.present #playctl{top:auto;bottom:24px;right:24px}
 <body>
 <header class="bar">
   <div class="brand"><div class="logo" aria-hidden="true"></div><b>AlloyBot furnace model</b><span>four-electrode argon arc melting of a Ti-6Al-4V button</span></div>
-  <nav class="links" aria-label="Sections"><a href="#map">Map</a><a href="#cycle">Cycle</a><a href="#estimates">Estimates</a><a href="#runs">3-D runs</a><a href="#explore">Explore</a><a href="#measure">What to measure</a><a href="#validation">Validation</a></nav>
+  <nav class="links" aria-label="Sections"><a href="#overview">Overview</a><a href="#plan">Plan</a><a href="#map">Map</a><a href="#cycle">Cycle</a><a href="#estimates">Estimates</a><a href="#runs">3-D runs</a><a href="#explore">Explore</a><a href="#measure">What to measure</a><a href="#validation">Validation</a></nav>
   <div class="tools"><button id="present" title="Presentation mode (P)">Present</button><button id="theme" title="Switch light or dark theme" aria-label="Switch theme">◐</button><button id="share" title="Copy a link to this configuration">Share</button></div>
 </header>
 <details class="status" id="status"><summary><span class="pill">preliminary</span> Arc fields are being recomputed and the melt-pool hot spots corrected; numbers tagged preliminary will change. <a href="#validation">Known limitations</a></summary><p id="statustext" style="margin:6px 0 0"></p></details>
@@ -119,7 +120,18 @@ body.present #playctl{top:auto;bottom:24px;right:24px}
     <div class="warns" id="warns" aria-live="polite"></div>
   </aside>
 </div>
-<main>
+<main><div id="printhead" style="display:none"></div>
+<section id="overview">
+  <h2>Overview</h2>
+  <p class="lead">A first cut of the film of the twin, from preliminary data: the arc, the heat on the button and the melt pool. <span class="prelim">preliminary</span></p>
+  <div class="card pad"><video id="film" controls preload="none" playsinline poster="media/alloybot_twin_poster.png?v=e769fd8" style="width:100%;max-height:70vh;border-radius:8px;background:#000"><source src="media/alloybot_twin_720p.mp4?v=e769fd8" type="video/mp4"></video></div>
+</section>
+<section id="plan">
+  <h2>Plan a melt</h2>
+  <p class="lead">Give the button and the alloy; the twin runs the posterior ensemble at your currents and geometry and returns the arc time to melt it through, the probability of a melt-through at your arc time, and the melts needed to homogenise it.</p>
+  <div class="card pad"><div class="ctl"><label for="plan-mass">Button mass</label><input id="plan-mass" type="number" min="1" max="250" step="any" value="14" style="width:80px"><span>g</span>
+    <label for="plan-alloy">alloy</label><select id="plan-alloy"></select><button class="primary" id="plan-go">Plan</button><span id="plan-msg" class="tag"></span></div><div id="plan-out" style="font-size:14px"></div></div>
+</section>
 <section id="map">
   <h2>Operating map</h2>
   <p class="lead">Button volume against current per electrode (all four equal), computed in your browser with the same transient model as every other panel, at all your other inputs. Hover for values; click to load that configuration. White line: melt-through; dashed: the arc spots reach the boiling point.</p>
@@ -140,7 +152,7 @@ body.present #playctl{top:auto;bottom:24px;right:24px}
 <section id="estimates">
   <h2>Instant estimates</h2>
   <p class="lead">Closed-form physics (<b>formula</b>) and a steady heat balance of the button (<b>reduced model</b>), computed in your browser on every change. Bars show the range from the unknown inputs; the small curve shows how each number moves with the input named under it. Open “why” for the formula and what drives the uncertainty.</p>
-  <div class="ctl"><button id="pin">Pin this configuration</button><button id="unpin" hidden>Clear pin</button><span id="pininfo" class="tag" hidden></span><span style="flex:1"></span><button id="csv">CSV</button><button id="json">JSON</button></div>
+  <div class="ctl"><button id="pin">Pin this configuration</button><button id="unpin" hidden>Clear pin</button><span id="pininfo" class="tag" hidden></span><span style="flex:1"></span><button id="csv">CSV</button><button id="json">JSON</button><button id="log">Melt log</button><button id="print">Print / PDF</button></div>
   <div id="groups"></div>
 </section>
 <section id="runs">
@@ -162,6 +174,11 @@ body.present #playctl{top:auto;bottom:24px;right:24px}
     <div class="card pad"><div class="ctl"><label for="ex-y">Output</label><select id="ex-y"></select><label for="ex-x">versus</label><select id="ex-x"></select><button id="expng">PNG</button></div><div id="explot" class="plot"></div></div>
     <div class="card pad" id="measure"><h3 style="margin-top:0">What should we measure?</h3><p class="lead" style="font-size:13.5px;margin-bottom:6px">Ranked by the expected information gain about the unknown inputs (linearised Bayesian analysis of the design model, results/design/measurements.md) and by how much each measurement narrows five predictions.</p><div class="scroll" id="meas"></div><h3>Minimal four-run protocol</h3><div class="scroll" id="protocol"></div></div>
   </div>
+</section>
+<section id="mymeas">
+  <h2>Enter my measurement</h2>
+  <p class="lead">Measured on AlloyBot at the configuration in the panel? Enter it with its uncertainty. The twin reweights its posterior samples by how well each reproduces your numbers (with the reduced model's own error added) and updates every interval on the page.</p>
+  <div class="card pad"><div id="meas-fields" class="mgrid"></div><div class="ctl" style="margin-top:8px"><button class="primary" id="meas-go">Update the posterior</button><button id="meas-reset">Reset</button><span id="meas-msg" class="tag"></span></div><div id="meas-out" style="font-size:13.5px"></div></div>
 </section>
 <section id="validation">
   <h2>Validation and known limitations</h2>
@@ -203,11 +220,11 @@ const HEAD=["landed","melt","T_spot","u_M"],GREY=new Set(["al_mg","d_al_wt"]);
 // ------------------------------------------------------------ state, URL hash
 function readHash(){const h=new URLSearchParams(location.hash.slice(1));if(h.has("prior"))setPost(false,true);for(const[k,v]of h){if(k.startsWith("u.")&&M.unknown[k.slice(2)])U[k.slice(2)]=+v;else if(k in M.params)P[k]=+v;else if(k==="alloy")P.alloy=v}}
 function setPost(on,quiet){const was=POST;POST=on;$("post").setAttribute("aria-pressed",on);$("prior").setAttribute("aria-pressed",!on);const po=M.posterior;
-  if(po&&was!==on)U.film=on?po.film_mm[1]*1e-3:M.unknown.film.nominal;if(!quiet)changed()}
+  if(!quiet)changed()}
 function hDefault(){return M.params.h_contact.default}
-function writeHash(){const h=new URLSearchParams();for(const k in M.params)if(P[k]!==(k==="h_contact"?hDefault():M.params[k].default))h.set(k,+P[k].toPrecision(6));for(const k in U)if(U[k]!==(k==="film"&&POST&&M.posterior?M.posterior.film_mm[1]*1e-3:M.unknown[k].nominal))h.set("u."+k,+U[k].toPrecision(6));
+function writeHash(){const h=new URLSearchParams();for(const k in M.params)if(P[k]!==(k==="h_contact"?hDefault():M.params[k].default))h.set(k,+P[k].toPrecision(6));for(const k in U)if(U[k]!==M.unknown[k].nominal)h.set("u."+k,+U[k].toPrecision(6));
   if(!POST)h.set("prior","1");if(!$("diag").hidden)h.set("diag","");history.replaceState(null,"",h.toString()?"#"+h.toString().replace("diag=","diag"):location.pathname+location.search)}
-function defaults(){for(const k in M.params)P[k]=M.params[k].default;P.alloy=Object.keys(M.alloys)[0];for(const k in M.unknown)U[k]=M.unknown[k].nominal;if(POST&&M.posterior)U.film=M.posterior.film_mm[1]*1e-3}
+function defaults(){for(const k in M.params)P[k]=M.params[k].default;P.alloy=Object.keys(M.alloys)[0];for(const k in M.unknown)U[k]=M.unknown[k].nominal}
 // ------------------------------------------------------------ inputs
 function rowFor(k,m,val,onset,isU){
   const lo=isU?Math.min(m.lo,m.nominal):m.hard[0],hi=isU?Math.max(m.hi,m.nominal):m.hard[1],lg=LOG.has(k)||(isU&&lo>0&&hi/lo>20);
@@ -308,14 +325,15 @@ function togglePlay(){if(!(P.period>0)){$("clock").textContent="steady: set a st
 let timer=null,sparkTimer=null;
 function later(steps,done){const g=GEN,out=[];let i=0;const tick=()=>{if(g!==GEN)return;const t0=performance.now();while(i<steps.length&&performance.now()-t0<30)out.push(steps[i++]());if(i<steps.length)setTimeout(tick,0);else done(out)};setTimeout(tick,0)}
 function changed(){writeHash();for(const k in ROWS)ROWS[k].show?.();drawDial();clearTimeout(timer);timer=setTimeout(compute,40)}
-const PINS={h_contact:[1e3,1e4],h_liquid:[1e4,1e5]}; // literature ranges of the two contact states (Wang & Matthys)
-function ranges(){const po=M.posterior;if(POST&&po)return[{film:[po.film_mm[0]*1e-3,po.film_mm[2]*1e-3]},PINS];return[{},{h_contact:[1e2,1e5],h_liquid:[1e3,1e5]}]}
-function compute(){GEN++;let[p,w]=T.validate(P);if(!SERVER)w=w.filter(x=>x.key!=="n");Object.assign(P,p);R=T.instant(P,U,...ranges());renderCards();renderWarns(w);drawScene();
+const PINS0={h_contact:[3e2,1e4],h_liquid:[1e4,1e5]}; // prior ranges of the two contact states (design.PRIOR)
+function postRanges(){const q=M.posterior?.params;if(!q)return[{},PINS0];const rg={};for(const k in M.unknown)if(q[k])rg[k]=[q[k].p05,q[k].p95];return[rg,{h_contact:[q.h.p05,q.h.p95],h_liquid:[q.h_liquid.p05,q.h_liquid.p95]}]}
+function ranges(){if(POST&&M.posterior)return postRanges();const pr={};for(const k in M.unknown)pr[k]=[M.unknown[k].lo,M.unknown[k].hi];return[pr,PINS0]}
+function compute(){GEN++;setTimeout(ensembleIntervals,200);let[p,w]=T.validate(P);if(!SERVER)w=w.filter(x=>x.key!=="n");Object.assign(P,p);R=T.instant(P,U,...ranges());renderCards();renderWarns(w);drawScene();
   drawVs();drawCycle();clearTimeout(sparkTimer);sparkTimer=setTimeout(()=>{drawSparks();drawStrip();drawMap();drawExplore();pickRun();if(!$("diag").hidden)runDiag()},150)}
 // ------------------------------------------------------------ conductance strip, one-vs-four, operating map
 function drawStrip(){const n=13,lo=100,hi=1e5;later(Array.from({length:n},(_,i)=>()=>{const h=lo*(hi/lo)**(i/(n-1)),o=T.nominalOutputs({...P,h_contact:h},U);return[h,o.melt,o.T_spot]}),pts=>stripDraw(pts,lo,hi))}
 function stripDraw(pts,lo,hi){const svg=$("strip"),X=h=>50+420*Math.log(h/lo)/Math.log(hi/lo),Tb=T.tBoil(P.pressure*1e3);
-  const Tmax=Math.max(Tb*1.05,...pts.map(p=>p[2])),Tmin=1500,Y1=f=>150-130*f/100,Y2=t=>150-130*(t-Tmin)/(Tmax-Tmin),w=PINS.h_contact,acc=css("--accent"),ink=css("--ink"),mute=css("--mute"),line=css("--line");
+  const Tmax=Math.max(Tb*1.05,...pts.map(p=>p[2])),Tmin=1500,Y1=f=>150-130*f/100,Y2=t=>150-130*(t-Tmin)/(Tmax-Tmin),w=postRanges()[1].h_contact,acc=css("--accent"),ink=css("--ink"),mute=css("--mute"),line=css("--line");
   let h=`<rect x="50" y="20" width="420" height="130" fill="none" stroke="${line}"/>`;
   if(w)h+=`<rect x="${X(w[0])}" y="20" width="${X(w[1])-X(w[0])}" height="130" fill="${acc}" opacity=".14"/><text x="${(X(w[0])+X(w[1]))/2}" y="16" text-anchor="middle">window</text>`;
   h+=`<line x1="50" x2="470" y1="${Y2(Tb)}" y2="${Y2(Tb)}" stroke="${css("--bad")}" stroke-dasharray="4 3"/><text x="472" y="${Y2(Tb)+4}" fill="${css("--bad")}">boils</text>`;
@@ -325,7 +343,7 @@ function stripDraw(pts,lo,hi){const svg=$("strip"),X=h=>50+420*Math.log(h/lo)/Ma
   h+=`<text x="46" y="${Y1(100)+4}" text-anchor="end">100 %</text><text x="46" y="${Y1(0)+4}" text-anchor="end">0</text><text x="474" y="${Y2(Tmin)+4}">${Tmin} K</text>`;
   h+=`<circle cx="${X(P.h_contact)}" cy="${Y1(R.outputs.melt.value)}" r="5" fill="${ink}"/><text x="${X(P.h_contact)}" y="${Y1(R.outputs.melt.value)+18}" text-anchor="middle" fill="${ink}">you</text>`;
   h+=`<line x1="50" x2="70" y1="181" y2="181" stroke="${acc}" stroke-width="2.5"/><text x="74" y="185">melt fraction (left)</text><line x1="200" x2="220" y1="181" y2="181" stroke="${mute}" stroke-width="1.6"/><text x="224" y="185">hot spot (right)</text><text x="470" y="185" text-anchor="end">conductance (W/m²K)</text>`;
-  svg.innerHTML=h;$("winsrc").textContent=`${fmt(w[0])}–${fmt(w[1])} W/m²K, the literature range after solid contact (Wang & Matthys); the liquid contact stays at ${fmt(P.h_liquid)} W/m²K`;
+  svg.innerHTML=h;$("winsrc").textContent=M.posterior?`${fmt(w[0])}–${fmt(w[1])} W/m²K, 5-95 % of the posterior from AlloyBot’s published observations (results/design/posterior.json); the liquid contact stays at ${fmt(P.h_liquid)} W/m²K`:`the prior range ${fmt(w[0])}–${fmt(w[1])} W/m²K`;
   svg.setAttribute("aria-label",`melt fraction from ${fmt(pts[0][1])} % to ${fmt(pts.at(-1)[1])} % as the conductance rises from 100 to 100000 W/m2K`)}
 function drawVs(){const o=R.outputs,rows=[["gas thrust on the melt",o.F_four.value,o.F_one.value,"mN"],["Lorentz stirring speed",o.u_L.value,o.u_L_one.value,"m/s"]],c4=cmap(ARC,0.55),c1=cmap(INFERNO,0.75);
   $("vs").replaceChildren(...rows.map(([lab,a,b,u])=>{const m=Math.max(a,b)||1;return el("div",{class:"vs"},el("span",{text:`${lab}, split over the electrodes`}),el("div",{class:"b",style:`width:${Math.max(8,100*a/m)}%;background:${c4}`,text:`${fmt(a)} ${u}`}),
@@ -345,15 +363,15 @@ function mapDraw(target="opmap"){if(!MAPD||!hasPlotly())return;const{xs,ys,o}=MA
       yaxis:{title:{text:"button volume (cm³)"},type:"log",tickvals:[0.5,1,2,3.4,5,10,25,50],ticktext:["0.5","1","2","3.4","5","10","25","50"]}},CFG);
   $("mapnote").textContent=L==="al_mg"?"Al loss is not yet credible: the evaporation law is under review. Shown in grey for orientation only.":`Computed here with the same model as the cards, at your arc time (${fmt(P.t_melt)} s), conductances, geometry and unknowns; preliminary.`;
   const pl=$("opmap");if(!pl.dataset.click){pl.dataset.click=1;pl.on("plotly_click",e=>{const p=e.points[0];if(!p||p.curveNumber!==0)return;for(let k=1;k<=4;k++)P["I"+k]=+p.x.toFixed(1);P.period=0;P.volume=+p.y.toPrecision(4);changed()})}}
-function drawMeasure(){if(!EXTRA){$("meas").textContent="The design study is not available.";return}const t=EXTRA.targets,th=t.map(x=>`<th>${esc(x)}</th>`).join("");
-  $("meas").innerHTML=`<table class="tbl"><tr><th>measurement</th><th>constrains</th><th>information (nats)</th>${th}<th>cost</th></tr>${[...EXTRA.single].sort((a,b)=>b.eig-a.eig).map(r=>`<tr><td>${esc(r.name)}</td><td>${esc(r.constrains)}</td><td class="num">${r.eig.toFixed(2)}</td>${r.reductions.map(x=>`<td class="num">${esc(x)}</td>`).join("")}<td>${esc(r.cost)}</td></tr>`).join("")}</table><p style="font-size:12px;color:var(--mute)">Percentages: reduction of the standard deviation of each prediction. h is the contact conductance, qa the arc heat per ampere, eta the anode share of the power, chi the share of the remaining arc power that reaches the electrode water.</p>`;
-  $("protocol").innerHTML=`<table class="tbl"><tr><th>run</th><th>add</th><th>joint information (nats)</th>${th}</tr>${EXTRA.greedy.slice(0,4).map(r=>`<tr><td class="num">${r.step}</td><td>${esc(r.added)}</td><td class="num">${r.eig.toFixed(2)}</td>${r.reductions.map(x=>`<td class="num">${esc(x)}</td>`).join("")}</tr>`).join("")}</table>`}
-function drawRecommend(){if(!EXTRA)return;const r=EXTRA.recommend,b=r.t_full_base,q=r.t_full_rec,pre='<span class="prelim">preliminary</span>';
+function drawMeasure(){if(!EXTRA){$("meas").textContent="The design study is not available.";return}
+  $("meas").innerHTML=`<table class="tbl"><tr><th>rank</th><th>measurement</th><th>constrains mostly</th><th>cost</th></tr>${[...EXTRA.single].sort((a,b)=>b.eig-a.eig).map((r,i)=>`<tr><td class="num">${i+1}</td><td>${esc(r.name)}</td><td>${esc(r.constrains.replace(/\s*\([^)]*\)/g,""))}</td><td>${esc(r.cost)}</td></tr>`).join("")}</table><p style="font-size:12px;color:var(--mute)">Order only: the response of the model is strongly nonlinear (contact switching, the boiling pin), so the linearised percentages of the design study are not reliable (results/design/README.md). h is the solid contact, h_liquid the liquid contact, qa the arc heat per ampere, nu the convection multiplier, eta the anode share of the power.</p>`;
+  $("protocol").innerHTML=`<ol class="lim">${EXTRA.greedy.slice(0,4).map(r=>`<li>${esc(r.added)}</li>`).join("")}</ol>`}
+function drawRecommend(){if(!EXTRA)return;const r=EXTRA.recommend,pre='<span class="prelim">preliminary</span>';
   $("recommend").innerHTML=`<h3 style="margin-top:0">Recommended settings (design study, posterior ensemble)</h3><ul class="lim">
-  <li><b>3.4 cm³ button:</b> ${esc(r.best?.currents||"115 x 4")} A for about ${fmt(r.best?.t_on||20)} s rather than 120 s (probability of a full melt ${fmt(r.best?.p_full||0.93)}). Time to full melt ${fmt(q[0])} s [${fmt(q[1])}, ${fmt(q[2])}] against ${fmt(b[0])} s [${fmt(b[1])}, ${fmt(b[2])}] in the 120 s cycle. ${pre}</li>
-  <li><b>Largest button fully molten in 120 s at 4 × 115 A:</b> ${fmt(r.size[0])} cm³ [${fmt(r.size[1])}, ${fmt(r.size[2])}]. ${pre}</li>
-  <li><b>25 cm³:</b> not melted through in one pass at 4 × 115 A; needs flips between melts or about ${fmt(r.i25[0])} A per electrode [${fmt(r.i25[1])}, ${fmt(r.i25[2])}] (anode-heat law extrapolated above 115 A). ${pre}</li></ul>
-  <p style="font-size:13px;margin:6px 0 0"><b>What the twin cannot tell yet.</b> It cannot distinguish stepped from steady currents. Homogenisation is limited by the unmelted skull, not by stirring. <span style="color:var(--mute)">Al and Ti mass-loss predictions are not yet credible (the evaporation law is under review); they are shown greyed.</span></p>
+  <li><b>3.4 cm³ button:</b> 4 × 105-115 A for at least 20 s. Arc time beyond full melt costs little in the model, which does not price energy, electrode wear or throughput. ${pre}</li>
+  ${r.size?`<li><b>Largest button fully molten in 120 s at 4 × 115 A:</b> ${fmt(r.size[0])} cm³ [${fmt(r.size[1])}, ${fmt(r.size[2])}]. ${pre}</li>`:""}
+  ${r.i25?`<li><b>25 cm³:</b> not melted through in one pass at 4 × 115 A; needs flips between melts or about ${fmt(r.i25[0])} A per electrode [${fmt(r.i25[1])}, ${fmt(r.i25[2])}] (anode-heat law extrapolated above 115 A). ${pre}</li>`:""}</ul>
+  <p style="font-size:13px;margin:6px 0 0"><b>What the twin cannot tell yet.</b> It cannot distinguish stepped from steady currents. Homogenisation is limited by the unmelted skull, not by stirring. The convection multiplier of the liquid (Nusselt number) is inferred from the published observations (median ${fmt(M.posterior?.params?.nu?.p50??18)}) while the under-resolved 3-D runs fit 3: the reduced model's convection is not independently validated. <span style="color:var(--mute)">Al and Ti mass-loss predictions are not yet credible (the evaporation law is under review); they are shown greyed.</span></p>
   <p style="font-size:12px;color:var(--mute);margin:4px 0 0">Brackets: 16-84 % of the ensemble conditioned on the published observations; they cover the unknown inputs, not the reduced model's own error. Source: ${esc(EXTRA.source)}.</p>`}
 const CYC=[["t_full","Time to full melt","s",1],["melt","Melt fraction at arc-off","%",100],["skull","Skull at arc-off","mm",1e3],["superheat","Mean liquid superheat","K",1],["T_top","Melt surface temperature","K",1],
   ["T_cool10","Surface 10 s after arc-off","K",1],["T_cool30","Surface 30 s after arc-off","K",1],["P_hearth","Hearth power at arc-off","W",1],["volts","Arc voltage per electrode","V",1],["al_mg","Al lost per melt","mg",1,true],["d_al_wt","Al change per melt","wt.%",1,true]];
@@ -475,10 +493,10 @@ function renderStatus(){$("statustext").textContent=STATUS.banner.map(([a,b])=>`
   $("built").textContent=`Page code from commit ${STATUS.commit}, built ${STATUS.built}; model tables and reference cases computed from commit ${M.data_commit||"unknown"} on ${M.data_built||"unknown"}${M.data_commit&&M.data_commit!==STATUS.commit?" (the model code is unchanged since: the build refuses stale tables)":""}. Texts below are generated from the results notes at build time.`;
   $("limits").replaceChildren(...STATUS.limitations.map(x=>el("li",{text:x})));
   $("docs").replaceChildren(el("h3",{style:"margin-top:0",text:"Benchmarks and validation notes"}),...STATUS.docs.map((d,i)=>{const x=el("details",i?{}:{open:""},el("summary",{text:d.name}));x.insertAdjacentHTML("beforeend",md(d.text));return x}))}
-function postArgs(){const po=M.posterior,u={...T.nominal()};if(!po)return[u,{},PINS];u.film=po.film_mm[1]*1e-3;return[u,{film:[po.film_mm[0]*1e-3,po.film_mm[2]*1e-3]},PINS]}
+function postArgs(){const[rg,pin]=postRanges();return[{...T.nominal()},rg,pin]}
 async function selfCheck(full){const ref=await (await fetch(`data/reference.json?v=${BUILD}`)).json(),rows=[];let worst=0;
-  for(const c of full?ref:ref.slice(0,3)){const r=T.instant(c.params,...postArgs());for(const k in c.outputs){if(!r.outputs[k])continue;const[v]=c.outputs[k],e=Math.abs(r.outputs[k].value-v)/(Math.abs(v)+1e-3);worst=Math.max(worst,e);if(full)rows.push([k,v,r.outputs[k].value,e])}}
-  $("selfcheck").textContent=`Self-check against the Python model: largest relative difference ${worst.toExponential(1)} over ${full?ref.length:3} cases.`;
+  const use=ref.filter(c=>!(c.residual>1e-2)&&!c.branch);for(const c of full?use:use.slice(0,3)){const r=T.instant(c.params,...postArgs());for(const k in c.outputs){if(!r.outputs[k])continue;const[v]=c.outputs[k],e=Math.abs(r.outputs[k].value-v)/(Math.abs(v)+1e-3);worst=Math.max(worst,e);if(full)rows.push([k,v,r.outputs[k].value,e])}}
+  $("selfcheck").textContent=`Self-check against the Python model: largest relative difference ${worst.toExponential(1)} over ${full?use.length:3} cases${ref.length>use.length?` (${ref.length-use.length} skipped: Python’s own Newton iteration not converged, or a branch point of the two-state contact where a 1e-9 change of the input changes the result)`:""}.`;
   if(full){const by={};for(const[k,,,e]of rows)by[k]=Math.max(by[k]||0,e);$("diagout").innerHTML=`<table class="diag"><tr><th style="text-align:left">output</th><th>largest relative difference</th></tr>${Object.entries(by).map(([k,e])=>`<tr><td style="text-align:left">${esc(M.outputs[k].label)}</td><td>${e.toExponential(2)}</td></tr>`).join("")}</table>`}}
 function runDiag(){const out=[],add=(name,ok,detail)=>out.push([name,ok,detail]),rng=(lo,hi)=>lo+Math.random()*(hi-lo);
   const e=T.energyCheck(R.geometry);add("energy balance closes at your inputs",e.rel<1e-3,`stored ${fmt(e.stored)} J, net input ${fmt(e.net)} J, mismatch ${e.rel.toExponential(1)} of the gross flow`);
@@ -486,8 +504,9 @@ function runDiag(){const out=[],add=(name,ok,detail)=>out.push([name,ok,detail])
     const d=T.reduced(T.si(T.validate(p)[0]),U);worstE=Math.max(worstE,T.energyCheck(d).rel);okMelt=okMelt&&d.hist.melt.every(m=>m>=-1e-9&&m<=1+1e-9)}
   add("energy balance closes at 4 random inputs",worstE<1e-3,`largest mismatch ${worstE.toExponential(1)}`);add("melt fraction within [0, 1] at every step",okMelt&&R.runs.every(r=>r.hist.melt.every(m=>m>=-1e-9&&m<=1+1e-9)),"all runs of this evaluation and the random ones");
   const bad=Object.entries(R.outputs).filter(([k,o])=>!(o.lo<=o.value+1e-12*Math.abs(o.value)&&o.value<=o.hi+1e-12*Math.abs(o.value)));add("every interval contains its central value",!bad.length,bad.map(b=>b[0]).join(", ")||"all outputs");
-  const mh=[300,3e3,3e4].map(h=>T.nominalOutputs({...P,h_contact:h,h_liquid:h},U).melt),mi=[0.5,1,1.5].map(f=>T.nominalOutputs({...P,I1:P.I1*f,I2:P.I2*f,I3:P.I3*f,I4:P.I4*f},U).melt);
-  add("melt fraction falls with the contact conductance",mh[0]>=mh[1]-1e-9&&mh[1]>=mh[2]-1e-9,mh.map(x=>fmt(x)).join(" ≥ ")+" %");add("melt fraction rises with the current",mi[0]<=mi[1]+1e-9&&mi[1]<=mi[2]+1e-9,mi.map(x=>fmt(x)).join(" ≤ ")+" %");
+  const mm=p=>100*T.reduced(T.si(T.validate(p)[0]),U).melt_max; // the largest melt fraction of the cycle: at arc-off the two-state contact can refreeze the bottom
+  const mh=[300,3e3,3e4].map(h=>mm({...P,h_contact:h,h_liquid:Math.max(h,P.h_liquid)})),mi=[0.5,1,1.5].map(f=>mm({...P,I1:P.I1*f,I2:P.I2*f,I3:P.I3*f,I4:P.I4*f}));
+  add("largest melt fraction falls with the solid contact conductance",mh[0]>=mh[1]-1e-6&&mh[1]>=mh[2]-1e-6,mh.map(x=>fmt(x)).join(" ≥ ")+" %");add("largest melt fraction rises with the current",mi[0]<=mi[1]+1e-6&&mi[1]<=mi[2]+1e-6,mi.map(x=>fmt(x)).join(" ≤ ")+" %");
   const c=[P.I1,P.I2,P.I3,P.I4].reduce((a,b)=>a+b)/4,eq=[P.I1,P.I2,P.I3,P.I4].every(x=>Math.abs(x-c)<1e-9);
   if(eq){const mv=T.nominalOutputs({...P,I1:c,I2:c,I3:c,I4:c,period:0},U);add("operating-map evaluation equals the cards",Math.abs(mv.melt-R.outputs.melt.value)<1e-9&&Math.abs(mv.T_spot-R.outputs.T_spot.value)<1e-9,`melt ${fmt(mv.melt)} %, hot spot ${fmt(mv.T_spot)} K`)}
   else add("operating-map evaluation equals the cards",true,"currents unequal: the map shows equal currents only");
@@ -497,6 +516,45 @@ function download(name,text,type){const a=el("a",{href:URL.createObjectURL(new B
 function rows(){const r=[["kind","name","label","value","low","high","unit","provenance","preliminary","state"]];for(const k in M.params)r.push(["input",k,M.params[k].label,P[k],"","",M.params[k].unit,M.params[k].status,""]);
   for(const k in M.unknown)r.push(["unknown",k,M.unknown[k].label,U[k],M.unknown[k].lo,M.unknown[k].hi,M.unknown[k].unit,"",""]);
   for(const k in M.outputs){const o=R.outputs[k];r.push(["output",k,M.outputs[k].label,o.value,o.lo,o.hi,M.outputs[k].unit,M.outputs[k].provenance,M.outputs[k].preliminary,undefinedState(k)])}return r}
+// ------------------------------------------------------------ posterior ensemble: plan a melt, enter a measurement
+function samples(n){const S=M.posterior_samples||[];return S.slice(0,n)}
+function memberInputs(m){return[{...P,h_contact:m.h,h_liquid:m.h_liquid},{...U,...Object.fromEntries(Object.keys(U).filter(k=>k in m).map(k=>[k,m[k]]))}]}
+function wq(xs,ws,q){const o=xs.map((x,i)=>[x,ws[i]]).filter(a=>isFinite(a[0])).sort((a,b)=>a[0]-b[0]),W=o.reduce((s,a)=>s+a[1],0);let c=0;for(const[x,w]of o){c+=w;if(c>=q*W)return x}return o.at(-1)?.[0]}
+function planMelt(){const g=+$("plan-mass").value,rho=M.const.V.rho,vol=g*1e-3/rho*1e6,S=samples(48);if(!(vol>0)||!S.length){$("plan-msg").textContent=S.length?"enter a mass":"no posterior samples";return}
+  $("plan-msg").textContent=`running ${S.length} members…`;const base={...P,volume:+vol.toPrecision(4),t_melt:150};
+  later(S.map(m=>()=>{const[p,u]=memberInputs(m);return T.reduced(T.si(T.validate({...p,volume:base.volume,t_melt:150})[0]),u)}),res=>{
+    const tf=res.map(r=>r.melts_fully?r.t_full:Infinity),w=res.map(()=>1),pAt=t=>tf.filter(x=>x<=t).length/tf.length,rec=wq(tf,w,0.9),fl=res.map(r=>r.flips);
+    $("plan-msg").textContent=`${S.length} posterior members`;
+    $("plan-out").innerHTML=`<p>${fmt(g)} g of ${esc($("plan-alloy").value)} = ${fmt(vol)} cm³, at ${esc(IS())}, other inputs from the panel.</p><ul class="lim">
+      <li><b>Arc time for a melt-through in 9 of 10 members:</b> ${isFinite(rec)?`${Math.ceil(rec/5)*5} s (time to full melt ${fmt(wq(tf,w,0.5))} s [${fmt(wq(tf,w,0.16))}, ${fmt(wq(tf,w,0.84))}])`:"not reached within 150 s: raise the current or flip the button"}</li>
+      <li><b>Probability of a melt-through at your arc time (${fmt(P.t_melt)} s):</b> ${fmt(100*pAt(P.t_melt))} %</li>
+      <li><b>Melts to homogeneity:</b> ${fmt(wq(fl,w,0.5))} [${fmt(wq(fl,w,0.16))}, ${fmt(wq(fl,w,0.84))}] <span class="prov">compartment estimate; the 3-D flip sequence is pending</span></li></ul>
+      <p style="font-size:12px;color:var(--mute)">Members drawn from the posterior marginals (results/design/posterior.json; correlations between inputs not kept). <span class="prelim">preliminary</span></p>`;
+    $("plan-go").dataset.vol=base.volume})}
+const MFIELDS=[["T_cool10","Surface 10 s after arc-off","K",50],["T_cool30","Surface 30 s after arc-off","K",30],["P_hearth","Hearth cooling-water power at arc-off","W",300],["skull","Skull thickness","mm",0.3],["t_full","Time to full melt","s",2]];
+let ENS=null;
+function buildMeas(){$("meas-fields").replaceChildren(...MFIELDS.map(([k,l,u,e])=>el("label",{},`${l} (${u})`,el("div",{class:"ctl",style:"margin:0"},el("input",{type:"number",step:"any",id:"mv-"+k,placeholder:"value","aria-label":l}),el("span",{text:"±"}),el("input",{type:"number",step:"any",id:"me-"+k,value:e,"aria-label":l+" uncertainty",style:"width:80px"})))))}
+function measUpdate(){const obs=MFIELDS.map(([k,,,])=>[k,parseFloat($("mv-"+k).value),parseFloat($("me-"+k).value)]).filter(o=>isFinite(o[1])&&o[2]>0);
+  if(!obs.length){$("meas-msg").textContent="enter at least one value";return}const S=samples(64);$("meas-msg").textContent=`running ${S.length} members…`;
+  later(S.map(m=>()=>{const[p,u]=memberInputs(m);return T.reduced(T.si(T.validate(p)[0]),u)}),res=>{
+    const sc={skull:1e3},me=M.model_error||{},lw=res.map(r=>{let l=0;for(const[k,y,e]of obs){const v=(k==="t_full"&&!r.melts_fully?1e9:r[k])*(sc[k]||1),em=(me[k]||0)*Math.abs(v);l+=-0.5*(y-v)**2/(e*e+em*em)}return l});
+    const mx=Math.max(...lw),w=lw.map(l=>Math.exp(l-mx)),W=w.reduce((a,b)=>a+b),ess=W*W/w.reduce((a,b)=>a+b*b,0);
+    ENS={members:S,weights:w.map(x=>x/W),ess,obs,res};const q=k=>{const xs=S.map(m=>m[k]);return`${fmt(wq(xs,w,0.5))} [${fmt(wq(xs,w,0.05))}, ${fmt(wq(xs,w,0.95))}]`};
+    $("meas-msg").textContent=`effective sample size ${fmt(ess,2)} of ${S.length}`;
+    $("meas-out").innerHTML=(ess<8?`<p class="warns"><span>⚠ The effective sample size collapsed to ${fmt(ess,2)}: the measurement is hard to reconcile with the posterior (or its uncertainty is too small); the updated intervals are unreliable.</span></p>`:"")+
+      `<p>Updated posterior (median [5, 95 %]): solid contact ${q("h")} W/m²K, liquid contact ${q("h_liquid")} W/m²K, arc heat per ampere ${q("qa")}, convection multiplier ${q("nu")}. Every interval on the page now comes from the reweighted members; Reset returns to the published-observation posterior.</p>`;
+    compute()})}
+function ensembleIntervals(){if(!ENS)return;const g=GEN,S=ENS.members;
+  later(S.map(m=>()=>{const[p,u]=memberInputs(m);return T.reduced(T.si(T.validate(p)[0]),u)}),res=>{if(g!==GEN)return;for(const k in M.outputs){const sc=M.outputs[k].scale,xs=res.map(r=>r[k]*sc),o=R.outputs[k];
+      o.lo=Math.min(wq(xs,ENS.weights,0.05),o.value);o.hi=Math.max(wq(xs,ENS.weights,0.95),o.value);o.drivers=[]}renderCards();drawCycle()})}
+function meltLog(){const L=[],q=v=>/[",\n]/.test(String(v))?`"${String(v).replace(/"/g,'""')}"`:v;
+  L.push(["# AlloyBot furnace model melt log"],["# link",location.href],["# page code commit",STATUS.commit],["# model tables commit",M.data_commit],["# exported",new Date().toISOString()],
+    ["# intervals",ENS?`posterior reweighted with your measurement, effective sample size ${fmt(ENS.ess,2)}`:POST?"posterior from the published observations, 5-95 %":"prior ranges"],[]);
+  for(const r of rows())L.push([...r,r[0]==="output"?(M.model_error?.[r[1]]??""):(r[0]==="kind"?"model error (rms, relative)":"")]);
+  L.push([],["# cycle curves (design model at the panel inputs)"],["t (s)","melt fraction","surface temperature (K)","hot-spot temperature (K)","hearth power (W)"]);
+  const H=R.geometry.hist;let next=0;H.t.forEach((t,i)=>{if(t+1e-9>=next){L.push([t.toFixed(2),H.melt[i].toFixed(5),H.T_top[i].toFixed(1),H.T_spot[i].toFixed(1),H.P_hearth[i].toFixed(1)]);next+=1}});
+  download("alloybot_melt_log.csv",L.map(r=>r.map(q).join(",")).join("\n"),"text/csv")}
+function printLog(){$("printhead").innerHTML=`<h1 style="font-size:20px">AlloyBot furnace model: melt log</h1><p>${esc(location.href)}<br>page code ${esc(STATUS.commit)}, model tables ${esc(M.data_commit||"")}, printed ${new Date().toLocaleString()}</p><p>Inputs: ${[1,2,3,4].map(k=>`E${k} ${fmt(P["I"+k])} A`).join(", ")}; arc time ${fmt(P.t_melt)} s; button ${fmt(P.volume)} cm³; contact ${fmt(P.h_contact)} / ${fmt(P.h_liquid)} W/m²K.</p>`;window.print()}
 // ------------------------------------------------------------ start
 function theme(){const r=document.documentElement,dark=r.dataset.theme?r.dataset.theme==="dark":matchMedia("(prefers-color-scheme: dark)").matches;r.dataset.theme=dark?"light":"dark";
   try{localStorage.setItem("theme",r.dataset.theme)}catch{}drawDial();drawScene();drawStrip();drawMap();drawExplore();drawRun();if(VIEWRUN)drawRunHist()}
@@ -533,7 +591,9 @@ async function init(){const DIAG=location.hash.includes("diag");
     if(e.key==="p"||e.key==="P")present(!pr);else if(pr&&(e.key==="ArrowRight"||e.key===" "||e.key==="PageDown")){e.preventDefault();tour(TI+1)}else if(pr&&(e.key==="ArrowLeft"||e.key==="PageUp")){e.preventDefault();tour(TI-1)}
     else if(pr&&e.key==="Escape")present(false);else if(e.key==="D"){$("diag").hidden=false;selfCheck(true);runDiag();$("diag").scrollIntoView()}});
   window.addEventListener("hashchange",()=>{if(location.hash.includes("diag")){$("diag").hidden=false;selfCheck(true)}readHash();changed()});
-  drawMeasure();drawRecommend();if(LIB.length)pickRun();detectServer();if(DIAG){$("diag").hidden=false;setTimeout(runDiag,500)}selfCheck(DIAG).catch(()=>{})}
+  drawMeasure();drawRecommend();buildMeas();for(const a of Object.keys(M.alloys))$("plan-alloy").append(el("option",{value:a,text:a}));
+  $("plan-go").addEventListener("click",planMelt);$("meas-go").addEventListener("click",measUpdate);$("meas-reset").addEventListener("click",()=>{ENS=null;$("meas-out").textContent="";$("meas-msg").textContent="";compute()});
+  $("log").addEventListener("click",meltLog);$("print").addEventListener("click",printLog);if(LIB.length)pickRun();detectServer();if(DIAG){$("diag").hidden=false;setTimeout(runDiag,500)}selfCheck(DIAG).catch(()=>{})}
 const start=()=>init().catch(e=>{document.querySelector("main").prepend(el("div",{class:"card pad",text:"The page data did not load: "+e.message}))});
 if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",start);else start();
 </script>
