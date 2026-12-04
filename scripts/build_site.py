@@ -53,14 +53,14 @@ def site_meta(old=None):
         g = load()
         tab = np.asarray(g.table)
         col = lambda k: np.round(tab[:, KEYS.index(k)], 12).tolist()
-        tables = dict(gas=dict(T=(g.t0 + g.dt * np.arange(tab.shape[0])).tolist(), rho=col("rho"), sigma=col("sigma"), nec=col("nec")), drop=drop_table(), dsn=design_constants())
+        tables = dict(gas=dict(T=(g.t0 + g.dt * np.arange(tab.shape[0])).tolist(), rho=col("rho"), sigma=col("sigma"), nec=col("nec")), drop=drop_table(), dsn=design_constants(), data_commit=git_head(), data_built=time.strftime("%Y-%m-%d"))
     else:
-        tables = dict(gas=old["gas"], drop=old["drop"], dsn=old["dsn"])
+        tables = dict(gas=old["gas"], drop=old["drop"], dsn=old["dsn"], data_commit=old.get("data_commit"), data_built=old.get("data_built"))
     return dict(params={k: dict(label=l, unit=u, default=d, hard=h, valid=v, status=st, source=src, si=f) for k, (l, u, d, h, v, st, src, f) in W.PARAMS.items()},
                 unknown={k: dict(nominal=n, lo=lo, hi=hi, label=l, unit=u, source=src) for k, (n, lo, hi, l, u, src) in W.UNKNOWN.items()},
                 outputs={k: dict(label=l, unit=u, scale=sc, provenance=pv, preliminary=pr, formula=f, tex=tex, group=gr, spark=sp)
                          for k, (l, u, sc, pv, pr, f, tex, gr, sp) in W.OUTPUTS.items()},
-                presets=W.PRESETS, alloys=W.ALLOYS, posterior=ensemble_rows() if (W.RESULTS / "design" / "ensemble.md").exists() else None,
+                presets=W.PRESETS, alloys=W.ALLOYS, posterior=W.posterior(), model_error=model_error(),
                 const=dict(V=M.V, VAPOUR={k: list(v) for k, v in M.VAPOUR.items()}, R_GAS=M.R_GAS, SB=M.SB, MU0=M.MU0, T_BOIL=M.T_BOIL, X_Al=M.X["Al"], A_MERGED=W.A_MERGED), **tables)
 
 
@@ -138,12 +138,23 @@ def library_pack(dirs):
 
 
 
-def ensemble_rows():
-    """Posterior percentiles from results/design/ensemble.md (row 'F1 + F3 (used below)'): h (W/m2K) and film (mm) as 5/50/95 %."""
-    t = (W.RESULTS / "design" / "ensemble.md").read_text()
-    row = next(l for l in t.splitlines() if l.startswith("| F1 + F3 (used below)")).split("|")[1:-1]
-    num = lambda c: [float(x) for x in c.split("/")]
-    return dict(h=num(row[2]), film_mm=num(row[5]), source="results/design/ensemble.md, published observations F1 + F3, 5 / 50 / 95 %")
+MODEL_FILES = ("alloybot/design.py", "alloybot/metal.py", "alloybot/theory.py", "alloybot/properties.py", "alloybot/pool.py", "alloybot/web.py", "alloybot/data", "results/design", "results/arc")
+
+
+def git_head(*paths):
+    """Short commit of HEAD, or of the last commit touching ``paths``."""
+    return subprocess.run(["git", "log", "-1", "--format=%h", "--", *paths], cwd=ROOT, capture_output=True, text=True).stdout.strip() or "unknown"
+
+
+def model_error():
+    """Reduced model against the 3-D pool runs (results/design/validation.json, rms fraction) for the outputs it covers."""
+    f = W.RESULTS / "design" / "validation.json"
+    if not f.exists():
+        return {}
+    e = json.loads(f.read_text())["errors"]
+    pick = {"melt": "melt at end", "skull": "skull mm", "P_hearth": "P hearth W", "P_rad": "P top W", "P_side": "P side W", "T_top": "T surface mean K",
+            "T_spot": "T surface max K", "al_mg": "Al film mg/s"}
+    return {k: float(e[v]["rms"]) for k, v in pick.items() if v in e}
 
 
 def design_extras():
@@ -194,17 +205,17 @@ def status():
     summary = re.search(r"(?m)^summary:\s*(.+)$", st)
     if summary:  # results/STATUS.md is the source of the banner when it exists
         banner = [("Status " + (re.search(r"(?m)^updated:\s*(.+)$", st) or [None, ""])[1], summary.group(1).strip())]
-    window = re.search(r"h window ([0-9.e+-]+)-([0-9.e+-]+) W/m2K", st)
-    docs = [dict(name=f"results/{f}", text=public_markdown(rd(f))) for f in ("STATUS.md", "arc/README.md", "pool/README.md", "pool/validation.md") if rd(f)]
+    docs = [dict(name=f"results/{f}", text=public_markdown(rd(f))) for f in ("STATUS.md", "design/README.md", "design/validation.md", "arc/README.md", "pool/README.md", "pool/validation.md") if rd(f)]
     limits = ["Arc fields are being recomputed after the December 2026 audit; no arc field is shown and arc numbers here are closed-form estimates.",
               "The arc heat per ampere (taken from the arc model), the anode share of the power and the hot-spot excess are not measured on AlloyBot; with the contact conductance they set most of the uncertainty.",
               "Hot-spot temperatures and the Al loss of the melt-pool model are being corrected (they run too hot at the arc spots).",
               "Geometry (tilt, tip height and radius, rod size), pressure and the contact conductance are assumptions or estimates from photographs.",
               "The 3-D library uses coarse grids (24 cells): surface speeds and mixing times are not grid-converged.",
               "The mixing time is a lower bound from chaotic stirring; homogenisation is limited by the unmelted skull. The stepping period and the rod diameter do not enter the reduced models.",
-              "The emissivity of liquid Ti-6Al-4V has not been measured; the solid value is used."]
+              "The liquid emissivity (0.25-0.36) is read from a figure of one study; no tabulated value exists.",
+              "The reduced model's own error against the 3-D runs (results/design/README.md) is shown on the cards where it is known; the ranges cover the unknown inputs only."]
     return dict(banner=banner, docs=docs, limitations=limits, built=time.strftime("%Y-%m-%d"), commit=commit or "unknown",
-                h_window=[float(window.group(1)), float(window.group(2))] if window else None, h_window_source="results/STATUS.md (3.4 cm3 button)")
+                )
 
 
 def privacy_check(root=SITE):
@@ -227,7 +238,11 @@ def build(heavy=True):
         (DATA / "meta.json").write_text(json.dumps(site_meta(), separators=(",", ":")))
         (DATA / "reference.json").write_text(json.dumps(reference_cases(), separators=(",", ":")))
     else:  # labels, ranges and formulas follow alloybot/web.py; the tables and reference cases need the full build
-        (DATA / "meta.json").write_text(json.dumps(site_meta(json.loads((DATA / "meta.json").read_text())), separators=(",", ":")))
+        old = json.loads((DATA / "meta.json").read_text())
+        changed = subprocess.run(["git", "diff", "--quiet", str(old.get("data_commit")), "HEAD", "--", *MODEL_FILES], cwd=ROOT).returncode
+        if changed:
+            raise SystemExit(f"site tables were computed at {old.get('data_commit')} and the model changed since: run the full build")
+        (DATA / "meta.json").write_text(json.dumps(site_meta(old), separators=(",", ":")))
     (DATA / "status.json").write_text(json.dumps(status(), separators=(",", ":")))
     if (W.RESULTS / "design" / "measurements.json").exists():
         (DATA / "design_extras.json").write_text(json.dumps(design_extras(), separators=(",", ":")))

@@ -98,8 +98,8 @@ OUTPUTS = {
     "T_spot": ("Hot-spot temperature at arc-off", "K", 1.0, "reduced model", True, "surface plus the spot excess, held at the boiling point (design.column)", r"T_s=\min(T+\chi_s\Delta T,\,T_b)", G_MELT, "scale"),
     "T_cool10": ("Surface 10 s after arc-off", "K", 1.0, "reduced model", False, "cooling of the top cell (design.summarize)", r"T_{\rm top}(t_{\rm off}+10\,{\rm s})", G_MELT, "volume"),
     "T_cool30": ("Surface 30 s after arc-off", "K", 1.0, "reduced model", False, "cooling of the top cell (design.summarize)", r"T_{\rm top}(t_{\rm off}+30\,{\rm s})", G_MELT, "volume"),
-    "u_L": ("Lorentz speed in the melt", "m/s", 1.0, "formula", False, "spot currents merged into one column below the surface (theory.lorentz_speed_ring)", r"u_L=\frac{I}{2\pi a_{\rm eff}}\sqrt{\mu_0/\rho},\ a_{\rm eff}^2=\sigma_j^2+r_f^2/2", G_FLOW, "scale"),
-    "u_L_one": ("Lorentz speed, one arc carrying all the current", "m/s", 1.0, "formula", False, "the same total current through one spot (theory.lorentz_speed)", r"u_1=\frac{I}{2\pi\sigma_j}\sqrt{\mu_0/\rho}", G_FLOW, "scale"),
+    "u_L": ("Lorentz speed in the melt", "m/s", 1.0, "formula", True, "spot currents merged into one column below the surface (theory.lorentz_speed_ring)", r"u_L=\frac{I}{2\pi a_{\rm eff}}\sqrt{\mu_0/\rho},\ a_{\rm eff}^2=\sigma_j^2+r_f^2/2", G_FLOW, "scale"),
+    "u_L_one": ("Lorentz speed, one arc carrying all the current", "m/s", 1.0, "formula", True, "the same total current through one spot (theory.lorentz_speed)", r"u_1=\frac{I}{2\pi\sigma_j}\sqrt{\mu_0/\rho}", G_FLOW, "scale"),
     "u_M": ("Marangoni surface speed", "m/s", 1.0, "formula", False, "thermocapillary flow under the peak heat flux (theory.marangoni_speed, as in design.summarize)", r"u_M=\sqrt{|\gamma_T|\,q\sqrt{\alpha\nu}/(\mu k)}", G_FLOW, "scale"),
     "t_mix": ("Mixing time of the liquid, lower bound", "s", 1.0, "formula", False, "chaotic stirring at the Marangoni speed over the liquid size (design.summarize); homogenisation is limited by the skull, not by this", r"t\ge\frac{L}{2u}\ln\frac{uL}{D}", G_FLOW, "scale"),
     "al_mg": ("Al lost per melt (not yet credible)", "mg", 1.0, "reduced model", True, "evaporation through the argon film, integrated over the cycle (design.summarize); evaporation law under review", r"\int\dot m_{\rm Al}\,dt", G_EVAP, "pressure"),
@@ -159,6 +159,43 @@ def gas(T):
 
 
 A_MERGED = 3.7e-3  # radius of the merged column, manuscript Sec. III (thrust of the jet)
+WT_AL = 0.06  # Al mass fraction of Ti-6Al-4V
+
+
+def thrusts(Itot, Imax, nact, r_f, j_max):
+    """Gas thrust of the N arcs and of one arc carrying all the current. The merged-ring formula holds for a_c < R_r < a_m:
+    the ring radius is held in that range, and the merged value is not taken below the separate-arc limit
+    N mu0 (I/N)^2/(4 pi) ln(a_m/a_c(I/N)) (manuscript Eq. split_sep, uniform spots), which applies alone when the ring is
+    wider than the merged column. The merged formula turns negative as R_r nears a_m, an artefact of its axial projection."""
+    if Itot < 1e-9:
+        return 0.0, 0.0
+    a_c = lambda I_: np.sqrt(I_ / (np.pi * j_max))
+    n = max(nact, 1)
+    one = T.merged_ring_thrust(Itot, 1, a_c(Itot), a_c(Itot), A_MERGED)
+    sep = n * T.jet_thrust(Itot / n, a_c(Itot / n), A_MERGED)
+    if r_f >= A_MERGED:
+        return sep, one
+    return max(T.merged_ring_thrust(Itot, n, max(r_f, a_c(Imax)), a_c(Imax), A_MERGED), sep), one
+
+
+@lru_cache(maxsize=1)
+def posterior():
+    """Contact conductance (W/m2K) and film (mm) at 5 / 50 / 95 % of the ensemble conditioned on AlloyBot's published
+    observations (results/design/ensemble.md, row 'F1 + F3 (used below)'); None when the design study is absent."""
+    f = RESULTS / "design" / "ensemble.md"
+    if not f.exists():
+        return None
+    row = next(l for l in f.read_text().splitlines() if l.startswith("| F1 + F3 (used below)")).split("|")[1:-1]
+    num = lambda c: [float(x) for x in c.split("/")]
+    return dict(h=num(row[2]), film_mm=num(row[5]), source="results/design/ensemble.md, published observations F1 + F3, 5 / 50 / 95 %")
+
+
+def ranges():
+    """Unknown-input ranges and the inputs treated as unknown for the intervals: the posterior when it exists."""
+    po = posterior()
+    if po is None:
+        return {}, {"h_contact": (1e3, 1e5)}, {}
+    return {"film": (po["film_mm"][0] * 1e-3, po["film_mm"][2] * 1e-3)}, {"h_contact": (po["h"][0], po["h"][2])}, {"film": po["film_mm"][1] * 1e-3}
 
 
 def design_params(s, u):
@@ -179,8 +216,14 @@ def reduced(s, u):
     E = T.column_field(gc["sigma"], gc["nec"])
     r_f = abs(s["r_tip"] - s["gap"] * np.tan(s["tilt"]))  # arc foot: the rod axis continued to the melt (design.foot_radius)
     p_c = T.pinch_pressure_exponential(Imax, u["j_max"])
-    a_c = lambda I_: np.sqrt(I_ / (np.pi * u["j_max"]))
-    F4, F1 = T.merged_ring_thrust(Itot, max(nact, 1), max(r_f, a_c(Imax)), a_c(Imax), A_MERGED), T.merged_ring_thrust(Itot, 1, a_c(Itot), a_c(Itot), A_MERGED)
+    F4, F1 = thrusts(Itot, Imax, nact, r_f, u["j_max"])
+    mass_mg = v["rho"] * s["volume"] * 1e6
+    al_cap = WT_AL * mass_mg  # cannot lose more Al than the button holds
+    d["al_clamped"] = d["al_mg"] > al_cap
+    d["al_mg"], d["d_al_wt"] = min(d["al_mg"], al_cap), min(d["d_al_wt"], 100 * WT_AL)
+    d["boiling"] = bool(d["T_top"] >= Dm.t_boil(s["pressure"]) - 1.5 or d["boils"])
+    if Itot < 1e-9:  # no arc
+        return dict(d, E_col=0.0, a_col=0.0, p_pinch=0.0, u_jet=0.0, F_four=0.0, F_one=0.0, u_L=0.0, u_L_one=0.0, boils=bool(d["boils"]))
     return dict(d, E_col=E, a_col=T.column_radius(Imax, gc["sigma"], gc["nec"]), p_pinch=p_c, u_jet=T.jet_speed(Imax, None, gj["rho"], j_max=u["j_max"]),
                 F_four=F4, F_one=F1, u_L=T.lorentz_speed_ring(Itot, max(nact, 1), u["sigma_j"], r_f, v["rho"]), u_L_one=T.lorentz_speed(Itot, u["sigma_j"], v["rho"]),
                 boils=bool(d["boils"]))
@@ -190,12 +233,22 @@ def reduced(s, u):
 def _instant(key):
     s = si(dict(key))
     s["alloy"] = dict(key)["alloy"]
-    u0 = {k: x[0] for k, x in UNKNOWN.items()}
+    rng, pins, nominal = ranges()
+    u0 = {k: nominal.get(k, x[0]) for k, x in UNKNOWN.items()}
     f0 = reduced(s, u0)
     dev = {k: [] for k in OUTPUTS}
     for name, (_, lo, hi, *_r) in UNKNOWN.items():
-        for x in (lo, hi):
+        for x in rng.get(name, (lo, hi)):
             f = reduced(s, {**u0, name: x})
+            for k in OUTPUTS:
+                dev[k].append((name, float(f[k] - f0[k])))
+    p = dict(key)
+    for name, xs in pins.items():  # inputs the observations constrain: varied over their posterior range
+        for x in xs:
+            q = dict(p, **{name: x}, **({"h_liquid": x} if name == "h_contact" and p["h_liquid"] == p["h_contact"] else {}))
+            sq = si(q)
+            sq["alloy"] = p["alloy"]
+            f = reduced(sq, u0)
             for k in OUTPUTS:
                 dev[k].append((name, float(f[k] - f0[k])))
     out = []
@@ -205,19 +258,22 @@ def _instant(key):
         drivers = {}
         for name, d in dev[k]:
             drivers[name] = max(drivers.get(name, 0.0), abs(d) * scale)
-        top = 1.0 if k == "melt" else math.inf  # every output is >= 0; a fraction is <= 1
-        out.append(dict(key=k, label=label, unit=unit, value=float(f0[k]) * scale, lo=max(float(f0[k]) - dn, 0.0) * scale, hi=min(float(f0[k]) + up, top) * scale,
+        top, v0 = (1.0 if k == "melt" else math.inf), float(f0[k])  # a fraction is <= 1; outputs that are >= 0 stay so
+        lo, hi = max(v0 - dn, min(0.0, v0)), min(v0 + up, max(top, v0))
+        out.append(dict(key=k, label=label, unit=unit, value=v0 * scale, lo=min(lo, hi) * scale, hi=max(lo, hi) * scale,
                         provenance=prov, preliminary=prelim, formula=formula,
                         drivers=sorted(([n, d] for n, d in drivers.items() if d > 0), key=lambda x: -x[1])[:6]))
-    return out, bool(f0["boils"])
+    return out, dict(boils=bool(f0["boils"]), boiling=f0["boiling"], al_clamped=bool(f0["al_clamped"]), melted=f0["melt_max"] >= 0.99, liquid=f0["melt"] >= 0.01)
 
 
 def instant(p):
     """Tier 1: every output with value, interval, unit, provenance and formula; plus the transient design model."""
     t0 = time.time()
-    out, boils = _instant(tuple(sorted(p.items())))
-    warn = ["the hot spots reach the boiling point: the evaporation law that limits them is under review"] if boils else []
-    return dict(outputs=out, warnings=warn, wall_ms=1e3 * (time.time() - t0), command=command("instant", p))
+    out, st = _instant(tuple(sorted(p.items())))
+    warn = (["the melt surface reaches the boiling point: outside the validity of the model (the evaporation law that limits it is under review)"] if st["boiling"] else [])
+    warn += ["the Al loss reached the Al in the button and was clamped: the evaporation law is under review"] if st["al_clamped"] else []
+    warn += [] if st["melted"] else ["the button does not melt through during the arc time: the time to full melt is not defined"]
+    return dict(outputs=out, warnings=warn, state=st, wall_ms=1e3 * (time.time() - t0), command=command("instant", p))
 
 
 def command(kind, p):

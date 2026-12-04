@@ -1,10 +1,10 @@
-# Public site of the furnace model. The heavy data (site/data: model tables, 3-D library) is built locally with
-# scripts/build_site.py and committed; this job refreshes the page, the status notes and the privacy check, then deploys.
+# Public site of the furnace model, rebuilt from the deployed code on every push (model tables, reference cases, status);
+# the 3-D library is packed locally (scripts/build_site.py library-pack) and committed. Ends with the privacy check.
 name: pages
 on:
   push:
     branches: [main]
-    paths: ["alloybot/web.html", "alloybot/web.js", "alloybot/web.py", "scripts/build_site.py", "site/**", "results/**/*.md", ".github/workflows/pages.yml"]
+    paths: ["alloybot/**", "scripts/build_site.py", "site/**", "results/**", ".github/workflows/pages.yml"]
   workflow_dispatch:
 permissions:
   contents: read
@@ -21,8 +21,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install numpy scipy jax
-      - run: python scripts/build_site.py light
+      - run: pip install numpy scipy jax solvax
+      - run: python scripts/build_site.py  # full build: tables and reference cases from the deployed code
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

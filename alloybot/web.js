@@ -73,12 +73,20 @@
     const dp = designParams(s, u), key = JSON.stringify([dp, I, s.t_melt, s.volume]);
     let d = colCache.get(key); if (!d) { d = predict(dp, I, s.t_melt, s.volume); if (colCache.size > 200) colCache.clear(); colCache.set(key, d); }
     const gc = gas(u.T_col), gj = gas(u.T_jet), E = Math.sqrt(4 * PI * gc.nec / gc.sigma), rf = Math.abs(s.r_tip - s.gap * Math.tan(s.tilt));
-    const pc = (Math.log(2) - 0.5) * C.MU0 * Imax * u.j_max / (2 * PI), ac = I_ => Math.sqrt(I_ / (PI * u.j_max));
-    const ring = (I_, n, R, a, am) => C.MU0 * I_ * I_ / (4 * PI) * ((Math.log(R / a) + 0.25) / n + Math.log(am / R) - 0.25 - Math.log(n) / n);
-    const aeff = Math.sqrt(u.sigma_j ** 2 + 0.5 * rf ** 2 * (Math.max(nact, 1) > 1));
+    const pc = (Math.log(2) - 0.5) * C.MU0 * Imax * u.j_max / (2 * PI), [F4, F1] = thrusts(Itot, Imax, nact, rf, u.j_max);
+    const aeff = Math.sqrt(u.sigma_j ** 2 + 0.5 * rf ** 2 * (Math.max(nact, 1) > 1)), mass_mg = V.rho * s.volume * 1e6, cap = 0.06 * mass_mg;
+    d = { ...d, al_clamped: d.al_mg > cap, al_mg: Math.min(d.al_mg, cap), d_al_wt: Math.min(d.d_al_wt, 6.0), boiling: !!(d.T_top >= tBoil(s.pressure) - 1.5 || d.boils) };
+    if (Itot < 1e-9) return { ...d, E_col: 0, a_col: 0, p_pinch: 0, u_jet: 0, F_four: 0, F_one: 0, u_L: 0, u_L_one: 0, boils: !!d.boils, r_foot: rf };
     return { ...d, E_col: E, a_col: Math.sqrt(Imax / (PI * gc.sigma * E)), p_pinch: pc, u_jet: Math.sqrt(2 * pc / gj.rho),
-      F_four: ring(Itot, Math.max(nact, 1), Math.max(rf, ac(Imax)), ac(Imax), C.A_MERGED), F_one: ring(Itot, 1, ac(Itot), ac(Itot), C.A_MERGED),
+      F_four: F4, F_one: F1,
       u_L: Itot / (2 * PI * aeff) * Math.sqrt(C.MU0 / V.rho), u_L_one: Itot / (2 * PI * u.sigma_j) * Math.sqrt(C.MU0 / V.rho), boils: !!d.boils, r_foot: rf }; }
+  function thrusts(Itot, Imax, nact, rf, jmax) { // web.thrusts: merged ring held in a_c < R_r < a_m, separate arcs beyond the merged column
+    const C = D.const, am = C.A_MERGED, ac = I_ => Math.sqrt(I_ / (PI * jmax)), n = Math.max(nact, 1);
+    if (Itot < 1e-9) return [0, 0];
+    const ring = (I_, N, R, a) => C.MU0 * I_ * I_ / (4 * PI) * ((Math.log(R / a) + 0.25) / N + Math.log(am / R) - 0.25 - Math.log(N) / N), one = ring(Itot, 1, ac(Itot), ac(Itot));
+    const sep = n * C.MU0 * (Itot / n) ** 2 / (4 * PI) * Math.log(am / ac(Itot / n));
+    if (rf >= am) return [sep, one];
+    return [Math.max(ring(Itot, n, Math.max(rf, ac(Imax)), ac(Imax)), sep), one]; }
   function energyCheck(d) { // storage against the integrated net power: closes for any input when the column is right
     const H = d.hist, n = H.t.length; let net = 0, gross = 0;
     for (let i = 0; i < n; i++) { const dt = H.t[i] - (i ? H.t[i - 1] : 0), pin = d.landed * H.on[i], out = H.P_rad[i] + H.P_evap[i] + H.P_hearth[i] + H.P_side[i]; net += dt * (pin - out); gross += dt * (pin + out); }
@@ -103,11 +111,11 @@
     const out = {};
     for (const k in D.outputs) { const o = D.outputs[k], sc = o.scale;
       const up = Math.sqrt(dev[k].reduce((a, [, d]) => a + Math.max(d, 0) ** 2, 0)), dn = Math.sqrt(dev[k].reduce((a, [, d]) => a + Math.min(d, 0) ** 2, 0));
-      const top = k === "melt" ? 1 : Infinity, dr = {};
+      const top = k === "melt" ? 1 : Infinity, dr = {}, v0 = f0[k], lo = Math.max(v0 - dn, Math.min(0, v0)), hi = Math.min(v0 + up, Math.max(top, v0));
       for (const [n, d] of dev[k]) dr[n] = Math.max(dr[n] || 0, Math.abs(d) * sc);
-      out[k] = { value: f0[k] * sc, lo: Math.max(f0[k] - dn, 0) * sc, hi: Math.min(f0[k] + up, top) * sc,
+      out[k] = { value: v0 * sc, lo: Math.min(lo, hi) * sc, hi: Math.max(lo, hi) * sc,
         drivers: Object.entries(dr).filter(([, d]) => d > 0).sort((a, b) => b[1] - a[1]).slice(0, 6) }; }
-    return { outputs: out, boils: f0.boils, geometry: f0, runs };
+    return { outputs: out, boils: f0.boils, geometry: f0, runs, state: { boiling: f0.boiling, al_clamped: f0.al_clamped, melted: f0.melt_max >= 0.99, liquid: f0.melt >= 0.01, arc: f0.P_anode > 0 } };
   }
   function nominalOutputs(p, u = nominal()) { const f = reduced(si(p), u), o = {}; for (const k in D.outputs) o[k] = f[k] * D.outputs[k].scale; return o; }
 

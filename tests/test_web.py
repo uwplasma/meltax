@@ -115,7 +115,8 @@ SITE = W.ROOT / "site" / "data"
 CLOSED = ("E_col", "a_col", "p_pinch", "u_jet", "u_L", "u_L_one", "F_four", "F_one")
 NODE = """const T=require(process.argv[1]).Twin,fs=require("fs");T.init(JSON.parse(fs.readFileSync(process.argv[2])));
 const C=JSON.parse(fs.readFileSync(0));console.log(JSON.stringify(C.map(c=>{if(c.p){const d=T.predict(c.p,c.I,c.ton,c.vol),e=T.energyCheck(d);delete d.hist;return {...d,energy_rel:e.rel,melt_ok:true}}
-const r=T.instant(c);const o={};for(const k in r.outputs)o[k]=[r.outputs[k].value,r.outputs[k].lo,r.outputs[k].hi];return o})))"""
+const po=JSON.parse(fs.readFileSync(process.argv[2])).posterior,u={...T.nominal(),film:po.film_mm[1]*1e-3};
+const r=T.instant(c,u,{film:[po.film_mm[0]*1e-3,po.film_mm[2]*1e-3]},{h_contact:[po.h[0],po.h[2]]});const o={};for(const k in r.outputs)o[k]=[r.outputs[k].value,r.outputs[k].lo,r.outputs[k].hi];return o})))"""
 
 
 def node(cases):
@@ -144,7 +145,7 @@ def test_browser_design_equals_python():
 
 @pytest.mark.skipif(shutil.which("node") is None or not (SITE / "meta.json").exists(), reason="needs node and a built site (scripts/build_site.py)")
 def test_browser_instant_equals_python():
-    """web.js instant (value and interval) against web.instant on random page inputs."""
+    """web.js instant (value and interval, posterior ranges as on the page) against web.instant on random page inputs."""
     rng, cases, ref = np.random.default_rng(7), [], []
     for i in range(2):
         raw = {k: float(rng.uniform(*v[4])) for k, v in W.PARAMS.items() if k != "n"}
@@ -154,6 +155,20 @@ def test_browser_instant_equals_python():
     for r, j in zip(ref, node(cases)):
         for k, v in r.items():
             assert np.allclose(j[k], v, rtol=1e-6 if k in CLOSED else 1e-4, atol=1e-9), (k, v, j[k])
+
+
+def test_physical_limits():
+    """No arc gives a cold button and no arc quantities; Al loss never exceeds the Al present; thrust stays positive."""
+    s = W.si(W.validate({})[0])
+    s["alloy"] = "Ti-6Al-4V"
+    u = {k: v[0] for k, v in W.UNKNOWN.items()}
+    cold = W.reduced(dict(s, I1=0.0, I2=0.0, I3=0.0, I4=0.0), u)
+    assert cold["melt_max"] < 1e-6 and cold["T_top"] < 400 and cold["P_anode"] == 0 and cold["F_four"] == 0 and cold["a_col"] == 0
+    hot = W.reduced(dict(s, I1=400.0, I2=400.0, I3=400.0, I4=400.0, volume=0.5e-6, t_melt=150.0), dict(u, film=0.3e-3))
+    assert hot["al_mg"] <= 0.06 * M.V["rho"] * 0.5e-6 * 1e6 + 1e-9 and hot["d_al_wt"] <= 6.0 and hot["boiling"]
+    for r_tip in (0.0, 20e-3):
+        f = W.reduced(dict(s, r_tip=r_tip), u)
+        assert f["F_four"] > 0 and f["F_one"] > 0
 
 
 def test_privacy_check(tmp_path):
