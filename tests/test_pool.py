@@ -153,3 +153,12 @@ def test_stefan_flow_evaporation_reduces_to_fick_when_dilute_and_caps_at_boiling
     hot = M.evaporation(Tb + 50.0, 1e-3)[1]
     assert float(hot) == pytest.approx(float(M.evaporation(Tb + 50.0)[1]), rel=1e-12)  # only Hertz-Knudsen limits above boiling
     assert float(M.evaporation(Tb - 20.0, 1e-3)[1]) > 2 * float(M.evaporation(Tb - 20.0, 1e-3, stefan=False)[1])
+
+
+def test_coarse_uniform_grid_keeps_the_top_cells_positive():
+    H = 0.012
+    pool = P.Pool(9.5e-3, H, P.electrodes(H), lambda t: jnp.full(4, 115.0), n=12, top=1.0, h_contact=1e4, flow=False)
+    s = pool.run(pool.init(), 3.0)
+    T = np.asarray(pool.thermo(s["h"])[0])[np.asarray(pool.metal) > 0]
+    assert np.isfinite(T).all() and T.min() > 250.0
+    assert float(pool.surface(*pool.thermo(s["h"])[:1], pool.conductivity(*pool.thermo(s["h"])), s["t"])[0].max()) <= M.T_BOIL + 1e-6

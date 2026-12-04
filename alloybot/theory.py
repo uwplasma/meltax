@@ -28,8 +28,19 @@ def column_radius(current, sigma, emission):
 
 
 def pinch_pressure(current, radius):
-    """Pressure on the axis of a uniform current channel above ambient, mu0 I^2 / (4 pi^2 a^2) (Sec. III B)."""
+    """Pressure on the axis of a uniform current channel of radius a above ambient, mu0 I^2 / (4 pi^2 a^2) (Sec. III B).
+
+    Assumes uniform current density inside a. With a = sqrt(I/(pi j_max)) it becomes mu0 I j_max/(4 pi), 2.6 times the
+    value for the exponential profile of the arc models (pinch_pressure_exponential)."""
     return MU0 * current**2 / (4 * np.pi**2 * radius**2)
+
+
+def pinch_pressure_exponential(current, j_max):
+    """Axis pressure above ambient for the exponential current density j = j_max exp(-b r) that carries `current`.
+
+    Assumes the Hsu-Etemadi-Pfender cathode profile, I = 2 pi j_max / b^2; integrating dp/dr = -j B gives
+    p(0) = (ln 2 - 1/2) mu0 I j_max / (2 pi) (as in results/arc/scaling.md)."""
+    return (np.log(2.0) - 0.5) * MU0 * current * j_max / (2 * np.pi)
 
 
 def jet_speed(current, radius_cathode, rho):

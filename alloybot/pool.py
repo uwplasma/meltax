@@ -478,7 +478,11 @@ class Pool:
         Ts = Tb + step - jax.lax.stop_gradient(step)  # value: the bisected root; derivative: implicit function theorem
         self._newton_residual = jnp.max(jnp.abs(jax.lax.stop_gradient(r)) / Tb * self.metal[..., -1] * (hi - lo < 1e-6))
         Ts = jnp.where(self.metal[..., -1] > 0, Ts, T[..., -1])
-        return Ts, arc, self.loss(Ts) * self.metal[..., -1]
+        # the cell receives what half a cell of conduction carries from the face, (Ts - T_top)/c; the face loses the rest.
+        # This equals loss(Ts) wherever the balance holds and stays consistent where the face pins at the boiling point
+        # (evaporation takes up any extra arc flux). With Ts >= 250 K the cooling of the cell is bounded by its conduction,
+        # which the diffusion step limit keeps positive.
+        return Ts, arc, (arc - (Ts - T[..., -1]) / c) * self.metal[..., -1]
 
     def fluxes(self, T, k, t, par=None):
         """Arc heating, radiation plus evaporation, and hearth loss, W/m^2, on the top and base faces."""
