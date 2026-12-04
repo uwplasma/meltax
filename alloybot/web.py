@@ -45,8 +45,8 @@ PARAMS.update({
     "rod": ("Rod diameter", "mm", 3.2, (1.0, 6.4), (2.4, 4.0), "assumed", "common welding rod, 60 deg cone; drawn in the scene, enters only the arc model", 1e-3),
     "pressure": ("Argon pressure", "kPa", 101.325, (10.0, 200.0), (90.0, 110.0), "assumed", "1 atm; the gas tables and the 3-D run are at 1 atm, pressure enters the Al loss only", 1e3),
     "volume": ("Button volume", "cm3", 3.4, (0.3, 60.0), (1.0, 25.0), "published", "1-5 cm3 basic crucible (3.4 shown), 25 cm3 large crucible", 1e-6),
-    "h_contact": ("Contact conductance, button to hearth", "W/m2K", 3.0e3, (100.0, 1e5), (375.0, 1e4), "assumed", M.P["h_contact"][3], 1.0),
-    "emissivity": ("Emissivity of the melt", "1", 0.39, (0.05, 1.0), (0.30, 0.45), "literature", M.P["emissivity"][3], 1.0),
+    "h_contact": ("Contact conductance, button to hearth", "W/m2K", M.V["h_contact"], (100.0, 1e5), (M.P["h_contact"][1], M.P["h_contact"][2]), "assumed", M.P["h_contact"][3], 1.0),
+    "emissivity": ("Emissivity of the solid", "1", M.V["emissivity"], (0.05, 1.0), (0.30, 0.45), "literature", M.P["emissivity"][3], 1.0),
     "t_melt": ("Melt time (3-D run)", "s", 20.0, (0.5, 600.0), (1.0, 60.0), "published", "2 min cycles in the vapour test; 3-D results run 20-60 s", 1.0),
     "n": ("Grid cells across (3-D run)", "cells", 16.0, (8.0, 48.0), (24.0, 48.0), "numerical", "results use 24-48 cells; coarser runs are qualitative", 1.0),
 })
@@ -56,7 +56,7 @@ PRESETS = {"4 x 115 A": [115.0] * 4, "50/20/30/40 A stepped": [20.0, 50.0, 40.0,
 UNKNOWN = {k: (*M.P[k][:3], l, u, M.P[k][3]) for k, l, u in (
     ("arc_efficiency", "arc efficiency", "1"), ("arc_voltage", "arc voltage", "V"), ("sigma_q", "heat-flux radius", "m"), ("sigma_j", "current radius", "m"),
     ("mu", "liquid viscosity", "Pa s"), ("k_liq", "liquid conductivity", "W/mK"), ("dgamma_dT", "surface tension slope", "N/mK"),
-    ("gamma_Al", "Al activity coefficient", "1"), ("latent", "latent heat", "J/kg"))}
+    ("gamma_Al", "Al activity coefficient", "1"), ("latent", "latent heat", "J/kg"), ("emissivity_liquid", "emissivity of the liquid", "1"))}
 UNKNOWN.update({
     "T_col": (13e3, 12e3, 15e3, "column axis temperature", "K", "mid-gap axis of the arc runs 12-13 kK, Hsu 15 kK (results/arc/README.md sec. 1, 5)"),
     "T_jet": (17e3, 15e3, 21e3, "peak arc temperature", "K", "4 x 115 A runs 16.8-17.7 kK; Hsu 200 A 21.2 kK"),
@@ -94,8 +94,14 @@ OUTPUTS = {
                 r"\Delta T=\frac{q}{k}\sqrt{\alpha\sigma_q/u_M}", G_MELT, "scale"),
     "t_melt_min": ("Time to melt, lower bound", "s", 1.0, "formula", False, "all landed heat goes into heating and melting the button",
                    r"t\ge m\,[c_p(T_s-T_w)+L]\,f/P", G_MELT, "volume"),
+    "F_four": ("Gas thrust of the arcs, merged on the foot ring", "mN", 1e3, "formula", False, "N spots on the foot ring merging into one column of 3.7 mm (theory.merged_ring_thrust, manuscript Eq. 31)",
+               r"F=\frac{\mu_0I^2}{4\pi}\Big[\ln\frac{a_m}{R_r}-\frac14+\frac1N\Big(\ln\frac{R_r}{a_c}+\frac14\Big)-\frac{\ln N}{N}\Big]", G_ARC, "scale"),
+    "F_one": ("Gas thrust of one arc carrying all the current", "mN", 1e3, "formula", False, "the same total current through one electrode (theory.merged_ring_thrust with N = 1)",
+              r"F_1=\frac{\mu_0I^2}{4\pi}\ln\frac{a_m}{a_c(I)}", G_ARC, "scale"),
     "u_L": ("Lorentz speed in the melt", "m/s", 1.0, "formula", False, "spot currents merged into one column below the surface (theory.lorentz_speed_ring)",
             r"u_L=\frac{I}{2\pi a_{\rm eff}}\sqrt{\mu_0/\rho},\ a_{\rm eff}^2=\sigma_j^2+r_f^2/2", G_FLOW, "scale"),
+    "u_L_one": ("Lorentz speed, one arc carrying all the current", "m/s", 1.0, "formula", False, "the same total current through one spot (theory.lorentz_speed)",
+                r"u_1=\frac{I}{2\pi\sigma_j}\sqrt{\mu_0/\rho}", G_FLOW, "scale"),
     "u_M": ("Marangoni surface speed", "m/s", 1.0, "formula", False, "thermocapillary flow under the heat flux at low Prandtl number (theory.marangoni_speed)",
             r"u_M=\sqrt{|\gamma_T|\,q\sqrt{\alpha\nu}/(\mu k)}", G_FLOW, "scale"),
     "t_mix": ("Mixing time, lower bound", "s", 1.0, "formula", False, "chaotic stirring at the fastest speed; the coarse 3-D runs mix 3-15 times slower (theory.mixing_time)",
@@ -157,6 +163,9 @@ def gas(T):
     return {k: (np.exp if k in log else float)(np.interp(T, Tg, tab[:, j])) for j, k in enumerate(keys)}
 
 
+A_MERGED = 3.7e-3  # radius of the merged column, manuscript Sec. III (thrust of the jet)
+
+
 @lru_cache(maxsize=4096)
 def _balance(volume, power, h, film, q, nact, over):
     from . import pool as P
@@ -188,8 +197,10 @@ def reduced(s, u):
     loss = al(b["T_peak"]) * As + al(b["T_bulk"]) * (b["free_area"] - As)
     mass = v["rho"] * s["volume"]
     p_c = T.pinch_pressure_exponential(Imax, u["j_max"])
+    a_c = lambda I_: np.sqrt(I_ / (np.pi * u["j_max"]))
+    F4, F1 = T.merged_ring_thrust(Itot, nact, max(r_f, a_c(Imax)), a_c(Imax), A_MERGED), T.merged_ring_thrust(Itot, 1, a_c(Itot), a_c(Itot), A_MERGED)
     return dict(E_col=E, a_col=T.column_radius(Imax, gc["sigma"], gc["nec"]), p_pinch=p_c, u_jet=T.jet_speed(Imax, None, gj["rho"], j_max=u["j_max"]),
-                P_anode=power, P_rad=b["P_rad"], P_hearth=b["P_hearth"], q_peak=q, u_L=uL, u_M=uM, dT_spot=T.marangoni_superheat(q, v["sigma_q"], uM, v["k_liq"], alpha), skull=b["skull"],
+                P_anode=power, P_rad=b["P_rad"], P_hearth=b["P_hearth"], F_four=F4, F_one=F1, u_L_one=T.lorentz_speed(Itot, v["sigma_j"], v["rho"]), q_peak=q, u_L=uL, u_M=uM, dT_spot=T.marangoni_superheat(q, v["sigma_q"], uM, v["k_liq"], alpha), skull=b["skull"],
                 melt_fraction=b["melt_fraction"], T_bulk=b["T_bulk"], T_peak=b["T_peak"], al_loss=loss, al_loss_wt=loss * s["t_melt"] / mass,
                 t_melt_min=mass * (v["cp_sol"] * (v["T_sol"] - v["T_water"]) + v["latent"]) * b["melt_fraction"] / power,
                 t_mix=T.mixing_time(drop["contact_radius"], max(uL, uM), 5e-9), boils=b["boils"])

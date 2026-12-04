@@ -123,6 +123,12 @@ git remote add origin <public repository URL> && git push -u origin main
 # then Settings, Pages, "Deploy from a branch", main, / (root)
 ```
 
-The page loads Plotly 2.35.2 and KaTeX 0.16.11 from cdn.jsdelivr.net; without them the numbers still work and the
+The banner is the summary line of `results/STATUS.md`, and the shaded conductance window is read from its heat-balance
+row. The 3-D library ships only runs that completed (`library.json` lists them with the number planned).
+
+The hero scene is three.js 0.160.0 (orbit controls, bloom), driven by the same browser model: arc width from the
+column-radius estimate and colour from the estimated plasma temperature until the arc fields are recomputed, the button
+coloured by the reduced-model temperature, the cut-away showing liquid and skull. The page loads three.js, Plotly
+2.35.2 and KaTeX 0.16.11 from cdn.jsdelivr.net; without them the numbers still work and the
 plots show a notice. The local server (`python -m alloybot.web`) serves the same page and adds a "Run these inputs here"
 button for tier 2.

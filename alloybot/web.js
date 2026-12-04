@@ -50,20 +50,22 @@
     return [out, heat];
   }
   function dropBalance(volume, power, h, film, q, nSpots, v) { // pool.drop_balance
-    const C = D.const, d = drop(volume), Ac = d.area_contact, Af = d.area_free, H = d.height, Tm = 0.5 * (v.T_sol + v.T_liq), Tw = v.T_water;
+    const C = D.const, d = drop(volume), Ac = d.area_contact, Af = d.area_free, H = d.height, Tm = v.T_sol, Tw = v.T_water;
+    const eps = T => v.emissivity + Math.min(Math.max((T - v.T_sol) / (v.T_liq - v.T_sol), 0), 1) * ((v.emissivity_liquid ?? v.emissivity) - v.emissivity);
+    const rad = T => eps(T) * C.SB * (T ** 4 - Tw ** 4); // metal.radiation without a lid
     const ks = 0.5 * (v.k_300 + v.k_sol), evap = film == null ? (() => 0) : (T => evaporation(T, film || null)[1]);
     let dT = 0;
     if (q) { const alpha = v.k_liq / (v.rho * v.cp_liq), nu = v.mu / v.rho, uM = Math.sqrt(Math.abs(v.dgamma_dT) * q * Math.sqrt(alpha * nu) / (v.mu * v.k_liq));
       dT = q / v.k_liq * Math.sqrt(alpha * v.sigma_q / uM); }
-    const As = Math.min(nSpots * PI * v.sigma_q ** 2, Af), flux = T => v.emissivity * C.SB * (T ** 4 - Tw ** 4) + evap(T);
+    const As = Math.min(nSpots * PI * v.sigma_q ** 2, Af), flux = T => rad(T) + evap(T);
     const loss = T => flux(T) * (Af - As) + flux(T + dT) * As;
     const Pfree = power - loss(Tm);
     let s = ks * ((Tm - Tw) * Ac / Math.max(Pfree, 1e-9) - 1 / h), T;
     if (s >= H) { s = H; T = Tm; } else if (s > 0) T = Tm;
-    else { let lo = Tm, hi = 2e4; for (let i = 0; i < 100; i++) { const mid = 0.5 * (lo + hi); if (power - loss(mid) - h * Ac * (mid - Tw) > 0) lo = mid; else hi = mid; } s = 0; T = lo; }
+    else { let lo = Tm, hi = 2e4; for (let i = 0; i < 100; i++) { const mid = 0.5 * (lo + hi); if (power - loss(mid) - Ac * (mid - Tw) / (1 / h) > 0) lo = mid; else hi = mid; } s = 0; T = lo; }
     const Ph = s < H ? power - loss(T) : Ac * (Tm - Tw) / (H / ks + 1 / h);
     return { melt_fraction: s < H ? 1 - d.slab(Math.min(s, H)) / volume : 0, skull: s, T_bulk: T, T_peak: T + dT, P_hearth: Ph, free_area: Af,
-      P_rad: v.emissivity * C.SB * ((T ** 4 - Tw ** 4) * (Af - As) + ((T + dT) ** 4 - Tw ** 4) * As), boils: T + dT > C.T_BOIL, contact_radius: d.contact_radius };
+      P_rad: rad(T) * (Af - As) + rad(T + dT) * As, boils: T + dT > C.T_BOIL, contact_radius: d.contact_radius };
   }
   function si(p) { const o = { alloy: p.alloy }; for (const k in D.params) o[k] = p[k] * D.params[k].si; return o; }
   function reduced(s, u) { // web.reduced
@@ -80,7 +82,9 @@
     const al = T => evaporation(T, u.film, s.pressure, vap)[0].Al, As = Math.min(nact * PI * v.sigma_q ** 2, b.free_area);
     const loss = al(b.T_peak) * As + al(b.T_bulk) * (b.free_area - As), mass = v.rho * s.volume;
     const pc = (Math.log(2) - 0.5) * C.MU0 * Imax * u.j_max / (2 * PI), um = Math.max(uL, uM), L = dr.contact_radius;
-    return { E_col: E, a_col: Math.sqrt(Imax / (PI * gc.sigma * E)), p_pinch: pc, u_jet: Math.sqrt(2 * pc / gj.rho), P_anode: power, P_rad: b.P_rad, P_hearth: b.P_hearth,
+    const ac = I_ => Math.sqrt(I_ / (PI * u.j_max)), ring = (I_, n, R, a, am) => C.MU0 * I_ * I_ / (4 * PI) * ((Math.log(R / a) + 0.25) / n + Math.log(am / R) - 0.25 - Math.log(n) / n);
+    return { E_col: E, a_col: Math.sqrt(Imax / (PI * gc.sigma * E)), p_pinch: pc, u_jet: Math.sqrt(2 * pc / gj.rho), P_anode: power, P_rad: b.P_rad, P_hearth: b.P_hearth, F_four: ring(Itot, nact, Math.max(rf, ac(Imax)), ac(Imax), C.A_MERGED),
+      F_one: ring(Itot, 1, ac(Itot), ac(Itot), C.A_MERGED), u_L_one: Itot / (2 * PI * v.sigma_j) * Math.sqrt(C.MU0 / v.rho),
       q_peak: q, u_L: uL, u_M: uM, dT_spot: q / v.k_liq * Math.sqrt(alpha * v.sigma_q / uM), skull: b.skull, melt_fraction: b.melt_fraction, T_bulk: b.T_bulk,
       T_peak: b.T_peak, al_loss: loss, al_loss_wt: loss * s.t_melt / mass, t_melt_min: mass * (v.cp_sol * (v.T_sol - v.T_water) + v.latent) * b.melt_fraction / power,
       t_mix: 0.5 * L / um * Math.log(um * L / 5e-9), boils: b.boils, r_foot: rf, R_drop: dr.max_radius, H_drop: dr.height, R_contact: L };

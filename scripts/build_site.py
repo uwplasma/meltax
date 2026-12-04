@@ -61,7 +61,7 @@ def site_meta(old=None):
                 outputs={k: dict(label=l, unit=u, scale=sc, provenance=pv, preliminary=pr, formula=f, tex=tex, group=gr, spark=sp)
                          for k, (l, u, sc, pv, pr, f, tex, gr, sp) in W.OUTPUTS.items()},
                 presets=W.PRESETS, alloys=W.ALLOYS,
-                const=dict(V=M.V, VAPOUR={k: list(v) for k, v in M.VAPOUR.items()}, R_GAS=M.R_GAS, SB=M.SB, MU0=M.MU0, T_BOIL=M.T_BOIL, X_Al=M.X["Al"]), **tables)
+                const=dict(V=M.V, VAPOUR={k: list(v) for k, v in M.VAPOUR.items()}, R_GAS=M.R_GAS, SB=M.SB, MU0=M.MU0, T_BOIL=M.T_BOIL, X_Al=M.X["Al"], A_MERGED=W.A_MERGED), **tables)
 
 
 def drop_table(n=61, ns=201):
@@ -103,9 +103,13 @@ def library_pack(dirs):
     import gzip
 
     lib, out = [], DATA / "library"
+    shutil.rmtree(out, ignore_errors=True)
     out.mkdir(parents=True, exist_ok=True)
     for d in sorted(p for root in dirs for p in Path(root).iterdir() if (p / "result.json").exists()):
-        r, a = json.loads((d / "result.json").read_text()), np.load(d / "result.npz")
+        r = json.loads((d / "result.json").read_text())
+        if r.get("error"):  # runs that stopped early are not shipped
+            continue
+        a = np.load(d / "result.npz")
         T, f, c, U = a["T"], a["f"], a["c"], a["U"]
         Tlo, Thi, um = float(T.min()), float(T.max()), float(np.abs(U).max()) or 1.0
         blob = b"".join([np.round((T - Tlo) / (Thi - Tlo) * 65535).astype("<u2").tobytes(), np.round(np.clip(f, 0, 1) * 255).astype("u1").tobytes(),
@@ -119,7 +123,7 @@ def library_pack(dirs):
                         history=[[round(x["t"], 3), round(x["melt_fraction"], 4), round(x["T_max"], 1), round(x["u_max"], 4), round(x.get("cov", 0), 4)] for x in h[::max(1, len(h) // 300)]],
                         mixing_time=tmix, mix_window=(cov[-1][0] - cov[0][0]) if cov else 0.0, final={k: r["final"].get(k) for k in ("melt_fraction", "T_max", "u_max", "T_surf_max", "P_arc", "P_hearth")},
                         bytes=(out / f"{d.name}.bin").stat().st_size))
-    (DATA / "library.json").write_text(json.dumps(lib, separators=(",", ":")))
+    (DATA / "library.json").write_text(json.dumps(dict(runs=lib, planned=len(LIBRARY)), separators=(",", ":")))
     print(f"library: {len(lib)} runs, {sum(x['bytes'] for x in lib) / 1e6:.1f} MB")
 
 
@@ -145,7 +149,12 @@ def status():
     pool = re.search(r"(?s)Not resolved:.*?(?=\n\n)", rd("pool/HANDOFF.md"))
     banner = [("Arc model", "arc fields are being recomputed: " + " ".join(arc.group(1).split()) if arc else "arc fields are being recomputed."),
               ("Melt-pool model", " ".join(pool.group(0).split()) if pool else "see the validation notes.")]
-    docs = [dict(name=f"results/{f}", text=public_markdown(rd(f))) for f in ("arc/README.md", "pool/README.md", "pool/validation.md") if rd(f)]
+    st = rd("STATUS.md")
+    summary = re.search(r"(?m)^summary:\s*(.+)$", st)
+    if summary:  # results/STATUS.md is the source of the banner when it exists
+        banner = [("Status " + (re.search(r"(?m)^updated:\s*(.+)$", st) or [None, ""])[1], summary.group(1).strip())]
+    window = re.search(r"h window ([0-9.e+-]+)-([0-9.e+-]+) W/m2K", st)
+    docs = [dict(name=f"results/{f}", text=public_markdown(rd(f))) for f in ("STATUS.md", "arc/README.md", "pool/README.md", "pool/validation.md") if rd(f)]
     limits = ["Arc fields are being recomputed after the December 2026 audit; no arc field is shown and arc numbers here are closed-form estimates.",
               "The arc voltage, arc efficiency and the heat-flux radius are not measured on AlloyBot; they dominate the uncertainty of the heat to the button.",
               "Hot-spot temperatures and the Al loss of the melt-pool model are being corrected (they run too hot at the arc spots).",
@@ -153,7 +162,8 @@ def status():
               "The 3-D library uses coarse grids (24 cells): surface speeds and mixing times are not grid-converged.",
               "Closed-form mixing time is a lower bound; the 3-D runs mix several times slower.",
               "The emissivity of liquid Ti-6Al-4V has not been measured; the solid value is used."]
-    return dict(banner=banner, docs=docs, limitations=limits, built=time.strftime("%Y-%m-%d"), commit=commit or "unknown")
+    return dict(banner=banner, docs=docs, limitations=limits, built=time.strftime("%Y-%m-%d"), commit=commit or "unknown",
+                h_window=[float(window.group(1)), float(window.group(2))] if window else None, h_window_source="results/STATUS.md (3.4 cm3 button)")
 
 
 def privacy_check(root=SITE):
@@ -179,7 +189,7 @@ def build(heavy=True):
         (DATA / "meta.json").write_text(json.dumps(site_meta(json.loads((DATA / "meta.json").read_text())), separators=(",", ":")))
     (DATA / "status.json").write_text(json.dumps(status(), separators=(",", ":")))
     if not (DATA / "library.json").exists():
-        (DATA / "library.json").write_text("[]")
+        (DATA / "library.json").write_text(json.dumps(dict(runs=[], planned=len(LIBRARY))))
     privacy_check()
     size = sum(f.stat().st_size for f in SITE.rglob("*") if f.is_file())
     print(f"site/: {size / 1e6:.1f} MB")

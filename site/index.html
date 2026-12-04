@@ -34,7 +34,9 @@ nav.links{display:flex;gap:14px;margin-left:auto;font-size:14px}nav.links a{colo
 .pill{font-size:11.5px;font-weight:700;letter-spacing:.03em;text-transform:uppercase;padding:1px 8px;border-radius:99px;background:var(--bad);color:var(--panel);white-space:nowrap}
 #hero{display:grid;grid-template-columns:minmax(0,1fr) 380px;gap:16px;padding:16px 20px}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow)}
-#stage{position:relative;min-height:560px;overflow:hidden;background:var(--scene)}#scene{position:absolute;inset:0}
+#stage{position:relative;min-height:560px;overflow:hidden;background:#15171b;color:#ecedee;color-scheme:dark;--bg:#15171b;--ink:#ecedee;--mute:#a3a8ad;--panel:#1b1d20;--line:#3a3d42}#scene{position:absolute;inset:0}#scene canvas{display:block;width:100%!important;height:100%!important;touch-action:none}
+#labels{position:absolute;inset:0;pointer-events:none;z-index:1}#labels .lbl{position:absolute;left:0;top:0;font-size:12px;padding:1px 6px;border-radius:6px;background:color-mix(in srgb,var(--panel) 80%,transparent);color:var(--ink);white-space:nowrap}#labels .lbl.arc{background:rgba(40,50,120,.55);color:#eef3ff}
+#scalewrap{position:absolute;left:14px;bottom:12px;z-index:2;font-size:11.5px;color:var(--mute);display:flex;flex-direction:column;gap:2px}#scalebar{height:4px;border:1px solid var(--mute);border-top:0;width:40px}
 .overlay{position:absolute;z-index:2;display:flex;gap:6px;flex-wrap:wrap}.overlay button{background:color-mix(in srgb,var(--panel) 85%,transparent);font-size:13px;padding:4px 10px}
 #camctl{left:12px;top:12px}#playctl{right:12px;top:12px;align-items:center}#scenenote{right:12px;bottom:10px;font-size:12px;color:var(--mute);max-width:55%;text-align:right}
 #headline{position:absolute;right:12px;top:54px;z-index:2;display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;max-width:70%}
@@ -75,7 +77,9 @@ h2{font-size:22px;margin:0 0 4px;letter-spacing:-.01em}.lead{color:var(--mute);m
 .lim li{margin:4px 0}.md{overflow-wrap:anywhere}.md table{border-collapse:collapse;font-size:12.5px;display:block;overflow-x:auto;margin:8px 0}.md td,.md th{border-bottom:1px solid var(--line);padding:3px 6px;text-align:left;vertical-align:top}
 .md details{border-top:1px solid var(--line);padding:6px 0}.md summary{cursor:pointer;font-weight:600}
 table.diag{border-collapse:collapse;font-size:12.5px}table.diag td,table.diag th{padding:2px 8px;border-bottom:1px solid var(--line);text-align:right}
-footer{padding:20px;color:var(--mute);font-size:13px;border-top:1px solid var(--line)}
+footer{padding:20px;color:var(--mute);font-size:13px;border-top:1px solid var(--line)}footer h3{color:var(--ink);font-size:14px}
+#strip{width:100%;height:auto;display:block}#strip text{font-size:11px;fill:var(--mute)}
+.vs{display:grid;grid-template-columns:minmax(0,150px) minmax(0,1fr);gap:4px 10px;align-items:center;font-size:13px;margin:8px 0}.vs .b{height:16px;border-radius:4px;display:flex;align-items:center;padding-left:6px;color:#fff;font-size:12px;font-weight:600;white-space:nowrap}.vs small{grid-column:2;color:var(--mute)}
 #tour{display:none}
 /* presentation mode */
 body.present .bar,body.present #panel,body.present main,body.present footer,body.present .status{display:none}
@@ -93,17 +97,17 @@ body.present #playctl{top:auto;bottom:24px;right:24px}
 <body>
 <header class="bar">
   <div class="brand"><div class="logo" aria-hidden="true"></div><b>AlloyBot furnace model</b><span>four-electrode argon arc melting of a Ti-6Al-4V button</span></div>
-  <nav class="links" aria-label="Sections"><a href="#estimates">Estimates</a><a href="#runs">3-D runs</a><a href="#explore">Explore</a><a href="#measure">What to measure</a><a href="#validation">Validation</a></nav>
+  <nav class="links" aria-label="Sections"><a href="#map">Map</a><a href="#estimates">Estimates</a><a href="#runs">3-D runs</a><a href="#explore">Explore</a><a href="#measure">What to measure</a><a href="#validation">Validation</a></nav>
   <div class="tools"><button id="present" title="Presentation mode (P)">Present</button><button id="theme" title="Switch light or dark theme" aria-label="Switch theme">◐</button><button id="share" title="Copy a link to this configuration">Share</button></div>
 </header>
 <details class="status" id="status"><summary><span class="pill">preliminary</span> Arc fields are being recomputed and the melt-pool hot spots corrected; numbers tagged preliminary will change. <a href="#validation">Known limitations</a></summary><p id="statustext" style="margin:6px 0 0"></p></details>
 <div id="hero">
   <div class="card" id="stage">
-    <div id="scene" role="img" aria-label="3-D view of the furnace: hearth, button, four tilted electrodes and the arcs"></div>
+    <div id="scene" role="img" aria-label="3-D view of the furnace: hearth, button, four tilted electrodes and the arcs"></div><div id="labels" aria-hidden="true"></div><div id="scalewrap" aria-hidden="true"><div id="scalebar"></div><span>5 mm</span></div>
     <div class="overlay" id="camctl"><button data-cam="iso">Iso</button><button data-cam="top">Top</button><button data-cam="side">Side</button><button data-cam="cut">Cut-away</button><button id="png" title="Save the 3-D view as PNG">PNG</button></div>
     <div class="overlay" id="playctl"><button id="play" aria-pressed="false">▶ Step pattern</button><span id="clock" class="tag"></span></div>
     <div id="headline" aria-live="polite"></div>
-    <div class="overlay" id="scenenote">Schematic: arcs are cones scaled by the column-radius estimate and coloured by current (arc fields are being recomputed); button coloured by the reduced-model temperatures. Geometry assumed.</div>
+    <div class="overlay" id="scenenote">Schematic until the arc fields are recomputed: arc width from the column-radius estimate, colour from the estimated plasma temperature; button coloured by the reduced-model temperature (hot = bright). Geometry assumed.</div>
     <div id="tour" aria-live="polite"><h2 id="tourh"></h2><p id="tourp"></p><div class="nav">← → step · Esc leaves · <span id="tourn"></span></div></div>
   </div>
   <aside class="card" id="panel" aria-label="Inputs">
@@ -116,6 +120,15 @@ body.present #playctl{top:auto;bottom:24px;right:24px}
   </aside>
 </div>
 <main>
+<section id="map">
+  <h2>Operating map</h2>
+  <p class="lead">Button volume against current per electrode (all four equal), at the other inputs in the panel. Hover for values; click to load that configuration. Lines: melt-through (white) and the hottest surface reaching the boiling point (dashed). Computed in your browser from the instant model; the design study will replace it.</p>
+  <div class="card pad"><div class="ctl"><label for="maplayer">Colour</label><select id="maplayer"><option value="melt">melt fraction (%)</option><option value="boil">hottest surface over boiling point (1)</option><option value="al">Al lost per melt (wt.%)</option></select><button id="mappng">PNG</button></div><div id="opmap" class="plot"></div></div>
+  <div class="two" style="margin-top:12px">
+    <div class="card pad"><h3 style="margin-top:0">The dominant unknown: contact conductance</h3><p class="lead" style="font-size:13.5px;margin-bottom:6px">Melt fraction and hottest surface against the button-to-hearth conductance, at your inputs. Shaded: the window in which the 3.4 cm³ button melts through without boiling and loses Al within the measured budget (<span id="winsrc"></span>).</p><svg id="strip" viewBox="0 0 520 190" role="img" aria-label="melt fraction against contact conductance"></svg></div>
+    <div class="card pad"><h3 style="margin-top:0">One electrode or four?</h3><p class="lead" style="font-size:13.5px;margin-bottom:6px">The same total current through one arc or split over the four. Splitting cuts the gas thrust on the melt to about a fifth; the Lorentz stirring of the melt much less, because the four current spots are close together.</p><div id="vs"></div></div>
+  </div>
+</section>
 <section id="estimates">
   <h2>Instant estimates</h2>
   <p class="lead">Closed-form physics (<b>formula</b>) and a steady heat balance of the button (<b>reduced model</b>), computed in your browser on every change. Bars show the range from the unknown inputs; the small curve shows how each number moves with the input named under it. Open “why” for the formula and what drives the uncertainty.</p>
@@ -126,7 +139,7 @@ body.present #playctl{top:auto;bottom:24px;right:24px}
   <h2>3-D melt-pool runs</h2>
   <p class="lead">A library of precomputed coarse 3-D runs (melting, flow driven by Lorentz, Marangoni and buoyancy forces, a tracer for mixing). The run closest to your inputs is shown, with the distance. To run your own inputs, start the local server from the repository: <code>python -m alloybot.web</code>.</p>
   <div class="card pad">
-    <div class="ctl"><label for="run">Run</label><select id="run"></select><span id="dist" class="tag"></span><span id="runlive"></span></div>
+    <div class="ctl"><label for="run">Run</label><select id="run"></select><span id="dist" class="tag"></span><span id="runlive"></span></div><p id="libnote" style="font-size:12.5px;color:var(--mute);margin:0 0 6px"></p>
     <div class="ctl"><label for="view">View</label><select id="view"><option value="3d">3-D melt front and surface</option><option value="cut">Vertical cut</option><option value="top">Top surface</option><option value="flow">Flow</option></select>
       <label for="field">Field</label><select id="field"><option value="T">temperature (K)</option><option value="f">liquid fraction (1)</option><option value="u">flow speed (m/s)</option><option value="c">tracer (1)</option></select>
       <button id="rplay">▶ Play</button><input id="rtime" type="range" min="0" max="0" value="0" aria-label="Time" style="flex:1;min-width:120px"><span id="rt" class="tag"></span><button id="rpng">PNG</button></div>
@@ -150,7 +163,8 @@ body.present #playctl{top:auto;bottom:24px;right:24px}
 </section>
 <section id="diag" hidden><h2>Diagnostics</h2><p class="lead">This page's model against the Python reference cases shipped with the site.</p><div class="card pad" id="diagout"></div></section>
 </main>
-<footer>Model: closed forms of the manuscript, a sessile-drop heat balance and 3-D enthalpy-flow simulations of the melt pool; material data with sources in the validation notes. Device facts from the AlloyBot preprint (Selvaraj &amp; Kube 2026); geometry not stated there is labelled assumed or estimated. <span id="selfcheck"></span></footer>
+<footer id="about"><div class="two"><div><h3 style="margin:0 0 6px">About</h3><p style="margin:0 0 6px">A physical model of an automated four-electrode argon arc furnace: closed-form estimates, a heat balance of the button and coarse 3-D simulations of the melt pool, with the uncertainty that follows from what is not measured. Material data carry their sources in the validation notes. Geometry not stated in the AlloyBot publication is labelled assumed or estimated.</p><p style="margin:0" id="selfcheck"></p></div>
+<div><h3 style="margin:0 0 6px">How to cite</h3><p style="margin:0 0 6px">Model and site: AlloyBot arc and melt-pool model, manuscript in preparation (preprint link pending).</p><p style="margin:0 0 6px">Experiment: V. Selvaraj, P. Boonpetch, A. Dutta, M. E. Pek and S. A. Kube, “AlloyBot: on-demand synthesis of bulk alloys by automatic arc-melting”, Research Square preprint (2026), <a href="https://doi.org/10.21203/rs.3.rs-9761885/v1" rel="noopener">doi:10.21203/rs.3.rs-9761885/v1</a>.</p><h3 style="margin:10px 0 6px">Contact</h3><p style="margin:0">Through the corresponding authors of the manuscript once the preprint is public.</p></div></div></footer>
 <script>
 "use strict";
 const $=id=>document.getElementById(id),T=window.Twin;
@@ -247,55 +261,21 @@ function renderCards(){
     c.querySelector(".drv").textContent=r.drivers.length?"Uncertainty driven by: "+r.drivers.slice(0,3).map(([n,d])=>`${M.unknown[n].label} (±${fmt(d,2)} ${UNIT(o.unit)})`).join(", ")+".":"None of the unknown inputs changes it.";
     const d=c.querySelector(".delta");if(PIN){const p=PIN.outputs[k],rel=p?(r.value-p)/(Math.abs(p)||1):0;d.hidden=false;d.className="delta "+(rel>1e-9?"up":rel<-1e-9?"dn":"");
       d.textContent=Math.abs(rel)<1e-9?"same as pinned":`${rel>0?"+":""}${fmt(100*rel,2)} % vs pinned (${fmt(p)})`}else d.hidden=true}
-  $("headline").replaceChildren(...HEAD.map(k=>el("div",{class:"hl"},el("small",{text:M.outputs[k].label}),el("b",{text:fmt(R.outputs[k].value)}),el("i",{text:UNIT(M.outputs[k].unit)}))))}
+  const hk=[...document.querySelectorAll("#headline .hl")].map(e=>e.dataset.k).join();if(hk!==HEAD.join())$("headline").replaceChildren(...HEAD.map(k=>el("div",{class:"hl","data-k":k},el("small",{text:M.outputs[k].label}),el("b",{text:fmt(SHOWN[k]??R.outputs[k].value)}),el("i",{text:UNIT(M.outputs[k].unit)}))));tweenHead()}
 function renderWarns(w){const extra=R.boils?[{text:"The heat balance reaches the boiling point: outside the validity of the reduced model."}]:[];
   $("warns").replaceChildren(...[...w,...extra].map(x=>el("div",{text:"⚠ "+x.text})))}
-// ------------------------------------------------------------ 3-D furnace scene
-function frustum(a,b,r0,r1,n=20){ // mesh between points a and b, radii r0 and r1, with caps
-  const ax=b.map((v,i)=>v-a[i]),L=Math.hypot(...ax),w=ax.map(v=>v/L),t=Math.abs(w[2])<0.9?[0,0,1]:[1,0,0];
-  const u=[w[1]*t[2]-w[2]*t[1],w[2]*t[0]-w[0]*t[2],w[0]*t[1]-w[1]*t[0]],nu=Math.hypot(...u),e1=u.map(v=>v/nu),e2=[w[1]*e1[2]-w[2]*e1[1],w[2]*e1[0]-w[0]*e1[2],w[0]*e1[1]-w[1]*e1[0]];
-  const x=[],y=[],z=[],I=[],J=[],K=[];
-  for(const[p,r]of[[a,r0],[b,r1]])for(let k=0;k<n;k++){const f=2*Math.PI*k/n,c=Math.cos(f)*r,s=Math.sin(f)*r;x.push(p[0]+c*e1[0]+s*e2[0]);y.push(p[1]+c*e1[1]+s*e2[1]);z.push(p[2]+c*e1[2]+s*e2[2])}
-  x.push(a[0],b[0]);y.push(a[1],b[1]);z.push(a[2],b[2]);
-  for(let k=0;k<n;k++){const k1=(k+1)%n;I.push(k,k1,2*n,2*n+1);J.push(k1,n+k1,k1,n+k);K.push(n+k,n+k,k,n+k1)}
-  return{x,y,z,i:I,j:J,k:K}}
-const CAM={iso:{eye:{x:1.35,y:-1.35,z:0.85},center:{x:0,y:0,z:-0.12}},top:{eye:{x:0,y:0,z:2.2},up:{x:0,y:1,z:0},center:{x:0,y:0,z:0}},side:{eye:{x:0,y:-2.1,z:0.25},center:{x:0,y:0,z:-0.1}},cut:{eye:{x:0.25,y:-1.9,z:0.55},center:{x:0,y:0,z:-0.1}}};
-let CAMNOW="iso",SCENE_INIT=false;
-function sceneData(){
-  const g=R.geometry,s=T.si(P),I=currents(),Imax=Math.max(...I,1e-9),Rb=g.R_drop*1e3,Hb=g.H_drop*1e3,v=M.const.V,sq=U.sigma_q*1e3,cut=CAMNOW==="cut";
-  const tilt=s.tilt,tipz=Hb+s.gap*1e3,rt=s.r_tip*1e3,len=26,rod=Math.max(P.rod/2,0.3),traces=[];
-  const Tm=0.5*(v.T_sol+v.T_liq),Tb=R.outputs.T_bulk.value,dT=R.outputs.T_peak.value-Tb,skull=R.outputs.skull.value,Tmin=300,Tmax=Math.max(Tb+dT,Tm+200);
-  // hearth
-  const H=frustum([0,0,-5],[0,0,0],Rb*1.45,Rb*1.45,48);traces.push({type:"mesh3d",...H,color:"#9a5a32",opacity:1,flatshading:true,hoverinfo:"skip",lighting:{ambient:.55,diffuse:.6,specular:.4,roughness:.4}});
-  // button: surface of revolution of the drop profile, coloured by a schematic surface temperature
-  const t=M.drop,iv=Math.round(T.interp(Math.log(s.volume),t.logv,t.logv.map((_,i)=>i))),pr=t.profile_r[iv],pz=t.profile_z[iv],nphi=56,X=[],Y=[],Z=[],C=[];
-  const feet=I.map((c,k)=>{const a=(45+90*k)*Math.PI/180,rf=(s.r_tip-s.gap*Math.tan(tilt))*1e3;return[rf*Math.cos(a),rf*Math.sin(a),c]});
-  for(let j=0;j<pr.length;j++){const xr=[],yr=[],zr=[],cr=[],zz=Hb*pz[j],rr=Rb*pr[j];
-    for(let i=0;i<=nphi;i++){const f=(cut?1.5:2)*Math.PI*i/nphi,x=rr*Math.cos(f),y=rr*Math.sin(f);xr.push(x);yr.push(y);zr.push(zz);
-      let T0=zz<skull?Tmin+(Tm-Tmin)*(zz/Math.max(skull,1e-6)):Tb;const up=Math.max(0,(zz/Hb-0.6)/0.4)**2;
-      for(const[fx,fy,c]of feet)T0+=up*dT*(c/Imax)*Math.exp(-((x-fx)**2+(y-fy)**2)/(2*sq*sq));cr.push(T0)}
-    X.push(xr);Y.push(yr);Z.push(zr);C.push(cr)}
-  traces.push({type:"surface",x:X,y:Y,z:Z,surfacecolor:C,colorscale:INFERNO,cmin:Tmin,cmax:Tmax,showscale:true,colorbar:{title:{text:"K"},len:.4,x:0.01,xanchor:"left",y:.5,thickness:12},
-    lighting:{ambient:.75,diffuse:.5,specular:.25},hovertemplate:"surface ≈ %{surfacecolor:.0f} K<extra>schematic</extra>"});
-  if(cut){const xs=[],ys=[],zs=[],cs=[]; // cut face: liquid above the skull at the bulk temperature
-    for(const sgn of[1]){for(let j=0;j<pr.length;j++){const zz=Hb*pz[j],rr=Rb*pr[j],row=[],rz=[],ry=[],rc=[];for(let i=0;i<=20;i++){const x=rr*i/20;row.push(x);ry.push(0);rz.push(zz);rc.push(zz<skull?Tmin+(Tm-Tmin)*zz/Math.max(skull,1e-6):Tb)}xs.push(row);ys.push(ry);zs.push(rz);cs.push(rc)}}
-    traces.push({type:"surface",x:xs,y:ys,z:zs,surfacecolor:cs,colorscale:INFERNO,cmin:Tmin,cmax:Tmax,showscale:false,hoverinfo:"skip"},
-      {type:"surface",x:xs.map(r=>r.map(()=>0)),y:xs.map(r=>r.map(v=>-v)),z:zs,surfacecolor:cs,colorscale:INFERNO,cmin:Tmin,cmax:Tmax,showscale:false,hoverinfo:"skip"})}
-  // electrodes and arcs
-  const acol=R.outputs.a_col.value;
-  I.forEach((c,k)=>{const a=(45+90*k)*Math.PI/180,ax=[Math.sin(tilt)*Math.cos(a),Math.sin(tilt)*Math.sin(a),Math.cos(tilt)],tip=[rt*Math.cos(a),rt*Math.sin(a),tipz];
-    const cone=rod/Math.tan(Math.PI/6),p1=tip.map((v,i)=>v+cone*ax[i]),p2=tip.map((v,i)=>v+len*ax[i]);
-    traces.push({type:"mesh3d",...frustum(tip,p1,0.15,rod,16),color:"#9aa0a6",flatshading:true,hoverinfo:"skip"},{type:"mesh3d",...frustum(p1,p2,rod,rod,16),color:"#9aa0a6",hovertext:`electrode ${k+1}: ${fmt(c)} A`,hoverinfo:"text"});
-    if(c>0){const foot=tip.map((v,i)=>v-ax[i]*s.gap*1e3/Math.cos(tilt));foot[2]=Hb*(1-0.02);const r1=Math.max(0.3,acol*Math.sqrt(c/Imax)),m=frustum(tip,foot,0.35,r1,24);
-      traces.push({type:"mesh3d",...m,intensity:new Array(m.x.length).fill(c),colorscale:ARC,cmin:0,cmax:460,showscale:k===I.indexOf(Imax),
-        colorbar:{title:{text:"A"},len:.25,x:0.01,xanchor:"left",y:.14,thickness:12},opacity:.75,hovertext:`arc ${k+1}: ${fmt(c)} A, column radius ≈ ${fmt(r1,2)} mm`,hoverinfo:"text"})}});
-  const ext=Math.max(Rb*2,rt+len*Math.sin(tilt)+3),dark=document.documentElement.dataset.theme==="dark"||(!document.documentElement.dataset.theme&&matchMedia("(prefers-color-scheme: dark)").matches);
-  const axis=t=>({title:{text:t},showbackground:false,gridcolor:css("--line"),zerolinecolor:css("--line"),color:css("--mute"),visible:false});
-  return[traces,{...PL(),margin:{l:0,r:0,t:0,b:0},showlegend:false,uirevision:"scene",
-    scene:{aspectmode:"manual",aspectratio:{x:1,y:1,z:(tipz+len*Math.cos(tilt)+6)/(2*ext)},xaxis:{...axis("x (mm)"),range:[-ext,ext]},yaxis:{...axis("y (mm)"),range:[-ext,ext]},zaxis:{...axis("z (mm)"),range:[-6,tipz+len*Math.cos(tilt)]},bgcolor:"rgba(0,0,0,0)"}}]}
-function drawScene(force){if(!hasPlotly())return;const[d,l]=sceneData();if(!SCENE_INIT||force){l.scene.camera=CAM[CAMNOW];SCENE_INIT=true}Plotly.react("scene",d,l,{...CFG,displayModeBar:false})}
-function setCam(c){const old=CAMNOW;CAMNOW=c;document.querySelectorAll("#camctl [data-cam]").forEach(b=>b.setAttribute("aria-pressed",b.dataset.cam===c));
-  if(!hasPlotly())return;if((old==="cut")!==(c==="cut"))drawScene();Plotly.relayout("scene",{"scene.camera":CAM[c]})}
+// ------------------------------------------------------------ 3-D furnace scene (three.js module below)
+let CAMNOW="iso";
+function heroState(){if(!R)return null;const g=R.geometry,s=T.si(P),I=currents(),Imax=Math.max(...I,1e-9),Rb=g.R_drop*1e3,Hb=g.H_drop*1e3,v=M.const.V,sq=U.sigma_q*1e3;
+  const t=M.drop,iv=Math.round(T.interp(Math.log(s.volume),t.logv,t.logv.map((_,i)=>i))),prof=t.profile_r[iv].map((r,j)=>[Rb*r,Hb*t.profile_z[iv][j]]);
+  const Tb=R.outputs.T_bulk.value,dT=R.outputs.T_peak.value-Tb,skull=R.outputs.skull.value,Tm=v.T_sol,Tmax=Math.max(Tb+dT,Tm+300),rf=(s.r_tip-s.gap*Math.tan(s.tilt))*1e3;
+  const feet=I.map((c,k)=>{const a=(45+90*k)*Math.PI/180;return[rf*Math.cos(a),rf*Math.sin(a),c]});
+  const temp=(x,y,z)=>{let T0=z<skull?300+(Tm-300)*(z/Math.max(skull,1e-6)):Tb;const up=Math.max(0,(z/Hb-0.55)/0.45)**2;for(const[fx,fy,c]of feet)T0+=up*dT*(c/Imax)*Math.exp(-((x-fx)**2+(y-fy)**2)/(2*sq*sq));return T0};
+  const zAt=r=>{let best=prof[0][1],d=1e9;for(const[pr,pz]of prof)if(Math.abs(pr-r)<d){d=Math.abs(pr-r);best=pz}return best};
+  return{Rb,Hb,prof,skull,Tb,dT,Tm,Tmax,I,tilt:s.tilt,gap:s.gap*1e3,rt:s.r_tip*1e3,rod:P.rod,sq,acol:R.outputs.a_col.value,Tjet:U.T_jet,Tcol:U.T_col,feet,temp,zAt,pal:x=>cmap(INFERNO,x),fmt}}
+function drawScene(){if(!window.Hero)return;const st=heroState();if(st){Hero.setTheme("#15171b");Hero.update(st)}}
+function setCam(c){CAMNOW=c;document.querySelectorAll("#camctl [data-cam]").forEach(b=>b.setAttribute("aria-pressed",b.dataset.cam===c));window.Hero?.cam(c)}
+window.addEventListener("hero-ready",()=>{drawScene();setCam(CAMNOW)});
 // ------------------------------------------------------------ stepping animation
 function togglePlay(){if(!(P.period>0)){$("clock").textContent="steady: set a stepping period";return}
   if(PLAY){clearInterval(PLAY);PLAY=null;$("play").setAttribute("aria-pressed","false");$("play").textContent="▶ Step pattern";STEP=0;$("clock").textContent="";drawDial();drawScene();return}
@@ -305,7 +285,42 @@ function togglePlay(){if(!(P.period>0)){$("clock").textContent="steady: set a st
 let timer=null,sparkTimer=null;
 function changed(){writeHash();for(const k in ROWS)ROWS[k].show?.();drawDial();clearTimeout(timer);timer=setTimeout(compute,40)}
 function compute(){const[p,w]=T.validate(P);Object.assign(P,p);R=T.instant(P,U);R.boils=R.boils;renderCards();renderWarns(w);drawScene();
-  clearTimeout(sparkTimer);sparkTimer=setTimeout(()=>{drawSparks();drawExplore();drawMeasure();pickRun()},120)}
+  drawVs();clearTimeout(sparkTimer);sparkTimer=setTimeout(()=>{drawSparks();drawStrip();drawMap();drawExplore();drawMeasure();pickRun()},120)}
+// ------------------------------------------------------------ conductance strip, one-vs-four, operating map
+function drawStrip(){const svg=$("strip"),n=40,lo=100,hi=1e5,X=h=>50+420*Math.log(h/lo)/Math.log(hi/lo),Tb=M.const.T_BOIL,pts=[];
+  for(let i=0;i<n;i++){const h=lo*(hi/lo)**(i/(n-1)),o=T.nominalOutputs({...P,h_contact:h},U);pts.push([h,o.melt_fraction,o.T_peak])}
+  const Tmax=Math.max(Tb*1.05,...pts.map(p=>p[2])),Tmin=1500,Y1=f=>150-130*f/100,Y2=t=>150-130*(t-Tmin)/(Tmax-Tmin),w=STATUS.h_window,acc=css("--accent"),ink=css("--ink"),mute=css("--mute"),line=css("--line");
+  let h=`<rect x="50" y="20" width="420" height="130" fill="none" stroke="${line}"/>`;
+  if(w)h+=`<rect x="${X(w[0])}" y="20" width="${X(w[1])-X(w[0])}" height="130" fill="${acc}" opacity=".14"/><text x="${(X(w[0])+X(w[1]))/2}" y="16" text-anchor="middle">window</text>`;
+  h+=`<line x1="50" x2="470" y1="${Y2(Tb)}" y2="${Y2(Tb)}" stroke="${css("--bad")}" stroke-dasharray="4 3"/><text x="472" y="${Y2(Tb)+4}" fill="${css("--bad")}">boils</text>`;
+  h+=`<path d="M${pts.map(p=>X(p[0]).toFixed(1)+","+Y1(p[1]).toFixed(1)).join("L")}" fill="none" stroke="${acc}" stroke-width="2.5"/>`;
+  h+=`<path d="M${pts.map(p=>X(p[0]).toFixed(1)+","+Y2(Math.min(Tmax,p[2])).toFixed(1)).join("L")}" fill="none" stroke="${mute}" stroke-width="1.6"/>`;
+  for(const t of[100,1e3,1e4,1e5])h+=`<text x="${X(t)}" y="164" text-anchor="middle">${t>=1e3?fmt(t/1e3)+"k":t}</text>`;
+  h+=`<text x="46" y="${Y1(100)+4}" text-anchor="end">100 %</text><text x="46" y="${Y1(0)+4}" text-anchor="end">0</text><text x="474" y="${Y2(Tmin)+4}">${Tmin} K</text>`;
+  h+=`<circle cx="${X(P.h_contact)}" cy="${Y1(R.outputs.melt_fraction.value)}" r="5" fill="${ink}"/><text x="${X(P.h_contact)}" y="${Y1(R.outputs.melt_fraction.value)-9}" text-anchor="middle" fill="${ink}">you</text>`;
+  h+=`<line x1="50" x2="70" y1="181" y2="181" stroke="${acc}" stroke-width="2.5"/><text x="74" y="185">melt fraction (left)</text><line x1="200" x2="220" y1="181" y2="181" stroke="${mute}" stroke-width="1.6"/><text x="224" y="185">hottest surface (right)</text><text x="470" y="185" text-anchor="end">conductance (W/m²K)</text>`;
+  svg.innerHTML=h;$("winsrc").textContent=w?`${fmt(w[0])}–${fmt(w[1])} W/m²K, from results/STATUS.md`:"window not available";
+  svg.setAttribute("aria-label",`melt fraction from ${fmt(pts[0][1])} % to ${fmt(pts.at(-1)[1])} % as the conductance rises from 100 to 100000 W/m2K`)}
+function drawVs(){const o=R.outputs,rows=[["gas thrust on the melt",o.F_four.value,o.F_one.value,"mN"],["Lorentz stirring speed",o.u_L.value,o.u_L_one.value,"m/s"]],c4=cmap(ARC,0.55),c1=cmap(INFERNO,0.75);
+  $("vs").replaceChildren(...rows.map(([lab,a,b,u])=>{const m=Math.max(a,b)||1;return el("div",{class:"vs"},el("span",{text:`${lab}, split over the electrodes`}),el("div",{class:"b",style:`width:${Math.max(8,100*a/m)}%;background:${c4}`,text:`${fmt(a)} ${u}`}),
+    el("span",{text:"one arc, same total"}),el("div",{class:"b",style:`width:${Math.max(8,100*b/m)}%;background:${c1}`,text:`${fmt(b)} ${u}`}),el("small",{text:`ratio ${fmt(a/b,2)}`}))}),
+    el("p",{style:"font-size:12px;color:var(--mute);margin:6px 0 0",text:"Thrust: merged-channel estimate with spots on the arc-foot ring and a 3.7 mm merged column (manuscript Sec. III); in units of μ0I²/4π about 0.23 for four merged arcs, 0.30 for four separate arcs and 1.2 for one arc at 4 × 115 A. Stirring: merged-spot estimate; the 3-D runs give 0.63-0.80 of one spot."}))}
+let MAPT=null;
+function drawMap(){if(!hasPlotly()){$("opmap").innerHTML='<div class="notice">The map needs Plotly from cdn.jsdelivr.net, which did not load.</div>';return}
+  clearTimeout(MAPT);MAPT=setTimeout(()=>{const xs=[],ys=[],L=$("maplayer").value,Z=[],melt=[],boil=[],nx=28,ny=24;
+    for(let i=0;i<nx;i++)xs.push(10+190*i/(nx-1));for(let j=0;j<ny;j++)ys.push(0.5*(60/0.5)**(j/(ny-1)));
+    for(const v of ys){const zr=[],mr=[],br=[];for(const c of xs){const o=T.nominalOutputs({...P,I1:c,I2:c,I3:c,I4:c,period:0,volume:v},U);mr.push(o.melt_fraction);br.push(o.T_peak/M.const.T_BOIL);zr.push(L==="melt"?o.melt_fraction:L==="boil"?o.T_peak/M.const.T_BOIL:o.al_loss_wt)}Z.push(zr);melt.push(mr);boil.push(br)}
+    const cs=L==="melt"?CIVIDIS:L==="boil"?INFERNO:"YlOrRd",unit={melt:"%",boil:"T/T_boil",al:"wt.%"}[L],cur=Math.max(P.I1,P.I2,P.I3,P.I4);
+    Plotly.react("opmap",[{type:"heatmap",x:xs,y:ys,z:Z,colorscale:cs,colorbar:{title:{text:unit}},hovertemplate:`%{x:.0f} A per electrode, %{y:.3g} cm³<br>%{z:.3g} ${unit}<extra>click to load</extra>`,zsmooth:"best"},
+      {type:"contour",x:xs,y:ys,z:melt,contours:{start:99.5,end:99.5,size:1,coloring:"none",showlabels:false},line:{color:"#fff",width:2.5},showscale:false,hoverinfo:"skip",name:"melt-through"},
+      {type:"contour",x:xs,y:ys,z:boil,contours:{start:1,end:1,size:1,coloring:"none"},line:{color:"#fff",width:2,dash:"dash"},showscale:false,hoverinfo:"skip",name:"boiling"},
+      {type:"scatter",x:[cur],y:[P.volume],mode:"markers",marker:{size:13,color:"rgba(0,0,0,0)",line:{color:css("--accent"),width:3}},hovertemplate:"your inputs<extra></extra>"}],
+      {...PL(),margin:{l:70,r:20,t:10,b:55},showlegend:false,xaxis:{title:{text:"current per electrode, all four equal (A)"}},yaxis:{title:{text:"button volume (cm³)"},type:"log",tickvals:[0.5,1,2,5,10,20,50],ticktext:["0.5","1","2","5","10","20","50"]}},CFG);
+    const pl=$("opmap");if(!pl.dataset.click){pl.dataset.click=1;pl.on("plotly_click",e=>{const p=e.points[0];if(!p||p.curveNumber!==0)return;for(let k=1;k<=4;k++)P["I"+k]=+p.x.toFixed(0);P.period=0;P.volume=+p.y.toPrecision(3);changed()})}},60)}
+// headline numbers ease to their new values
+const SHOWN={};
+function tweenHead(){const t0=performance.now(),from={...SHOWN};const step=t=>{const k=Math.min(1,(t-t0)/450),e=1-(1-k)**3;
+  for(const k2 of HEAD){const b=document.querySelector(`#headline [data-k="${k2}"] b`);if(!b)continue;const a=from[k2]??R.outputs[k2].value,v=a+(R.outputs[k2].value-a)*e;b.textContent=fmt(v);SHOWN[k2]=v}if(k<1)requestAnimationFrame(step)};requestAnimationFrame(step)}
 // ------------------------------------------------------------ explore
 function exploreInputs(){const o=[];for(const k in M.params)if(!["t_melt","n","rod"].includes(k))o.push([k,`${M.params[k].label} (${UNIT(M.params[k].unit)})`]);o.unshift(["scale","total current, all electrodes scaled (A)"]);
   for(const k in M.unknown)o.push([k,`${M.unknown[k].label} (${UNIT(M.unknown[k].unit)}), unknown`]);return o}
@@ -386,15 +401,15 @@ async function runLive(){const msg=$("livemsg");try{let r=await fetch("api/jobs"
   catch(err){msg.textContent="not run: "+err.message}}
 // ------------------------------------------------------------ presentation tour
 const TOUR=[["Geometry","Four tungsten rods, tilted about 35° and 5 mm above a 3.4 cm³ button on water-cooled copper. Tilt, height and tip radius are assumed from photographs.","iso",["P_anode","melt_fraction"]],
-  ["Arcs","Each arc carries 115 A. The column radius and the pinch pressure at the cathode follow from closed forms; full arc fields are being recomputed.","side",["a_col","p_pinch","u_jet","E_col"]],
+  ["Arcs","Each arc carries 115 A; the plasma core is near 17 000 K. Column radius, cathode pinch pressure and jet speed follow from closed forms; full arc fields are being recomputed.","side",["a_col","p_pinch","u_jet","F_four"]],
   ["Heat to the button","About two thirds of the electrical power lands on the button; the rest is lost. Most of what lands leaves again through the water-cooled hearth.","iso",["P_anode","P_hearth","P_rad","q_peak"]],
-  ["Melt","Whether the button melts through depends on the contact conductance to the hearth, which nobody has measured.","cut",["melt_fraction","skull","T_bulk","T_peak"]],
-  ["Mixing","Surface-tension (Marangoni) flow dominates over the Lorentz force at 115 A per arc; the liquid mixes within seconds.","top",["u_M","u_L","t_mix","al_loss"]],
+  ["Melt","Cut away: the molten pool over a thin solid skull on the copper. Whether the button melts through depends on the contact conductance to the hearth, which nobody has measured.","cut",["melt_fraction","skull","T_bulk","T_peak"]],
+  ["Stirring","Surface-tension (Marangoni) flow and the Lorentz force are comparable at 115 A per arc; the closed form gives a lower bound on the mixing time, the 3-D runs a few seconds. Splitting the current cuts the gas thrust to a fifth.","top",["u_M","u_L","t_mix","F_four"]],
   ["What we do not know yet","Arc efficiency and voltage, the size of the hot spots and the contact conductance set most of the uncertainty. These are the measurements that would sharpen the twin.","iso",["P_anode","melt_fraction","T_peak","al_loss_wt"]]];
 let TI=-1;
 function tour(i){TI=(i+TOUR.length)%TOUR.length;const[h,p,cam,keys]=TOUR[TI];$("tourh").textContent=h;$("tourp").textContent=p;$("tourn").textContent=`${TI+1} / ${TOUR.length}`;HEAD.splice(0,HEAD.length,...keys);renderCards();setCam(cam)}
 function present(on){document.body.classList.toggle("present",on);$("present").setAttribute("aria-pressed",on);if(on){if(document.fullscreenEnabled&&!document.fullscreenElement)document.documentElement.requestFullscreen?.().catch(()=>{});tour(TI<0?0:TI)}
-  else{if(document.fullscreenElement)document.exitFullscreen?.();HEAD.splice(0,HEAD.length,"P_anode","melt_fraction","T_peak","u_M");renderCards();setCam("iso")}setTimeout(()=>hasPlotly()&&Plotly.Plots.resize("scene"),80)}
+  else{if(document.fullscreenElement)document.exitFullscreen?.();HEAD.splice(0,HEAD.length,"P_anode","melt_fraction","T_peak","u_M");renderCards();setCam("iso")}}
 // ------------------------------------------------------------ status, docs, diagnostics, export
 function md(t){const inl=s=>esc(s).replace(/\*\*(.+?)\*\*/g,"<b>$1</b>").replace(/`([^`]+)`/g,"<code>$1</code>").replace(/\[([^\]]+)\]\([^)]*\)/g,"$1");
   const out=[];let tbl=null,ul=null,para=[];const flush=()=>{if(para.length)out.push("<p>"+inl(para.join(" "))+"</p>");para=[];if(tbl){out.push("<table>"+tbl.join("")+"</table>");tbl=null}if(ul){out.push("<ul>"+ul.join("")+"</ul>");ul=null}};
@@ -415,27 +430,29 @@ function rows(){const r=[["kind","name","label","value","low","high","unit","pro
   for(const k in M.outputs){const o=R.outputs[k];r.push(["output",k,M.outputs[k].label,o.value,o.lo,o.hi,M.outputs[k].unit,M.outputs[k].provenance,M.outputs[k].preliminary])}return r}
 // ------------------------------------------------------------ start
 function theme(){const r=document.documentElement,dark=r.dataset.theme?r.dataset.theme==="dark":matchMedia("(prefers-color-scheme: dark)").matches;r.dataset.theme=dark?"light":"dark";
-  try{localStorage.setItem("theme",r.dataset.theme)}catch{}drawDial();drawScene(true);drawExplore();drawRun();if(VIEWRUN)drawRunHist()}
+  try{localStorage.setItem("theme",r.dataset.theme)}catch{}drawDial();drawScene();drawStrip();drawMap();drawExplore();drawRun();if(VIEWRUN)drawRunHist()}
 async function init(){const DIAG=location.hash.includes("diag");
   try{const t=localStorage.getItem("theme");if(t)document.documentElement.dataset.theme=t}catch{}
-  [M,STATUS,LIB]=await Promise.all(["meta","status","library"].map(n=>fetch(`data/${n}.json`).then(r=>{if(!r.ok)throw new Error(n+".json "+r.status);return r.json()})));
-  T.init(M);defaults();readHash();renderStatus();buildInputs();buildCards();
+  let LIBD;[M,STATUS,LIBD]=await Promise.all(["meta","status","library"].map(n=>fetch(`data/${n}.json`).then(r=>{if(!r.ok)throw new Error(n+".json "+r.status);return r.json()})));
+  LIB=LIBD.runs||[];T.init(M);defaults();readHash();renderStatus();buildInputs();buildCards();
   for(const[k,o]of Object.entries(M.outputs))$("ex-y").append(el("option",{value:k,text:`${o.label} (${UNIT(o.unit)})`}));$("ex-y").value="melt_fraction";
   for(const[k,t]of exploreInputs())$("ex-x").append(el("option",{value:k,text:t}));$("ex-x").value="h_contact";
-  LIB.forEach((e,i)=>$("run").append(el("option",{value:i,text:runLabel(e)})));if(!LIB.length){$("rplot").innerHTML='<div class="notice">The 3-D library is being computed.</div>';$("rhist").hidden=true}
+  LIB.forEach((e,i)=>$("run").append(el("option",{value:i,text:runLabel(e)})));$("libnote").textContent=`${LIB.length} of ${LIBD.planned} planned runs have completed; runs that stopped early are not shown.`;if(!LIB.length){$("rplot").innerHTML='<div class="notice">No 3-D run of the library has completed on the current model yet. They are running one at a time and appear here when done.</div>';$("rhist").hidden=true;$("rplay").disabled=true}
   ROWS.cur.querySelector(".t").textContent="Electrode 1 current";changed();compute();
-  if(!hasPlotly()){const n='<div class="notice">The 3-D view needs Plotly from cdn.jsdelivr.net, which did not load (offline or blocked). All numbers on this page still work.</div>';$("scene").innerHTML=n;$("rplot").innerHTML=n}
+  if(!hasPlotly())$("rplot").innerHTML='<div class="notice">Plots need Plotly from cdn.jsdelivr.net, which did not load (offline or blocked). All numbers on this page still work.</div>';
+  setTimeout(()=>{if(!window.Hero)$("scene").innerHTML='<div class="notice">The 3-D view needs three.js from cdn.jsdelivr.net and WebGL, which did not load here. All numbers on this page still work.</div>'},6000);
   document.querySelectorAll("#camctl [data-cam]").forEach(b=>b.addEventListener("click",()=>setCam(b.dataset.cam)));setCam("iso");
   $("play").addEventListener("click",togglePlay);$("present").addEventListener("click",()=>present(!document.body.classList.contains("present")));$("theme").addEventListener("click",theme);
   $("share").addEventListener("click",e=>{navigator.clipboard?.writeText(location.href).then(()=>{e.target.textContent="Link copied";setTimeout(()=>e.target.textContent="Share",1500)},()=>prompt("Copy this link",location.href))});
-  $("png").addEventListener("click",()=>hasPlotly()&&Plotly.downloadImage("scene",{format:"png",filename:"alloybot_furnace",width:1600,height:1000}));
+  $("png").addEventListener("click",()=>{if(window.Hero){const a=el("a",{href:Hero.png(),download:"alloybot_furnace.png"});document.body.append(a);a.click();a.remove()}});
   $("rpng").addEventListener("click",()=>hasPlotly()&&Plotly.downloadImage("rplot",{format:"png",filename:"alloybot_3d_run",width:1400,height:900}));
   $("expng").addEventListener("click",()=>hasPlotly()&&Plotly.downloadImage("explot",{format:"png",filename:"alloybot_explore",width:1400,height:900}));
   $("csv").addEventListener("click",()=>download("alloybot_twin.csv",rows().map(r=>r.map(v=>/[",\n]/.test(String(v))?`"${String(v).replace(/"/g,'""')}"`:v).join(",")).join("\n"),"text/csv"));
   $("json").addEventListener("click",()=>download("alloybot_twin.json",JSON.stringify({link:location.href,inputs:P,unknown:U,outputs:Object.fromEntries(Object.entries(R.outputs).map(([k,o])=>[k,{...o,unit:M.outputs[k].unit,provenance:M.outputs[k].provenance,preliminary:M.outputs[k].preliminary}])),built:STATUS.built,commit:STATUS.commit},null,1),"application/json"));
   $("pin").addEventListener("click",()=>{PIN={outputs:Object.fromEntries(Object.entries(R.outputs).map(([k,o])=>[k,o.value]))};$("unpin").hidden=false;$("pininfo").hidden=false;$("pininfo").textContent="pinned: cards show the change";renderCards()});
   $("unpin").addEventListener("click",()=>{PIN=null;$("unpin").hidden=true;$("pininfo").hidden=true;renderCards()});
-  for(const id of["ex-y","ex-x"])$(id).addEventListener("change",drawExplore);
+  for(const id of["ex-y","ex-x"])$(id).addEventListener("change",drawExplore);$("maplayer").addEventListener("change",drawMap);
+  $("mappng").addEventListener("click",()=>hasPlotly()&&Plotly.downloadImage("opmap",{format:"png",filename:"alloybot_operating_map",width:1400,height:900}));
   $("run").addEventListener("change",()=>{AUTO=false;showRun();pickRun()});for(const id of["view","field"])$(id).addEventListener("change",drawRun);
   $("rtime").addEventListener("input",()=>{RFI=+$("rtime").value;drawRun()});
   $("rplay").addEventListener("click",()=>{if(RPLAY){clearInterval(RPLAY);RPLAY=null;$("rplay").textContent="▶ Play";return}if(!VIEWRUN)return;$("rplay").textContent="❚❚ Pause";
@@ -447,6 +464,130 @@ async function init(){const DIAG=location.hash.includes("diag");
   if(LIB.length)pickRun();detectServer();if(DIAG)$("diag").hidden=false;selfCheck(DIAG).catch(()=>{})}
 const start=()=>init().catch(e=>{document.querySelector("main").prepend(el("div",{class:"card pad",text:"The page data did not load: "+e.message}))});
 if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",start);else start();
+</script>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
+<script type="module">
+// Hero scene: hearth, button, tungsten rods with collets, glowing arcs; z up, millimetres. Driven by Hero.update(state).
+import * as THREE from "three";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
+import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
+import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
+import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
+const host = document.getElementById("scene"), wrap = document.getElementById("stage");
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2)); renderer.outputColorSpace = THREE.SRGBColorSpace; renderer.toneMapping = THREE.ACESFilmicToneMapping;
+host.replaceChildren(renderer.domElement);
+const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(32, 1, 0.5, 2000);
+camera.up.set(0, 0, 1);
+const controls = new OrbitControls(camera, renderer.domElement); controls.enableDamping = true; controls.dampingFactor = 0.08; controls.minDistance = 25; controls.maxDistance = 260;
+scene.add(new THREE.HemisphereLight(0xdfe8ff, 0x3a2a20, 0.9));
+const sun = new THREE.DirectionalLight(0xffffff, 1.6); sun.position.set(-40, -60, 90); scene.add(sun);
+const glow = new THREE.PointLight(0x9fb8ff, 0, 0, 1.4); scene.add(glow);
+const composer = new EffectComposer(renderer); composer.addPass(new RenderPass(scene, camera));
+const bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.55, 0.35, 0.9); composer.addPass(bloom); composer.addPass(new OutputPass());
+const root = new THREE.Group(); scene.add(root);
+const mats = {
+  copper: new THREE.MeshStandardMaterial({ color: 0xb87333, metalness: 0.85, roughness: 0.32 }),
+  water: new THREE.MeshStandardMaterial({ color: 0x2f7fd0, metalness: 0.2, roughness: 0.4, transparent: true, opacity: 0.85 }),
+  tungsten: new THREE.MeshStandardMaterial({ color: 0xa9adb3, metalness: 0.95, roughness: 0.28 }),
+  collet: new THREE.MeshStandardMaterial({ color: 0xc9a227, metalness: 0.9, roughness: 0.35 }),
+  ceramic: new THREE.MeshStandardMaterial({ color: 0xe8e1d4, metalness: 0.0, roughness: 0.8 }),
+  skull: new THREE.MeshStandardMaterial({ color: 0x7d8590, metalness: 0.6, roughness: 0.55, side: THREE.DoubleSide }),
+};
+const up = new THREE.Vector3(0, 1, 0);
+function between(geo, a, b, mat) { // a cylinder-like geometry along +y placed from a to b
+  const m = new THREE.Mesh(geo, mat), d = new THREE.Vector3().subVectors(b, a);
+  m.position.copy(a).addScaledVector(d, 0.5); m.quaternion.setFromUnitVectors(up, d.clone().normalize()); return m; }
+function plasma(t) { // temperature 0..1 -> colour: violet, blue, cyan-white, white (brightness rises with T)
+  const s = [[0, [0.23, 0.12, 0.62]], [0.4, [0.3, 0.45, 1.0]], [0.75, [0.72, 0.88, 1.0]], [1, [1, 1, 1]]];
+  let i = 1; while (i < s.length - 1 && s[i][0] < t) i++; const [a, c0] = s[i - 1], [b, c1] = s[i], f = Math.min(1, Math.max(0, (t - a) / (b - a)));
+  return c0.map((v, k) => v + f * (c1[k] - v)); }
+function arcMesh(tip, foot, r0, r1, t0, t1, opacity) { // frustum with colour along the axis, additive
+  const n = 32, m = 12, pos = [], col = [], idx = [], ax = new THREE.Vector3().subVectors(foot, tip), L = ax.length(); ax.normalize();
+  const e1 = new THREE.Vector3(0, 0, 1).cross(ax).normalize(); if (e1.lengthSq() < 1e-6) e1.set(1, 0, 0); const e2 = ax.clone().cross(e1);
+  for (let j = 0; j <= m; j++) { const f = j / m, r = r0 + (r1 - r0) * Math.pow(f, 0.7), c = tip.clone().addScaledVector(ax, f * L), [R, G, B] = plasma(t0 + (t1 - t0) * f);
+    for (let k = 0; k <= n; k++) { const a = 2 * Math.PI * k / n, p = c.clone().addScaledVector(e1, r * Math.cos(a)).addScaledVector(e2, r * Math.sin(a)); pos.push(p.x, p.y, p.z); col.push(R, G, B); } }
+  for (let j = 0; j < m; j++) for (let k = 0; k < n; k++) { const a = j * (n + 1) + k, b = a + n + 1; idx.push(a, b, a + 1, b, b + 1, a + 1); }
+  const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute("color", new THREE.Float32BufferAttribute(col, 3)); g.setIndex(idx);
+  return new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide })); }
+let spotTex = null;
+function footprintTexture() { if (spotTex) return spotTex; const c = document.createElement("canvas"); c.width = c.height = 128; const g = c.getContext("2d"), gr = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+  gr.addColorStop(0, "rgba(255,255,240,1)"); gr.addColorStop(0.35, "rgba(255,214,120,.75)"); gr.addColorStop(1, "rgba(255,140,40,0)"); g.fillStyle = gr; g.fillRect(0, 0, 128, 128);
+  return spotTex = new THREE.CanvasTexture(c); }
+function revolve(prof, phi0, phi1, colourAt, nphi = 72) { // surface of revolution of (r, z) points, coloured per vertex
+  const pos = [], col = [], idx = [], np = prof.length;
+  for (let j = 0; j < np; j++) for (let i = 0; i <= nphi; i++) { const f = phi0 + (phi1 - phi0) * i / nphi, [r, z] = prof[j], x = r * Math.cos(f), y = r * Math.sin(f); pos.push(x, y, z); col.push(...colourAt(x, y, z)); }
+  for (let j = 0; j < np - 1; j++) for (let i = 0; i < nphi; i++) { const a = j * (nphi + 1) + i, b = a + nphi + 1; idx.push(a, a + 1, b, b, a + 1, b + 1); }
+  const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute("color", new THREE.Float32BufferAttribute(col, 3)); g.setIndex(idx); g.computeVertexNormals(); return g; }
+function capMesh(poly, plane, mat) { // polygon in (r, z) on the cut plane: "x" is phi = 0 (y = 0, x = r), "y" is phi = 3 pi / 2 (x = 0, y = -r)
+  if (poly.length < 3) return null; const tri = THREE.ShapeUtils.triangulateShape(poly.map(([r, z]) => new THREE.Vector2(r, z)), []), pos = [];
+  for (const t of tri) for (const k of t) { const [r, z] = poly[k]; plane === "x" ? pos.push(r, 0, z) : pos.push(0, -r, z); }
+  const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); g.computeVertexNormals(); return new THREE.Mesh(g, mat); }
+function clip(poly, zc, below) { // Sutherland-Hodgman against z = zc
+  const out = [], inside = p => below ? p[1] <= zc : p[1] >= zc;
+  for (let i = 0; i < poly.length; i++) { const a = poly[i], b = poly[(i + 1) % poly.length];
+    if (inside(a)) out.push(a); if (inside(a) !== inside(b)) { const f = (zc - a[1]) / (b[1] - a[1]); out.push([a[0] + f * (b[0] - a[0]), zc]); } } return out; }
+let S = null, cut = false, labels = [], dirty = true, lastFrame = 0, fps = 60;
+const CAMS = { iso: [1.0, -1.25, 0.8], top: [0.001, -0.001, 1.6], side: [0, -1.6, 0.18], cut: [0.55, -1.25, 0.5] };
+let target = null;
+function build() {
+  root.clear(); labels = []; if (!S) return;
+  const { Rb, Hb, prof, skull, Tb, dT, Tm, Tmax, I, tilt, gap, rt, rod, sq, acol, Tjet, Tcol, feet, temp } = S;
+  // hearth: copper block with the water channel (ring) and inlet pipes
+  const RH = Rb * 1.5, hz = 6;
+  const hearth = new THREE.Mesh(new THREE.CylinderGeometry(RH, RH, hz, 72, 1, false, cut ? Math.PI / 2 : 0, cut ? 1.5 * Math.PI : 2 * Math.PI), mats.copper);
+  hearth.rotation.x = Math.PI / 2; hearth.position.z = -hz / 2; root.add(hearth);
+  const chan = new THREE.Mesh(new THREE.TorusGeometry(RH * 0.62, 1.1, 14, 72), mats.water); chan.position.z = -hz * 0.55; root.add(chan);
+  for (const s of [-1, 1]) root.add(between(new THREE.CylinderGeometry(1.2, 1.2, RH * 0.9, 18), new THREE.Vector3(s * RH * 0.62, 0, -hz * 0.55), new THREE.Vector3(s * (RH * 1.15), 0, -hz * 0.55), mats.water));
+  if (cut) for (const plane of ["x", "y"]) { const m = capMesh([[0, -hz], [RH, -hz], [RH, 0], [0, 0]], plane, mats.copper); m.material = mats.copper.clone(); m.material.side = THREE.DoubleSide; root.add(m); }
+  // button
+  const shade = (x, y, z) => { const T = temp(x, y, z), c = new THREE.Color().setStyle(S.pal(Math.min(1, Math.max(0, (T - 300) / (Tmax - 300))))); return [c.r, c.g, c.b]; };
+  const btn = new THREE.Mesh(revolve(prof, 0, cut ? 1.5 * Math.PI : 2 * Math.PI, shade), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.45, metalness: 0.15, emissive: 0x000000, side: THREE.DoubleSide }));
+  btn.material.onBeforeCompile = sh => { sh.fragmentShader = sh.fragmentShader.replace("#include <emissivemap_fragment>", "#include <emissivemap_fragment>\ntotalEmissiveRadiance += vColor.rgb * 0.3;"); };
+  root.add(btn);
+  if (cut) { const poly = [[0, 0], ...prof.slice().reverse().map(([r, z]) => [r, z])], liq = clip(poly, skull, false), sol = clip(poly, skull, true);
+    const hot = new THREE.Color().setStyle(S.pal(Math.min(1, (Tb - 300) / (Tmax - 300))));
+    for (const plane of ["x", "y"]) { if (skull > 0.02) { const m = capMesh(sol, plane, mats.skull); m && root.add(m); }
+      const m = capMesh(liq, plane, new THREE.MeshBasicMaterial({ color: hot, side: THREE.DoubleSide })); m && root.add(m); }
+    if (skull > 0.02) labels.push({ p: new THREE.Vector3(Rb * 0.45, 0, skull / 2), text: `skull ${S.fmt(skull)} mm` });
+    labels.push({ p: new THREE.Vector3(Rb * 0.3, 0, Math.min(Hb * 0.75, skull + (Hb - skull) / 2)), text: `liquid ${S.fmt(Tb)} K` }); }
+  // electrodes: tapered tip, rod, collet, ceramic cup
+  const imax = Math.max(...I, 1e-9);
+  I.forEach((c, k) => { const a = (45 + 90 * k) * Math.PI / 180, ax = new THREE.Vector3(Math.sin(tilt) * Math.cos(a), Math.sin(tilt) * Math.sin(a), Math.cos(tilt));
+    const tip = new THREE.Vector3(rt * Math.cos(a), rt * Math.sin(a), Hb + gap), along = d => tip.clone().addScaledVector(ax, d), rr = rod / 2, cone = rr / Math.tan(Math.PI / 6);
+    root.add(between(new THREE.CylinderGeometry(rr, 0.12, cone, 28), along(0), along(cone), mats.tungsten));
+    root.add(between(new THREE.CylinderGeometry(rr, rr, 14, 28), along(cone), along(cone + 14), mats.tungsten));
+    root.add(between(new THREE.CylinderGeometry(rr * 1.9, rr * 1.6, 5, 28), along(cone + 9), along(cone + 14), mats.collet));
+    root.add(between(new THREE.CylinderGeometry(rr * 1.9, rr * 1.75, 3, 28), along(cone + 14), along(cone + 17), mats.ceramic));
+    if (c > 0) { const foot = new THREE.Vector3(feet[k][0], feet[k][1], S.zAt(Math.hypot(feet[k][0], feet[k][1]))), w = Math.sqrt(c / imax), r1 = Math.max(0.4, acol * w);
+      const tt = x => Math.min(1, Math.max(0, (x - 8000) / 14000)), op = 0.12 + 0.22 * w;
+      root.add(arcMesh(along(0), foot, 0.5, r1, tt(Tjet), tt(Tcol * 0.85), op));
+      root.add(arcMesh(along(0), foot, 0.22, r1 * 0.38, Math.min(1, tt(Tjet) + 0.25), tt(Tcol), Math.min(1, op + 0.35)));
+      const fp = new THREE.Mesh(new THREE.CircleGeometry(2.2 * sq * Math.sqrt(w), 48), new THREE.MeshBasicMaterial({ map: footprintTexture(), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, opacity: 0.55 + 0.45 * w }));
+      fp.position.copy(foot).add(new THREE.Vector3(0, 0, 0.06)); root.add(fp);
+      labels.push({ p: along(0).lerp(foot, 0.45), text: `${S.fmt(c)} A`, arc: true }); } });
+  glow.position.set(0, 0, Hb + gap * 0.5); glow.intensity = 25 * Math.sqrt(I.reduce((a, b) => a + b, 0) / 460);
+  syncLabels(); dirty = true; }
+const lab = document.getElementById("labels"), bar = document.getElementById("scalebar");
+function syncLabels() { lab.replaceChildren(...labels.map(l => { const d = document.createElement("span"); d.className = "lbl" + (l.arc ? " arc" : ""); d.textContent = l.text; l.el = d; return d; })); }
+function placeLabels() { const w = host.clientWidth, h = host.clientHeight;
+  for (const l of labels) { const v = l.p.clone().project(camera); l.el.style.transform = `translate(${((v.x + 1) / 2 * w).toFixed(0)}px,${((1 - v.y) / 2 * h).toFixed(0)}px) translate(-50%,-50%)`; l.el.style.opacity = v.z < 1 ? 1 : 0; }
+  if (S) { const c = new THREE.Vector3(0, 0, S.Hb * 0.4), a = c.clone().project(camera), r = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 0), b = c.clone().addScaledVector(r, 5).project(camera);
+    bar.style.width = (Math.hypot((b.x - a.x) * w / 2, (b.y - a.y) * h / 2)).toFixed(1) + "px"; } }
+function resize() { const w = host.clientWidth, h = host.clientHeight; if (!w || !h) return; renderer.setSize(w, h, false); composer.setSize(w, h); camera.aspect = w / h; camera.updateProjectionMatrix(); dirty = true; }
+new ResizeObserver(resize).observe(host);
+function frame(t) { requestAnimationFrame(frame);
+  if (target) { const k = Math.min(1, (t - target.t0) / 650), e = 1 - (1 - k) ** 3; camera.position.lerpVectors(target.from, target.to, e); if (k >= 1) target = null; dirty = true; }
+  if (controls.update()) dirty = true;
+  if (!dirty) return; dirty = false; composer.render(); placeLabels(); if (lastFrame) fps = 0.9 * fps + 0.1 * 1000 / Math.max(1, t - lastFrame); lastFrame = t; }
+function camTo(name, instant) { if (!S) return; const d = 6.2 * Math.max(S.Rb * 1.5, S.rt + 12), [x, y, z] = CAMS[name] || CAMS.iso, to = new THREE.Vector3(x, y, z).normalize().multiplyScalar(d).add(new THREE.Vector3(0, 0, S.Hb + 4));
+  controls.target.set(0, 0, S.Hb + (name === "top" ? 0 : 4)); const c = cut; cut = name === "cut"; if (c !== cut) build();
+  if (instant) { camera.position.copy(to); dirty = true; } else target = { from: camera.position.clone(), to, t0: performance.now() }; }
+window.Hero = { update(s) { const first = !S; S = s; build(); if (first) camTo("iso", true); }, cam: camTo, png: () => { composer.render(); return renderer.domElement.toDataURL("image/png"); },
+  setTheme(bg) { scene.background = new THREE.Color(bg); dirty = true; }, fps: () => fps, render: () => { dirty = true; } };
+requestAnimationFrame(frame); resize();
+window.dispatchEvent(new Event("hero-ready"));
 </script>
 </body>
 </html>
