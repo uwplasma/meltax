@@ -51,11 +51,13 @@ def jet_speed(current, radius_cathode, rho, j_max=None):
 
 
 def merged_ring_thrust(current, n, ring_radius, radius_cathode, radius_merged):
-    """Axial self-field force of n channels of current/n each, starting at radius_cathode on a ring of radius
-    ring_radius and merging into one column of radius radius_merged:
-    mu0 I^2 / (4 pi) [ln(a_m / R_r) - 1/4 + (ln(R_r / a_c) + 1/4) / n] (Sec. III B; n = 1, R_r = a_c gives jet_thrust
-    up to the uniform-channel constant)."""
-    return MU0 * current**2 / (4 * np.pi) * (np.log(radius_merged / ring_radius) - 0.25 + (np.log(ring_radius / radius_cathode) + 0.25) / n)
+    """Axial self-field force of n channels of current/n each, from cathode radius a_c on a ring of radius R_r, merging
+    into one column of radius a_m (manuscript Eq. 31): from the magnetic energy per unit length, with
+    prod_{j != i} d_ij = n R_r^(n-1) for n currents on a ring,
+    mu0 I^2 / (4 pi) [(ln(R_r / a_c) + 1/4) / n + ln(a_m / R_r) - 1/4 - ln(n) / n].
+    n = 1 gives jet_thrust, mu0 I^2 / (4 pi) ln(a_m / a_c)."""
+    return MU0 * current**2 / (4 * np.pi) * ((np.log(ring_radius / radius_cathode) + 0.25) / n + np.log(radius_merged / ring_radius)
+                                             - 0.25 - np.log(n) / n)
 
 
 def jet_thrust(current, radius_cathode, radius_column):

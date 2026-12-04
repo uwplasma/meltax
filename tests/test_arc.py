@@ -198,3 +198,10 @@ def test_enthalpy_is_the_integral_of_the_specific_heat_including_ionisation(name
     assert np.allclose(dhdt[5:-5], np.asarray(pr["cp"])[5:-5], rtol=0.01)
     h15 = float(gas(jnp.asarray(15000.0))["h"])  # ionisation energy carried: Saha estimate 31 MJ/kg plus excitation
     assert 30e6 < h15 < 38e6
+
+
+def test_merged_ring_thrust_reduces_to_one_channel_and_splitting_lowers_it():
+    from alloybot.theory import jet_thrust, merged_ring_thrust
+    assert merged_ring_thrust(460.0, 1, 1e-3, 1e-3, 5e-3) == pytest.approx(jet_thrust(460.0, 1e-3, 5e-3), rel=1e-12)
+    a_c = lambda i: np.sqrt(i / (np.pi * 1.2e8))  # equivalent radius of the tip-plane current
+    assert merged_ring_thrust(460.0, 4, 2.5e-3, a_c(115.0), 5e-3) < merged_ring_thrust(460.0, 1, a_c(460.0), a_c(460.0), 5e-3)
