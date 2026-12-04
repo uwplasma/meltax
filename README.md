@@ -76,8 +76,8 @@ flowchart LR
 | Gas properties | transport within 10 % of Murphy and Arundell to 15 kK; enthalpy is the integral of cp (test) | above 20 kK (no Ar2+) | density, enthalpy and cp not checked against a published table |
 | Arc model | field closure and pinch tested against exact results; coarse check of the fixes below | all benchmark and furnace numbers: being recomputed | far field not steady in 4-8 ms pseudo-time on the old runs; local time stepping just added |
 | Pool model | Stefan, thermocapillary slot flow (order 2.2), tin melting, energy conservation | furnace runs (driven by superseded arc maps) | spot-weld depth 1.9-3.5 times too shallow; furnace surface speeds not grid converged |
-| Closed forms | Marangoni speed and one-arc Lorentz speed against the 3-D runs | four-spot Lorentz estimate (being revised) | skull estimate low by a factor 2.6-3.8 for the 3.4 cm^3 button |
-| Furnace predictions | none yet | 3.4 cm^3 melt fraction, 25 cm^3 partial melt | effect of stepping the currents on mixing; peak surface temperature above boiling |
+| Closed forms | Marangoni speed (limit 0.48-0.52 m/s against 0.48 m/s) and one-arc Lorentz speed against the 3-D runs | four-spot Lorentz estimate (being revised) | skull estimate low by a factor 2.6-3.8 for the 3.4 cm^3 button |
+| Furnace predictions | none yet | 3.4 cm^3 melt fraction, 25 cm^3 partial melt | effect of stepping the currents on mixing; 3-D peak surface temperature (above boiling before the new evaporation law) |
 
 ## Results so far
 
@@ -118,9 +118,10 @@ The weld depth failure is not explained; the weld time and heat radius are assum
 
 ![Marangoni surface speed against top-cell thickness](docs/media/readme_marangoni_topcell.png)
 
-The surface speed under one 230 A arc converges at first order in the top-cell thickness to 0.49 +- 0.01 m/s, against
-the closed form u_M = 0.48 m/s; within 5 % needs a 10 um top cell
-([results/pool/scaling_report.md](results/pool/scaling_report.md), [README](results/pool/README.md)).
+Under one 230 A arc the surface speed at the top-cell centre rises toward the closed form u_M = 0.48 m/s as the top
+cell is refined, and the speed extrapolated to the face falls toward it; the limit is 0.48-0.52 m/s. Within 5 % at the
+cell centre needs a 10 um top cell
+([results/pool/scaling_report.md](results/pool/scaling_report.md), [HANDOFF](results/pool/HANDOFF.md), topres_*_n32.json).
 
 - Lorentz speed, one arc, 140-460 A, current radius 1.5-3.5 mm: peak speed 0.64-0.70 of
   u_L = I/(2 pi a) sqrt(mu0/rho), grid change under 5 % ([scaling_report.md](results/pool/scaling_report.md)).
@@ -143,9 +144,10 @@ landed) is not yet the corrected one ([results/pool/furnace.md](results/pool/fur
 
 ![Contact-conductance window from the sessile-drop heat balance](docs/media/readme_contact_window.png)
 
-The 1-D sessile-drop balance at a 150 deg contact angle and a 1 mm argon film. The 3.4 cm^3 button neither boils nor
-loses more than the measured Al budget, and still melts fully, only for h of about 6e3-7.5e3 W/(m^2 K) (shaded). In
-that window the 25 cm^3 button melts 0-13 % in 1-D
+The 1-D sessile-drop balance at a 150 deg contact angle and a 1 mm argon film, with Stefan-flow evaporation through
+the film. The 3.4 cm^3 button loses no more than the measured Al budget and still melts fully only for h of about
+6e3-7.5e3 W/(m^2 K) (shaded); there its Al loss is 0.02-0.09 wt.% per 2 min cycle. The 25 cm^3 button is 5-6 %
+molten at h = 3e3 W/(m^2 K) and not molten at 1e4
 ([results/pool/heat_balance.md](results/pool/heat_balance.md), [HANDOFF](results/pool/HANDOFF.md)). The landed
 powers 3.9 and 6.3 kW bound the calorimetric GTA range; 4.7 kW came from the superseded arc maps.
 
@@ -164,13 +166,16 @@ powers 3.9 and 6.3 kW bound the calorimetric GTA range; 4.7 kW came from the sup
   less than 0.005. Its effect on mixing is unresolved: the differences between periods are no larger than those from
   the time-step check ([furnace.md](results/pool/furnace.md), [HANDOFF](results/pool/HANDOFF.md)).
   <!-- PENDING: mixing times with the new mixing metric, results/pool/furnace.md --> Mixing times are being recomputed with a new metric.
-- No contact conductance in the admissible window melts the 25 cm^3 button fully; a full melt needs
-  h <= 1.2e3 W/(m^2 K), where the 3.4 cm^3 button boils ([HANDOFF](results/pool/HANDOFF.md)). This matches the
-  published statement that 25 cm^3 is the practical limit only if that means one pass does not melt it.
+- No contact conductance in the admissible window melts the 25 cm^3 button fully. In the 1-D balance a full melt
+  needs h of about 1e3 W/(m^2 K), where the 3.4 cm^3 button loses more Al than measured
+  ([heat_balance.md](results/pool/heat_balance.md)). This matches the published statement that 25 cm^3 is the
+  practical limit only if that means one pass does not melt it.
 - The furnace surface speeds are not grid converged: the top cell of those runs is 4-16 times thicker than the
   10 um needed for 5 % ([README](results/pool/README.md)).
-- Reverse-mode gradients of melt fraction agree with central differences for contact conductance and d gamma/dT
-  but disagree by 30-50 % for heat fraction and current ([HANDOFF](results/pool/HANDOFF.md)).
+- Gradients: below boiling, reverse mode, forward mode and central differences agree to 1e-9. Where the surface
+  pins at the boiling point the derivative is not defined; there the heat-fraction derivatives differ from central
+  differences by 4.6 % (melt fraction) and 12 % (enthalpy), while the contact-conductance ones agree to 1e-4
+  ([HANDOFF](results/pool/HANDOFF.md)).
 
 ## What to measure next
 
