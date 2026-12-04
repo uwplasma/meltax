@@ -18,6 +18,7 @@ Presentation movie: being produced.
   version runs today (see [Quick start](#quick-start)).
 - Manuscript: [preprint/alloybot_arc_mhd_preprint.pdf](preprint/alloybot_arc_mhd_preprint.pdf), source in
   [preprint/](preprint/). Its result sections are stubs marked TODO until the reruns land.
+- Handoff for anyone continuing the work: [handoff/README.md](handoff/README.md).
 
 ## The device
 
