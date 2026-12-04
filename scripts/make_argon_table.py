@@ -5,13 +5,13 @@ species e-, Ar, Ar+ with the RRHO thermodynamic database, run through its `mppeq
 Net emission coefficient: the total radiative loss of Cram (J. Phys. D 18, 401, 1985), Fig. 1(a), computed for the
 axis of an isothermal cylinder of 1 mm radius at 1 atm, read from the figure (about 0.1 in log10). Menart and Malik
 (J. Phys. D 35, 867, 2002), Fig. 2, give the same within that accuracy for a 1 mm path. A second file, suffix
-_evans_tankin, holds the measurement of Evans and Tankin (Phys. Fluids 10, 1137, 1967), curve A of the same figure,
-which Hsu, Etemadi and Pfender (1983) used. Below 10 kK, where neither curve is drawn, both follow an optically
+_evans_tankin, holds the measurement of Evans and Tankin (Phys. Fluids 10, 1137, 1967), curve A of the same figure;
+Hsu, Etemadi and Pfender (1983) cite Evans and Tankin without naming the curve. Below 10 kK, where neither curve is drawn, both follow an optically
 thin sum over the NIST lines of Ar I and Ar II with a non-ground lower level plus the Kramers-Unsold continuum,
 scaled to join at 10 kK; that sum is also saved as nec_lines.
 
 Usage: python make_argon_table.py MPPEQUIL NIST_ArI.tsv NIST_ArII.tsv SPECIES_XML OUT.npz [pressure_Pa]
-Second ionisation is not included, so values above about 20 kK at 1 atm are approximate.
+Second ionisation is not included (Mutation++ has no Ar2+ data): use below 20 kK (results/arc/properties.md).
 """
 import csv, re, subprocess, sys
 import numpy as np

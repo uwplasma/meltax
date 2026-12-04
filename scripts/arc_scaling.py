@@ -52,10 +52,10 @@ def main():
         w(f"| {f.stem} | {I:.0f} | {pc:.0f} | {s['p_tip']:.0f} | {s['p_tip'] / pc:.2f} | {np.sqrt(2 * pc / rho):.0f} | "
           f"{np.sqrt(2 * s['p_tip'] / rho):.0f} | {s['u_max']:.0f} | {1e3 * thrust:.2f} | {flux} | {e_col:.0f} | {e['e_field_mid']:.0f} | "
           f"{1e3 * r_col:.2f} | {1e3 * e['radius_10kK_mid']:.2f} |")
-    pairs = sorted(RES.glob("pair*_*um_current*.json"))
+    pairs = sorted(RES.glob("pair*_*um_*.json"))
     if pairs:
         w("\n## (e) Two parallel arcs: centroid displacement tip to anode, toward the other arc (mm)\n")
-        w("| spacing d (mm) | current (A) | displacement (mm) | displacement x d (mm^2) | lateral Lorentz force (mN) |\n|---|---|---|---|---|")
+        w("| run | spacing d (mm) | current (A) | 10 kK radius at mid-gap (mm) | merged (2 r10 > d) | displacement (mm) | displacement x d (mm^2) | lateral Lorentz force (mN) |\n|---|---|---|---|---|---|---|---|")
         data = []
         for f in pairs:
             s, e = rows(f.stem)
@@ -63,7 +63,8 @@ def main():
             inward = -np.sign(s["config"]["tips"][0][0]) * e[0]["displacement"][0] * 1e3  # toward the other arc, electrode 0
             force = -np.sign(s["config"]["tips"][0][0]) * e[0]["lorentz_lateral"][0] * 1e3
             data.append((d, e[0]["current"], inward))
-            w(f"| {d:.0f} | {e[0]['current']:.0f} | {inward:.3f} | {inward * d:.2f} | {force:.3f} |")
+            r10 = e[0]["radius_10kK_mid"] * 1e3
+            w(f"| {f.stem} | {d:.0f} | {e[0]['current']:.0f} | {r10:.2f} | {'yes' if 2 * r10 > d else 'no'} | {inward:.3f} | {inward * d:.2f} | {force:.3f} |")
         data = np.array(data)
         ok = data[:, 2] > 0
         if ok.sum() >= 4:
