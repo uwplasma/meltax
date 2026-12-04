@@ -39,6 +39,19 @@ FIG12 = {  # (height above the anode in mm, source): {isotherm kK: radius mm}
 FIG12_AXIS = {"computed": {19: 2.2, 17: 3.8, 15: 8.4}, "measured": {21: 1.0, 19: 2.2, 17: 2.9, 15: 7.4}}  # kK: mm below the tip
 HADDAD_AXIS = {22: 0.84, 21: 1.20, 20: 1.47, 19: 1.83, 18: 2.30, 17: 2.94, 16: 3.58, 15: 4.16}  # kK: mm below the tip (measured)
 HADDAD_MID = {17: 0.48, 16: 0.73, 15: 0.99, 14: 1.38, 13: 1.84, 12: 2.42, 11: 2.96, 10: 3.45}  # kK: radius mm, 2.5 mm below the tip
+# Anode measurements. Tsai and Eagar, "Changes of weld pool shape by variations in the distribution of heat source in
+# arc welding", Modeling of Casting and Welding Processes II (AIME, 1984) p. 317, Fig. 3 (p. 320): Gaussian parameter
+# sigma (mm) of the heat flux on a water-cooled copper anode, argon, 75 deg tip, against arc length (mm); markers read
+# from a 200 dpi image, +-0.05 mm. (Their journal paper, Metall. Trans. B 16, 841, 1985, was not available.)
+TSAI_SIGMA = {100: {1.87: 1.66, 2.57: 1.89, 3.50: 2.07, 4.46: 2.21, 5.20: 2.44, 6.13: 2.54, 6.96: 2.86, 7.85: 3.01, 8.74: 3.22},
+              190: {1.83: 2.26, 3.43: 2.47, 5.13: 2.91, 6.91: 3.17, 8.69: 3.38},
+              280: {1.78: 2.52, 3.31: 2.84, 5.09: 3.03, 6.81: 3.56, 8.59: 3.63}}
+# Lin and Eagar, "Influence of arc pressure on weld pool geometry", Welding J. (June 1985) 163-s, Fig. 5 (p. 165-s): arc
+# pressure on the anode, data of their Ref. 2 (unpublished, Osaka Transformer Co., 1980): DCEN, 4.0 mm thoriated W, 90 deg,
+# argon, 5 mm; mm of water against radius (mm), read from a 300 dpi image, +-1 mmAq. (Their Metall. Trans. B 17, 601, 1986
+# paper on arc pressure was not available.)
+LIN_PRESSURE = {300: [147.8, 125.8, 77.0, 39.7, 21.9, 13.6, 7.8, 4.7], 200: [94.4, 73.1, 40.6, 18.6, 7.8, 5.3, 3.3, 2.2],
+                100: [18.1, 14.4, 6.4, 2.2]}  # at r = 0, 1, 2, ... mm
 LOWKE = dict(t_max=24000, t_cathode_max=3800, volts=12.7, u_max=440)  # computed; measured tip 3700 K (thoriated), Haidar and Farmer
 
 
@@ -175,9 +188,38 @@ def main(out):
             w(f"| {f.stem} | " + " | ".join(f"{x:.4g}" for x in v) + " |")
 
 
+def gaussian_sigma(maps):
+    """sigma (mm) of the Gaussian with the same total as the anode heat flux, fitted by least squares (Tsai and Eagar)."""
+    q = maps["anode_q_electron"] + maps["anode_q_conduction"] + maps["anode_q_radiation"]
+    X, Y = np.meshgrid(maps["x"], maps["y"], indexing="ij")
+    area, r2 = np.outer(np.gradient(maps["x"]), np.gradient(maps["y"])), X**2 + Y**2
+    total = np.sum(q * area)
+    grid = np.linspace(0.5e-3, 8e-3, 751)
+    err = [np.sum((q - total / (2 * np.pi * s**2) * np.exp(-r2 / (2 * s**2))) ** 2 * area) for s in grid]
+    return 1e3 * grid[int(np.argmin(err))]
+
+
+def anode_measurements(w):
+    runs = sorted(RES.glob("gta_*um*.json"))
+    if not runs:
+        return
+    w("\n## Anode measurements: Tsai-Eagar heat-flux sigma and Lin-Eagar arc pressure\n")
+    w("| run | current (A) | gap (mm) | model sigma (mm) | measured sigma (mm) | model p(0) (Pa) | measured p(0) (Pa) |\n|---|---|---|---|---|---|---|")
+    for f in runs:
+        s = json.loads(f.read_text())["scalars"]
+        maps = np.load(f.with_suffix(".npz"))
+        I, gap = round(s["config"]["currents"][0]), s["config"]["tips"][0][2] * 1e3
+        ref_s = TSAI_SIGMA.get(I)
+        ref_sigma = float(np.interp(gap, list(ref_s), list(ref_s.values()))) if ref_s else float("nan")
+        ref_p = 9.80665 * LIN_PRESSURE[I][0] if I in LIN_PRESSURE and abs(gap - 5) < 0.1 else float("nan")
+        ix, iy = np.argmin(np.abs(maps["x"])), np.argmin(np.abs(maps["y"]))
+        w(f"| {f.stem} | {I} | {gap:.1f} | {gaussian_sigma(maps):.2f} | {ref_sigma:.2f} | {maps['anode_pressure'][ix, iy]:.0f} | {ref_p:.0f} |")
+
+
 if __name__ == "__main__":
     lines = []
     main(lines)
+    anode_measurements(lines.append)
     text = "\n".join(lines) + "\n"
     (RES / "benchmark.md").write_text(text)
     sys.stdout.write(text)

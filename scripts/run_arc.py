@@ -69,6 +69,10 @@ CASES = {
                                                                   (1.0, 1000.0)), **k}),
     "hsu300anode": lambda **k: single(300.0, **{"anode_profile": ((0.0, 15000.0), (1.40e-3, 14000.0), (2.13e-3, 13000.0), (3.41e-3, 12000.0),
                                                                   (5.47e-3, 11000.0), (15e-3, 1000.0), (1.0, 1000.0)), **k}),
+    # gas tungsten arc on a water-cooled copper anode (taken at 500 K, an assumption), for the anode measurements:
+    # Tsai and Eagar (75 deg tip, rod 2.4 mm assumed): gta current=.. gap=.. cone_half_angle=37.5 rod_radius=0.0012;
+    # Lin and Eagar's Fig. 5 (4.0 mm rod, 90 deg, 5 mm): gta current=.. gap=0.005 cone_half_angle=45 rod_radius=0.002
+    "gta": lambda current=200.0, **k: single(current, **{"t_anode": 500.0, **k}),
     "haddad200": lambda **k: single(200.0, **{"gap": 5e-3, **k}),  # Haddad and Farmer (1984): 200 A, 5 mm
     # Lowke, Morrow and Haidar (1997), Secs. 2.5, 3 and 4.1 (pp. 2036-2037): the same arc with a thermionic cathode, flat tip
     # of 0.2 mm radius, a 30 mm rod ending at 300 K, all boundaries at 300 K (the water-cooled anode surface taken at 300 K),
