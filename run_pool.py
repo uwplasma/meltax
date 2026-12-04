@@ -721,6 +721,9 @@ def mixing_placements(case, n=32, t_run=4.0, t_start=40.0, top=4.0, tag=""):
     (OUT / f"mixing_{case}{tag}_n{int(n)}.json").write_text(json.dumps(res, indent=1))
 
 
+ALLOYBOT_CORRECTION = "CORRECTION (2026-12-04): resolving the thermocapillary layer does not lower the hot spot. 3.4 cm3, 4 x 115 A Gaussian spots, h 1e4: 3502 / 3542 / 3547 K at top cells of 165 / 40 / 27 um, while the surface speed rises 0.36 -> 0.65 m/s (surface_layer.md). The conflict between the 3-D hot spots and AlloyBot's Al retention is therefore not a resolution artefact; the 1-D balance that passes the checks assumes four separate 2.5 mm spots on a 2100 K bulk, which the 3-D runs with feet on a 2.5 mm ring do not have."
+
+
 def alloybot_checks(cycles=5, cycle_s=120.0):
     """Pass/fail of the three AlloyBot observations against the sessile-drop balance (results/pool/alloybot_checks.md).
 
@@ -751,7 +754,7 @@ def alloybot_checks(cycles=5, cycle_s=120.0):
                                      pass_c=bool(c["al_loss_kg_s"] * t_arc * 1e6 > 1.0)))
     (OUT / "alloybot_checks.json").write_text(json.dumps(rows, indent=1))
     ok = [r for r in rows if r["pass_a_bound"] and r["melt_26"] > 0.95]
-    out = ["# AlloyBot observations as validation cases (alloybot_checks.json)", "", alloybot_checks.__doc__.split("Power")[0].strip(), "",
+    out = ["# AlloyBot observations as validation cases (alloybot_checks.json)", "", ALLOYBOT_CORRECTION, "", alloybot_checks.__doc__.split("Power")[0].strip(), "",
            f"{len(rows)} combinations of anode fraction (0.6-0.88), film (0.3-3 mm), solid and liquid contact conductance.", "",
            f"- (a) Al loss within the 0.7 wt.% bound and button fully molten: {len(ok)} of {len(rows)}; within 0.1 wt.%: {sum(r['pass_a_central'] and r['melt_26'] > 0.95 for r in rows)}.",
            f"- (b) 25 cm3 fully molten: {sum(r['pass_b'] for r in rows)} of {len(rows)}; largest melt fraction {max(r['melt_25'] for r in rows):.2f}.",
