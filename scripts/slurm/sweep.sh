@@ -31,7 +31,7 @@ worker() {  # runs on the batch node; each case is its own one-GPU job step
     [ -e "$state/done.$name" ] && continue
     mkdir "$claims/$name" 2>/dev/null || continue
     t0=$(date +%s)
-    srun -N 1 -n 1 -c 32 --gpus-per-task=1 $mem --exact \
+    srun -N 1 -n 1 -c 32 --gpus=1 $mem --exact \
       bash -c ". $env/bin/activate; PYTHONPATH=. XLA_PYTHON_CLIENT_PREALLOCATE=false exec python $line" > "$state/$name.log" 2>&1
     rc=$?; t1=$(date +%s)
     echo "$(date -Is) rc=$rc wall=$((t1 - t0))s $name: $line" | tee -a "$state/summary.txt"

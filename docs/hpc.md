@@ -125,12 +125,15 @@ commit 72656da). Efficiency is cases per hour per GPU relative to one GPU in the
 | allocation | cases | wall | cases/hour | per GPU | efficiency |
 |---|---|---|---|---|---|
 | 1 GPU (`shared`) | 4 | 685 s (171-172 s each) | 21.0 | 21.0 | 1 |
-| 4 GPUs, 1 node | 16 | queued | | | |
-| 8 GPUs, 2 nodes | 32 | queued | | | |
-| 16 GPUs, 4 nodes | 32 | queued | | | |
+| 4 GPUs, 1 node | 16 | 13 done in the 30 min limit | 26 | 6.5 | 0.31 |
+| 8 GPUs, 2 nodes | 32 | 22 done in 30 min | 44 | 5.5 | 0.26 |
+| 16 GPUs, 4 nodes | 32 | 32 in 17 min | 113 | 7.1 | 0.34 |
 
-The node-level jobs sat in the `regular` queue for more than five hours on 2026-12-04 and had not run when this
-was written. Production instead ran as four to six concurrent one-GPU `shared` jobs; identical inputs on different
+These multi-GPU rows measure a defect, now fixed: the first `sweep.sh` launched each step with
+`--gpus-per-task=1`, and Slurm then runs only one such step per node at a time (`step creation temporarily
+disabled`), so a node did one case at a time and the run time per case includes the wait. A two-GPU test job showed
+the same serialisation with `--gpus-per-task=1`, `--gres=gpu:1` and `--mem-per-gpu`, and two steps running at once
+with `--gpus=1`, which `sweep.sh` now uses. Production ran as four to six concurrent one-GPU `shared` jobs; identical inputs on different
 GPUs took the same time (Hsu 200 A at 0.05 mm, plane and measured anode: 1939 s and 1933 s), so cases do not
 interfere and throughput is the number of GPUs times the one-GPU rate.
 
@@ -167,8 +170,8 @@ values (`_boundary_rhs`), which grows as (face cells) x (cells / 512); the 80 GB
 - One case cannot use more than one GPU: there is no domain decomposition or sharding in `alloybot/arc.py` or
   `alloybot/pool.py` (no `vmap`, `pmap`, `shard_map` or SOLVAX distributed calls). More GPUs give more cases per hour,
   not a faster case.
-- Steps sharing a node need `--exact`, one GPU each and a share of the memory; without `--mem` the first step takes all
-  of it and the others wait. `sweep.sh` does this.
+- Steps sharing a node need `--exact`, `--gpus=1` (not `--gpus-per-task=1` or `--gres=gpu:1`, which serialise the
+  steps) and a share of the memory (`--mem`); `sweep.sh` does this.
 - Do not launch `srun` probes inside a step, and do not key anything on `SLURM_NTASKS` (it is the job's, not the step's).
 - `XLA_PYTHON_CLIENT_PREALLOCATE=false` makes the reported device memory the real peak; with preallocation each process
   holds 75 % of the GPU.
