@@ -29,11 +29,13 @@ P = {
     "sigma_q": (2.5e-3, 1.5e-3, 4.0e-3, "Gaussian anode heat-flux radius; Tsai & Eagar 1985 report it grows with arc length; number [assumed]"),
     "sigma_j": (2.0e-3, 1.2e-3, 3.0e-3, "Gaussian anode current radius [assumed], narrower than sigma_q as in Tsai & Eagar 1985"),
     "gamma_Al": (0.044, 0.028, 0.063, "Choi et al. 0.044-0.0495 and Powell et al. 0.063, quoted in Materials 15, 820 [read]; 0.028 [summary]"),
-    "x_Al": (0.102, 0.100, 0.107, "6 wt.% Al in Ti-6Al-4V converted to mole fraction"),
     "darcy": (1.0e7, 1.0e5, 1.0e8, "mushy-zone constant of Voller & Prakash 1987 [assumed, numerical]"),
     "T_water": (300.0, 290.0, 350.0, "cooling water [assumed]"),
 }
 V = {k: v[0] for k, v in P.items()}
+WT = {"Ti": (90.0, 47.867e-3), "Al": (6.0, 26.9815e-3), "V": (4.0, 50.9415e-3)}  # nominal wt.% and molar mass, kg/mol
+X = {k: (w / m) / sum(w2 / m2 for w2, m2 in WT.values()) for k, (w, m) in WT.items()}  # mole fractions: Ti 0.862, Al 0.102
+V["x_Al"] = X["Al"]
 G, SB, MU0, R_GAS, M_AL = 9.81, 5.670374419e-8, 4e-7 * np.pi, 8.314462618, 26.9815e-3
 
 
@@ -41,7 +43,7 @@ G, SB, MU0, R_GAS, M_AL = 9.81, 5.670374419e-8, 4e-7 * np.pi, 8.314462618, 26.98
 # 1e-15 to 1e-3 atm (so to about 1800 K for Al, 2500 K for Ti) and extrapolated above; coefficients as reproduced
 # in the Caltech MMRC table "Vapor pressure of the metallic elements" [read, secondary]. Molar mass kg/mol,
 # activity = mole fraction x activity coefficient in Ti-6Al-4V (Ti taken as ideal).
-VAPOUR = {"Al": (5.911, -16211.0, M_AL, V["gamma_Al"] * V["x_Al"]), "Ti": (6.358, -22747.0, 47.867e-3, 0.862)}
+VAPOUR = {"Al": (5.911, -16211.0, M_AL, V["gamma_Al"] * V["x_Al"]), "Ti": (6.358, -22747.0, 47.867e-3, X["Ti"])}
 
 
 def al_vapour_pressure(T):

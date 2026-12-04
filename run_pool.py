@@ -41,7 +41,7 @@ def balance():
     """Skull thickness and surface temperature of the 1-D balance over volume and contact conductance."""
     rows = []
     for vol in (1e-6, 3.4e-6, 10e-6, 25e-6, 50e-6):
-        H = min(12.4e-3, (4 * vol / (3 * np.pi)) ** (1 / 3) * 1.3)  # puddle height saturates at twice the capillary length
+        H = P.sessile_drop(vol)["height"]  # height of the static drop (150 degree contact angle)
         R = np.sqrt(vol / (np.pi * H))
         for hc in (375.0, 1e3, 3e3, 1e4, 3e4):
             for nu in (1.0, np.inf):
@@ -95,7 +95,11 @@ def profile(pool, s):
     r, speed = np.hypot(g["X"], g["Y"])[..., 0], np.sqrt((np.asarray(s["U"]) ** 2).sum(0))
     ring = lambda lo, hi: (r >= lo * g["R"]) & (r < hi * g["R"])
     depth, Ts = (f * dz).sum(-1), np.asarray(pool.surface(*(lambda T, f: (T, pool.conductivity(T, f)))(*pool.thermo(s["h"])), s["t"])[0])
-    return dict(u_peak=float((speed * liq).max()), u_rms=float(np.sqrt((speed**2)[liq].mean())) if liq.any() else 0.0,
+    _, (_, _, mar, gas) = pool.force(*pool.thermo(s["h"]), s["t"])
+    tau = (np.asarray(mar) + np.asarray(gas)) * dz[-1]  # surface stress, N/m2 (the force density times the top-cell height)
+    uf = np.asarray(s["U"])[:2, :, :, -1] + tau * dz[-1] / (2 * pool.v["mu"])  # face value: du/dz = tau/mu over half a cell
+    u_face = float((np.sqrt((uf**2).sum(0)) * liq[..., -1]).max())
+    return dict(u_face=u_face, tau_max=float(np.sqrt((tau**2).sum(0)).max()), u_peak=float((speed * liq).max()), u_rms=float(np.sqrt((speed**2)[liq].mean())) if liq.any() else 0.0,
                 u_surface=float((speed[..., -1] * liq[..., -1]).max()), T_centre=float(Ts[ring(0, 0.15)].mean()), T_edge=float(Ts[ring(0.8, 0.95)].mean()),
                 T_surface_max=float(Ts[r < g["R"]].max()), depth_centre_mm=float(depth[ring(0, 0.15)].mean() * 1e3),
                 depth_midradius_mm=float(depth[ring(0.45, 0.55)].mean() * 1e3), skull_mean_mm=float(((1 - f) * np.asarray(pool.metal) * dz).sum() / np.asarray(pool.metal)[..., 0].sum() * 1e3),
@@ -187,7 +191,7 @@ def topres(top, n=32, t_end=0.5, current=230.0, sigma_q=None, tag=""):
     log = []
     s = pool.run(pool.init(2300.0), float(t_end), chunk=100, log=log)
     res = dict(top=float(top), n=int(n), dz_top_mm=float(pool.d[2][-1]) * 1e3, nz=pool.g["n"][2], wall_s=time.time() - t0, profile=profile(pool, s),
-               history=[(m["t"], m["u_surface"], m["u_max"], m["T_surf_max"]) for m in log])
+               history=[(m["t"], m["u_surface"], m["u_max"], m["T_surf_max"]) for m in log], u_surface_peak_in_time=max(m["u_surface"] for m in log))
     res.update(current=float(current), sigma_q=pool.v["sigma_q"])
     (OUT / f"topres{tag}_{float(top):g}_n{int(n)}.json").write_text(json.dumps(res, indent=1))
     print("top", top, "n", n, "dz_top %.3f mm" % res["dz_top_mm"], "u_surf %.3f" % res["profile"]["u_surface"], "Ts_max %.0f" % res["profile"]["T_surface_max"], "wall %.0f" % res["wall_s"], flush=True)
@@ -583,6 +587,56 @@ def validation_report():
     print("\n".join(out))
 
 
+def decay_metrics(t, cov, upto=0.3):
+    """Early exponential decay rate of the normalised tracer deviation (fit of ln cov while cov > ``upto``) and the
+    time at which it first falls below 0.2."""
+    t, cov = np.asarray(t), np.asarray(cov) / cov[0]
+    early = cov > upto
+    early[np.argmax(~early):] = False if (~early).any() else early[np.argmax(~early):]
+    rate = float(-np.polyfit(t[early], np.log(cov[early]), 1)[0]) if early.sum() >= 3 else float("nan")
+    below = np.nonzero(cov < 0.2)[0]
+    return rate, (float(t[below[0]]) if len(below) else None)
+
+
+def mixing_placements(case, n=32, t_run=4.0, t_start=40.0):
+    """Restart a furnace run from its saved end state and follow three tracer placements (lower half, x < 0, y < 0)
+    for ``t_run`` s. The deviation is measured only on cells that were liquid when the tracer was released and are still
+    liquid, so newly melted cells do not enter. Writes mixing_<case>_n<n>.json."""
+    kw = dict(furnace_cases()[case])
+    if "maps" in kw:
+        kw["maps"] = arcmap(kw["maps"])
+        kw.setdefault("cur", lambda t: jnp.ones(4))
+    R, H = BUTTONS[kw.pop("button")]
+    for k in ("t_melt", "t_mix", "nel"):
+        kw.pop(k, None)
+    cur = kw.pop("cur")
+    pool = P.Pool(R, H, P.electrodes(H), cur, n=int(n), top=4.0, **kw)
+    d = np.load(OUT / f"furnace_{case}_n{int(n)}.npz")
+    T, f, U = (jnp.asarray(d[k], float) for k in ("T", "f", "U"))
+    v = pool.v
+    h = jnp.where(T < v["T_sol"], v["cp_sol"] * T, jnp.where(f < 1.0, pool.hs + f * (pool.hl - pool.hs), pool.hl + v["cp_liq"] * (T - v["T_liq"])))
+    s = dict(pool.init(), h=h, U=U, t=jnp.asarray(float(t_start)))
+    s["uf"] = tuple(P._favg(U[i], i) for i in range(3))
+    s = pool.run(s, 0.05)  # let the projection settle the restored velocities
+    f0 = np.asarray(pool.thermo(s["h"])[1]) > 0.99
+    X, Y, Z = pool.g["X"], pool.g["Y"], pool.g["Z"]
+    zmid = float(np.median(Z[f0]))
+    res = {}
+    for label, blob in dict(lower_half=Z < zmid, x_negative=X < 0, y_negative=Y < 0).items():
+        st = dict(s, c=jnp.asarray((blob & f0) * 1.0))
+        t, cov, end = [], [], float(st["t"]) + t_run
+        while float(st["t"]) < end - 1e-9:
+            m = f0 & (np.asarray(pool.thermo(st["h"])[1]) > 0.99)
+            c = np.asarray(st["c"])[m]
+            t.append(float(st["t"]) - float(s["t"]))
+            cov.append(float(c.std() / max(c.mean(), 1e-30)))
+            st = pool.march(st, 20, end)
+        rate, t20 = decay_metrics(t, cov)
+        res[label] = dict(rate_per_s=rate, time_to_20pc_s=t20, history=list(zip(t, (np.asarray(cov) / cov[0]).tolist())))
+        print(case, label, "rate %.2f /s, time to 20 %% %s s" % (rate, t20), flush=True)
+    (OUT / f"mixing_{case}_n{int(n)}.json").write_text(json.dumps(res, indent=1))
+
+
 def tables():
     """results/pool/scaling.md: simulated speeds against the Lorentz and thermocapillary estimates, per grid."""
     v, runs, rows = M.V, scaling(), {}
@@ -649,6 +703,8 @@ if __name__ == "__main__":
         print("\n".join(furnace_cases()))
     elif cmd == "weld":  # python run_pool.py weld CURRENT VOLTAGE SIGMA_Q_MM [n] [t_end]
         weld(*sys.argv[2:7])
+    elif cmd == "mixing":  # python run_pool.py mixing CASE [n] [t_run]
+        mixing_placements(sys.argv[2], *(float(a) for a in sys.argv[3:5]))
     elif cmd == "balance_arc":
         balance_arc(*sys.argv[2:])
     elif cmd == "tables":

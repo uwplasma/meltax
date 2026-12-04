@@ -102,7 +102,7 @@ def heat_balance(R, H, current, nusselt=np.inf, r_foot=2.5e-3, power=None, film=
                 P_rad=P_in - q * A - evap(lo) * A, P_evap=evap(lo) * A, P_hearth=q * A, q=q, boils=bool(lo > M.T_BOIL))
 
 
-def drop_balance(volume, power, h_contact, theta=np.deg2rad(150.0), film=1e-3, q_peak=None, a_spot=2.5e-3, n_spots=4, **over):
+def drop_balance(volume, power, h_contact, theta=np.deg2rad(150.0), film=1e-3, q_peak=None, a_spot=None, n_spots=4, **over):
     """Steady balance of a sessile-drop button (``sessile_drop``) receiving ``power`` W from the arcs.
 
     The liquid is taken as well mixed. While a skull exists the liquid sits at the melting point and the hearth
@@ -114,6 +114,7 @@ def drop_balance(volume, power, h_contact, theta=np.deg2rad(150.0), film=1e-3, q
     that temperature. ``film`` as in ``metal.evaporation`` (None: no evaporation, 0: vacuum bound).
     """
     v = {**M.V, **over}
+    a_spot = v["sigma_q"] if a_spot is None else a_spot  # hot-spot radius: the Gaussian heat-flux radius
     d = sessile_drop(volume, theta, v["gamma"], v["rho"])
     Ac, Af, H, Tm, Tw = d["area_contact"], d["area_free"], d["height"], 0.5 * (v["T_sol"] + v["T_liq"]), v["T_water"]
     ks = 0.5 * (v["k_300"] + v["k_sol"])
@@ -451,7 +452,7 @@ class Pool:
         out = v["emissivity"] * M.SB * (Ts**4 - v["T_water"] ** 4)
         return out if self.film is None else out + M.evaporation(Ts, self.film or None, species=v.get("vapour"))[1]
 
-    def surface(self, T, k, t, newton=4, par=None):
+    def surface(self, T, k, t, newton=6, par=None):
         """Temperature on the top face, the arc flux and the loss there.
 
         The face lies half a cell above the top cell centre: Ts = T_top + (q_arc - loss(Ts)) dz/(2 k), solved by
@@ -460,9 +461,13 @@ class Pool:
         arc = jnp.tensordot(self.currents(t), self.qb[self.phase(t)], 1) * (1.0 if par is None else par["current"] * par["arc_efficiency"])
         c = 0.5 * self.d[2][-1] / jnp.maximum(k[..., -1], 1e-9)
         Ts = T[..., -1] + arc * c
-        for _ in range(newton):
+        def newton_step(x):
+            i, Ts, _ = x
             L, dL = jax.jvp(self.loss, (Ts,), (jnp.ones_like(Ts),))
-            Ts = Ts - (Ts - T[..., -1] - (arc - L) * c) / (1 + dL * c)
+            r = Ts - T[..., -1] - (arc - L) * c
+            return i + 1, Ts - r / (1 + dL * c), jnp.max(jnp.abs(r) / Ts * self.metal[..., -1])
+        # fixed count (reverse-mode differentiable); ``surface_residual`` in ``diagnose`` reports how well it converged
+        _, Ts, self._newton_residual = jax.lax.fori_loop(0, newton, lambda i, x: newton_step(x), (0, Ts, jnp.asarray(0.0, Ts.dtype)))
         Ts = jnp.where(self.metal[..., -1] > 0, Ts, T[..., -1])
         return Ts, arc, self.loss(Ts) * self.metal[..., -1]
 
@@ -563,11 +568,12 @@ class Pool:
         leak = max(float(jnp.max(jnp.abs(s["uf"][i]) * (_fmin(f, i) < 1e-6))) for i in range(3))
         P = [float(x.sum() * self.d[0] * self.d[1]) for x in self.fluxes(T, self.conductivity(T, f), s["t"])]
         Ts = self.surface(T, self.conductivity(T, f), s["t"])[0]
+        newton_residual = float(self._newton_residual)  # relative residual of the face balance before the last Newton step
         dV = self.d[0] * self.d[1] * self.d[2]
         P_side = float((self.side * self.v["emissivity"] * M.SB * (T**4 - self.v["T_water"] ** 4) * dV).sum())
         return dict(t=float(s["t"]), P_arc=P[0], P_rad=P[1], P_hearth=P[2], P_side=P_side, H_total=float((s["h"] * self.metal * dV).sum() * self.v["rho"]),
                     melt_fraction=float((f * dV).sum() / (self.metal * dV).sum()), u_surface=float(jnp.max(speed[..., -1] * liq[..., -1])), T_max=float(jnp.max(jnp.where(m, T, 0))),
-                    T_surf_mean=float((Ts * self.metal[..., -1]).sum() / self.metal[..., -1].sum()), T_surf_max=float(jnp.max(jnp.where(self.metal[..., -1] > 0, Ts, 0))),
+                    T_surf_mean=float((Ts * self.metal[..., -1]).sum() / self.metal[..., -1].sum()), T_surf_max=float(jnp.max(jnp.where(self.metal[..., -1] > 0, Ts, 0))), surface_residual=newton_residual,
                     u_max=float(jnp.max(speed * liq)), u_rms=float(jnp.sqrt(jnp.sum(speed**2 * liq) / jnp.maximum(jnp.sum(liq), 1))),
                     cov=float(jnp.sqrt(jnp.sum((s["c"] - cm) ** 2 * liq) / jnp.maximum(jnp.sum(liq), 1)) / jnp.maximum(cm, 1e-30)),
                     skull_mean=float(((1 - f) * self.metal * self.d[2]).sum() / self.metal[..., 0].sum()), leak=leak,
