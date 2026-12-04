@@ -6,14 +6,16 @@ couples a 3-D model of the four arcs to a 3-D model of the melting button, with 
 and states which inputs are published and which are assumed. It is written for the experimentalists who run the
 furnace and for readers from plasma physics, welding and fluid mechanics who want to check the physics. Every number
 below is quoted from a results file and linked to it. The state on 2026-12-04: the corrected single-arc model is
-converged at 50 um and its peak temperature is 5.6 % below Hsu et al. (1983) at 200 A; the four-electrode arc runs are being
-debugged; the melt model passes its exact tests and the tin benchmark, fails the spot-weld depth, and is consistent
-with the three AlloyBot observations in 1-D; a reduced model ranks the measurements that would pin it down. A
-one-screen summary is in [results/STATUS.md](results/STATUS.md).
+grid-converged at 200 A, 6 % cooler than Hsu et al. (1983), with the mass flow 8 % high and the jet speed and tip
+pressure 42-48 % low; the four-arc furnace flow is time-accurate and settles into a bounded cycle of about 2 ms,
+whose physical status is open; the melt model passes its exact tests and the tin benchmark and fails the spot-weld
+depth. The main open question is the hot spot on the button: the 3-D pool runs keep it near the boiling point even
+with the surface layer resolved, while AlloyBot's Al retention implies at most 2460-2900 K. A reduced model ranks
+the measurements that would settle it. A one-screen summary is in [results/STATUS.md](results/STATUS.md).
 
 [![AlloyBot furnace model, presentation movie](docs/media/alloybot_twin_poster.png)](docs/media/alloybot_twin_720p.mp4)
 
-Presentation movie, first cut (86 s; [720p](docs/media/alloybot_twin_720p.mp4), [1080p](docs/media/alloybot_twin_1080p.mp4)).
+Presentation movie, first cut (86 s, six segments; [720p](docs/media/alloybot_twin_720p.mp4), [1080p](docs/media/alloybot_twin_1080p.mp4)).
 Every simulated panel is tagged preliminary. The arc panels show fields from before the arc stability fix
 (e5d964f) that had not converged, including the lopsided anode footprint; a second cut from the time-accurate
 runs is being rendered. How each segment is produced: [docs/media/README.md](docs/media/README.md).
@@ -77,21 +79,21 @@ flowchart LR
   [results/pool/ASSUMPTIONS.md](results/pool/ASSUMPTIONS.md).
 - Closed forms: column field and radius, pinch pressure, jet speed and thrust, field of N arcs on a ring, Lorentz and
   Marangoni speeds, skull thickness, mixing time, evaporation fluxes. Derived in the manuscript, no fitted constants.
-- Reduced model: a 1-D transient enthalpy column of the button heat balance with a convection multiplier fitted to one
-  3-D run, about 20 ms per evaluation and differentiable; 11 % rms error in final melt fraction against 18 held-out
-  3-D runs. It carries the uncertainty ensemble, the measurement ranking and the operating map
-  ([results/design/README.md](results/design/README.md), [validation.md](results/design/validation.md)).
+- Reduced model: a 1-D transient enthalpy column of the button heat balance with two contact conductances (solid and
+  liquid contact), Stefan-flow evaporation with a boiling pin, and convection as a conductivity multiplier Nu that is
+  inferred from the observations, not independently validated. It carries the posterior, the measurement ranking and
+  the operating map ([results/design/README.md](results/design/README.md)).
 
 ## What the twin currently supports
 
 | Component | Supported | Preliminary | Failed or unresolved |
 |---|---|---|---|
 | Gas properties | transport within 10 % of Murphy and Arundell to 15 kK; enthalpy is the integral of cp (test) | above 20 kK (no Ar2+) | density, enthalpy and cp not checked against a published table |
-| Arc model | Hsu 200 A arc converged at 50 um: peak temperature 5.6 % low | 300 A runs and the 100 A run at 50 um hit the update cap | jet speed and tip pressure 42-48 % below Hsu's calculation (open); four-electrode runs unstable, no corrected furnace fields |
-| Pool model | 16 tests pass (Stefan, slot thermocapillary flow, energy, drop shape); tin melting; gradients within 0.22 % of finite differences | furnace runs (driven by pre-fix arc maps) | spot-weld depth 2-6 times too shallow; furnace surface speeds not grid converged |
-| Closed forms | Marangoni speed (limit 0.48-0.52 m/s against 0.48 m/s) and one-arc Lorentz speed against the 3-D runs | four-spot Lorentz estimate within 3-17 % | skull estimate low by a factor 2.6-3.8 for the 3.4 cm^3 button |
-| AlloyBot observations | 1-D balance with two-state contact passes all three | not checked in 3-D | hot spots above boiling in the 3-D runs (surface-resolution artefact) |
-| Reduced model | 11 % rms melt-fraction error on held-out 3-D runs | measurement ranking and settings | cannot discriminate stepped from steady currents |
+| Single arc | Hsu 200 A converged: peak temperature 6 % low, mass flow 8 % high | four ladder runs unconverged (100 A at 50 um, all 300 A) | jet speed and tip pressure 42-48 % below Hsu's calculation; voltage 16 % low like for like |
+| Four-arc furnace | time-accurate, reported as time means with rms | bounded cycle of about 2 ms, physical status open; production runs in progress | no corrected furnace anode maps yet |
+| Pool model | 20 tests pass; surface-speed limit 0.481 m/s against u_M = 0.48 m/s; tin melting; gradients within 0.22 % of finite differences | composition field and flips coded, runs queued | spot-weld depth 2-6 times too shallow; hot spot near boiling against AlloyBot's Al retention |
+| Closed forms | Marangoni speed and one-arc Lorentz speed against the 3-D runs; four-spot Lorentz estimate within 3-17 % | | skull estimate low by a factor 2.6-3.8 for the 3.4 cm^3 button |
+| Reduced model | final melt fraction 22 % rms against 18 3-D runs (11 % without the 4 mm button) | posterior, ranking, settings | hot-spot closure assumes separate spots, which the 3-D runs do not show; cannot discriminate stepped from steady currents |
 
 ## Results so far
 
@@ -100,28 +102,46 @@ flowchart LR
 The enthalpy table lacked the ionisation energy and the rod field near the tip grew with grid refinement. Both were
 fixed on 2026-12-04, and every earlier arc result was moved to
 [results/arc/superseded/](results/arc/superseded/README.md) and is not quoted here. The corrected model was run on
-Perlmutter at 100, 70 and 50 um near the tip (commit 456d0b3, `scalars` of the JSON files in
-[results/arc/perlmutter/](results/arc/perlmutter/)), against Table II of Hsu, Etemadi and Pfender (1983):
+Perlmutter at 100, 70 and 50 um near the tip against Table II of Hsu, Etemadi and Pfender (1983)
+([results/arc/benchmark.md](results/arc/benchmark.md), finest grid against the reference):
 
-| case | grid (um) | T_max (K) | u_max (m/s) | V axis (V) | p_tip (Pa) |
-|---|---|---|---|---|---|
-| 200 A, 1000 K anode | 100 / 70 / 50 | 19830 / 19793 / 20019 | 161 / 167 / 170 | 12.62 / 12.91 / 13.02 | 396 / 487 / 440 |
-| 200 A, measured anode | 50 | 20012 | 170 | 11.15 | 439 |
-| Hsu et al., 200 A | | 21200 | 294 | 13.3 | 842 |
-| 100 A, measured anode | 50 (update cap reached) | 17100 | 84 | 8.46 | 158 |
-| Hsu et al., 100 A | | 18400 | 173 | 11.2 | 410 |
-| 300 A, measured anode | 50 (update cap reached) | 21840 | 235 | 13.73 | 769 |
-| Hsu et al., 300 A | | 23100 | 395 | 15.2 | 1290 |
+| quantity | 100 A | 200 A, measured anode | 200 A, 1000 K anode | 300 A |
+|---|---|---|---|---|
+| T_max | -7 % | -6 % | -6 % | -5 % |
+| u_max | -52 % | -42 % | -42 % | -41 % |
+| voltage phi_D | -24 % | -16 % | -2 % | -10 % |
+| mass flow inside 10 kK | +12 % | +8 % | -2 % | +5 % |
+| tip pressure | -61 % | -48 % | -48 % | -40 % |
+| converged | no (50 um at update cap) | yes | yes | no (all grids at update cap) |
 
-At 200 A the peak temperature is 5.6 % below Hsu's and changes by 1 % between grids. The jet speed and the cathode
-pressure stay 42-48 % below Hsu's calculation; the cause is open. The 300 A runs and the 100 A run at 50 um hit the update cap before the stop test.
+Hsu's anode boundary is the measured temperature, so the measured-anode case is the like-for-like one: the voltage is
+16 % low there. The 1000 K anode reads 2 % low only because its cold anode layer adds 1.9 V, with 80 % too much current
+on the anode axis ([results/arc/README.md](results/arc/README.md)). The jet speed and tip pressure stay 40-50 % low on
+converged grids while the mass flow agrees; a radial momentum balance places the loss within 0.3 mm of the tip plane,
+where the current leaves the prescribed profile and the pinch vents upward along the cone. The cause is open.
 
-- Mass flow inside 10 kK against Hsu: <!-- PENDING: mass-flow comparison from results/arc (scripts/arc_benchmark.py) --> being recomputed.
-- Haddad and Farmer (1984), 200 A, 5 mm gap: <!-- PENDING: Haddad-Farmer isotherm comparison from results/arc/benchmark.md --> being recomputed.
-- Lowke, Morrow and Haidar (1997), thermionic cathode: <!-- PENDING: lowke200 runs from results/arc/benchmark.md --> being recomputed.
+The four-arc furnace case has no steady state and is now marched in time and reported as time means with rms
+(commits e5d964f and 19e9f71). It settles into a bounded cycle with a period of about 1.8-2.1 ms. Its status is
+provisional ([results/arc/README.md](results/arc/README.md)):
+
+- For a physical mode: period and amplitude do not change with a 1.7 times wider and 1.8 times taller domain, inflow at
+  rest, half the time step, fields every 5 instead of 25 steps, or a 1000 K instead of 2500 K anode; the pressure on
+  the open faces stays below 30 Pa; the period follows the current (about 1/I, 3.0 ms at 4 x 80 A) and the gap (steady
+  at 3 mm, 15 ms at 8 mm), not the box or the step; it survives from 0.4 to 0.3, 0.25 and 0.2 mm (period 2.07, 1.92,
+  1.78 ms); the symmetric state is unstable and the broken symmetry takes its orientation from the seed, not the mesh.
+- Against: it disappears with first-order upwinding, so its existence depends on dissipation; the finest furnace grid
+  (0.2 mm) is coarser than the single-arc ladder; rotating the pattern on the mesh changes the peak speed by a third at
+  0.4 mm.
+- Deciding runs: the same case at 0.15 and 0.1 mm. If the cycle is physical, it is measurable as a peak near 0.5 kHz
+  in the voltage spectrum of each supply.
+
+Production runs (furnace set, 300 A time-accurate ladder, Haddad and Farmer, Lowke, pairs) are queued or running on
+Perlmutter ([results/arc/perlmutter/README.md](results/arc/perlmutter/README.md)).
+
+- Haddad and Farmer (1984), 200 A, 5 mm gap: <!-- PENDING: Haddad-Farmer comparison in results/arc/benchmark.md --> being recomputed.
+- Lowke, Morrow and Haidar (1997), thermionic cathode: <!-- PENDING: lowke200 rows in results/arc/benchmark.md --> being recomputed.
 - Pairs of arcs, 4-30 mm apart, 50-200 A: <!-- PENDING: pair table from results/arc/scaling.md --> being recomputed.
-- Four-electrode furnace arcs: the runs are unstable on the current code and are being debugged. No corrected furnace
-  arc fields exist. <!-- PENDING: results/arc/furnace.md (scripts/arc_furnace.py) -->
+- Furnace time means (anode heat, current, pressure per electrode): <!-- PENDING: results/arc/furnace.md (scripts/arc_furnace.py) --> being computed.
 
 ### Pool benchmarks
 
@@ -145,9 +165,9 @@ enhanced transport of the reference model and the under-resolved surface layer
 ![Marangoni surface speed against top-cell thickness](docs/media/readme_marangoni_topcell.png)
 
 Under one 230 A arc the surface speed at the top-cell centre rises toward the closed form u_M = 0.48 m/s as the top
-cell is refined, and the speed extrapolated to the face falls toward it; the limit is 0.48-0.52 m/s. Within 5 % at the
-cell centre needs a 10 um top cell
-([results/pool/scaling_report.md](results/pool/scaling_report.md), [HANDOFF](results/pool/HANDOFF.md), topres_*_n32.json).
+cell is refined, and the speed extrapolated to the face falls toward it. With the vertical terms implicit the series
+continues to 0.477 m/s at a 2.6 um top cell, with a limit of 0.481 m/s
+([results/pool/surface_layer.md](results/pool/surface_layer.md), [HANDOFF](results/pool/HANDOFF.md)).
 
 - Lorentz speed, one arc, 140-460 A, current radius 1.5-3.5 mm: peak speed 0.64-0.70 of
   u_L = I/(2 pi a) sqrt(mu0/rho), grid change under 5 % ([scaling_report.md](results/pool/scaling_report.md)).
@@ -162,42 +182,49 @@ cell centre needs a 10 um top cell
   ([scaling_report.md](results/pool/scaling_report.md)).
 - Arc closed forms against the arc model: <!-- PENDING: results/arc/scaling.md (scripts/arc_scaling.py) --> being recomputed.
 
-### The AlloyBot observations
+### The main open question: the hot spot
 
-Three published facts are used as checks: a Ti-6Al-4V button kept its Al (6.5 wt.% weighed, 6.4 measured), a
-25 cm^3 button was made, and Al vapour deposited under the lid in the Ti80Al20 test. Over 144 combinations of anode
-heat fraction, argon film and contact conductances, the 1-D sessile-drop balance with Stefan-flow evaporation passes
-the first and third in all, and the second only with a solid-contact conductance near 1e3 W/(m^2 K). The
-combination consistent with all three is solid contact about 1e3 W/(m^2 K), liquid contact >= 3e4 W/(m^2 K), anode
-fraction 0.8-0.88. This supersedes the earlier single-conductance window of 6e3-7.5e3 W/(m^2 K)
-([alloybot_checks.md](results/pool/alloybot_checks.md), [HANDOFF](results/pool/HANDOFF.md)). It has not been checked in 3-D.
+With the surface layer resolved, the hot spot of the 3.4 cm^3 button at 4 x 115 A stays near the 3585 K boiling point:
+3502, 3542 and 3547 K at top cells of 165, 40 and 27 um, while the surface speed rises from 0.36 to 0.65 m/s
+([results/pool/surface_layer.md](results/pool/surface_layer.md)). AlloyBot's Al retention implies spots no hotter than
+2460-2900 K ([HANDOFF](results/pool/HANDOFF.md)). The conflict is open. The suspects, in order:
 
-The 3-D furnace runs put hot spots above the 3585 K boiling point. That is an artefact of the 0.165 mm top cell: the
-measured Al retention implies spots no hotter than 2460-2900 K for films of 0.3-3 mm, and the boundary-layer estimate
-gives about 2700 K ([HANDOFF](results/pool/HANDOFF.md)).
+- the assumed geometry: the rod axes meet the button 2.5 mm from the centre, so the four feet merge into one spot,
+  while the photographs show four separate arcs (runs with the feet on 4 and 6 mm rings are queued);
+- the flat surface, which has no depression and no recoil above about 2650 K;
+- the arc power and spot radius, which wait for corrected furnace anode maps;
+- turbulent transport in the melt, which the grids do not resolve.
+
+The 1-D sessile-drop balance passes all three AlloyBot observations (Al kept, 25 cm^3 made, Al vapour under the lid)
+with a solid-contact conductance near 1e3 W/(m^2 K) and liquid contact >= 3e4 W/(m^2 K)
+([alloybot_checks.md](results/pool/alloybot_checks.md)). It assumes four separate 2.5 mm spots, which the 3-D runs
+with feet on the 2.5 mm ring do not have, so it does not resolve the conflict.
 
 ### Furnace predictions (preliminary)
 
 ![Operating map of the reduced model](results/design/operating_map.png)
 
-Reduced model at the median contact conductance of the conditioned ensemble (6e3 W/(m^2 K), one conductance for both
-states), four equal electrodes, 120 s: melt-through fraction, peak surface temperature over boiling and Al lost per
-melt against button volume and current ([results/design/README.md](results/design/README.md)).
+Reduced model at the posterior median of the solid-contact conductance, four equal electrodes, 120 s: melt-through
+fraction, peak surface temperature over boiling, Al lost per melt and time to full melt against button volume and
+current ([results/design/README.md](results/design/README.md)). The posterior from AlloyBot's observations gives a
+solid contact of 360 / 1600 / 7600 W/(m^2 K) (5 / 50 / 95 %) and leaves the liquid contact at its prior; it infers
+Nu = 8.5-29, which no independent measurement checks ([posterior.json](results/design/posterior.json)).
 
-- Largest button fully molten within 120 s at 4 x 115 A: 4.1 cm^3 (16-84 %: 3.7-5.4 cm^3). A full melt of 25 cm^3
-  in one pass needs about 500 A (410-560 A) per electrode, so 25 cm^3 is made by remelting with flips
-  ([optimise.md](results/design/optimise.md)).
-- For 3.4 cm^3 at 4 x 115 A, about 20 s of arc melts the button (probability 0.93) with 10 +- 6 mg of Al lost per melt,
-  against about 100 mg at 120 s; the melt fraction is steady after 10-30 s
-  ([optimise.md](results/design/optimise.md)).
-- Equal, unequal and three-electrode patterns at the same total current give the same mixed fraction for 10 cm^3
-  (0.71-0.72); homogenisation per melt is limited by the unmelted skull, not by stirring
-  ([optimise.md](results/design/optimise.md)).
-- 3-D check of the reduced model, 3.4 cm^3 at h = 5e3 W/(m^2 K): full melt at 7.8 s (reduced model 7.7 s), hearth
-  power 3217 W (3137 W) ([confirm.md](results/design/confirm.md)).
-- 3-D furnace runs with arc maps, 3.4 cm^3 at h = 1e4 W/(m^2 K): melt fraction 0.934-0.938; 25 cm^3: 12-18 % molten
-  after 60 s. Surface tension does 78-91 % of the work on the liquid. These use the pre-fix arc maps (4.65-4.70 kW
-  landed) and are to be rerun ([furnace.md](results/pool/furnace.md)).
+- Model error against 18 3-D runs, including the 4 mm button: final melt fraction 22 % rms, skull 2300 %, hearth power
+  28 %. Without the 4 mm button, which the 3-D model melted at 4400 K under the old evaporation law: 11 %, 19 % and
+  15 % ([model_error.json](results/design/model_error.json), [results/design/README.md](results/design/README.md)).
+- Time to full melt of 3.4 cm^3 at 4 x 115 A: 6.1 s (16-84 %: 5.1-7.2 s) ([predictions.md](results/design/predictions.md)).
+- Largest button fully molten within 120 s at 4 x 115 A: 8.4 cm^3 (5.1-11.7 cm^3). A full melt of 25 cm^3 in one pass
+  needs 284 A (211-468 A) per electrode ([optimise.md](results/design/optimise.md)).
+- Recommendation: 4 x 105-115 A for at least 20 s, twice the time to full melt. Al loss no longer sets it (0-2 mg per
+  melt from 20 to 120 s in the model); arc time is set by energy, electrode wear and throughput, which the model does
+  not price.
+- Current patterns at equal total current give the same mixed fraction for 10 cm^3 (0.80-0.82); homogenisation per
+  melt is set by the unmelted fraction ([optimise.md](results/design/optimise.md)).
+- These numbers rest on the design hot-spot closure (boundary-layer superheat over separate spots), which the 3-D runs
+  contradict, and on anode heat fitted to pre-fix arc runs.
+- The 3-D furnace melt runs with arc maps (3.4 cm^3 melt fraction 0.934-0.938 at 1e4 W/(m^2 K)) use the pre-fix arc
+  maps and are to be rerun ([furnace.md](results/pool/furnace.md)).
 
 ### Negative and unresolved findings
 
@@ -207,33 +234,31 @@ melt against button volume and current ([results/design/README.md](results/desig
   The reduced model has no stepping period, so the twin cannot yet discriminate stepped from steady currents.
   <!-- PENDING: mixing times with the decay-rate mixing metric, results/pool/furnace.md --> Mixing times are being recomputed with a new metric.
 - The 25 cm^3 button melts fully in one 2 min pass at 4 x 115 A only if the solid-contact conductance is near
-  1e3 W/(m^2 K) and the anode fraction is 0.8 or more; with solid contact >= 3e3 W/(m^2 K) at most 14 % melts
-  ([alloybot_checks.md](results/pool/alloybot_checks.md)). The reduced-model ensemble finds the same: 2 of 2048
-  members melt it ([results/design/README.md](results/design/README.md)).
-- The furnace surface speeds are not grid converged: the top cell of those runs is 4-16 times thicker than the
-  10 um needed for 5 % ([README](results/pool/README.md)).
+  1e3 W/(m^2 K) and the anode fraction is 0.8 or more ([alloybot_checks.md](results/pool/alloybot_checks.md)); in the
+  reduced-model posterior 7 of 2048 members melt it ([results/design/README.md](results/design/README.md)).
+- The spot-weld depth benchmark still fails; the sulphur-dependent surface tension makes it worse
+  ([validation.md](results/pool/validation.md)).
+- The pool model's composition field and flip sequence are coded; their runs are queued
+  ([HANDOFF](results/pool/HANDOFF.md)). <!-- PENDING: flip-sequence results from results/pool/*flip*.json -->
 - The flat-surface pool model is outside its validity where the surface nears boiling: recoil pressure exceeds the
   arc pressure above about 2650 K, which covers 30-87 % of the 3.4 cm^3 top in the existing furnace runs
   ([HANDOFF](results/pool/HANDOFF.md), [pool ASSUMPTIONS](results/pool/ASSUMPTIONS.md) item 18).
 
 ## What to measure next
 
-The contact conductance carries 72-96 % of the variance of every prediction, so the most useful measurements are
-those that fix it. Ranking by expected reduction of the prediction spread (linearised, with the reduced model's own
-error added to each measurement's noise; [results/design/measurements.md](results/design/measurements.md)):
+The response of the model is strongly nonlinear (contact switching, boiling pin), so only the order of the ranking is
+meaningful, not the percentages ([results/design/measurements.md](results/design/measurements.md),
+[README](results/design/README.md)). By mean reduction of the spread of five predictions:
 
-| measurement | constrains | std reduction of the predictions |
-|---|---|---|
-| cooling curve after arc-off, two-colour pyrometer at 10 and 30 s | h (91 %) | 62-87 % |
-| skull thickness of sectioned 10 and 25 cm^3 buttons | h, anode heat | 73-86 % |
-| mass and Al change per cycle (balance, ICP-OES) | h, film | 63-74 % |
-| hearth cooling-water calorimetry | h | 52-74 % |
-| arc voltage per electrode | anode share | 0-4 %; fixes the electrical power |
-| top-view tracer speed | nothing | 0 % |
+1. melts to homogeneity of a binary pair (sectioned, EDX after each melt);
+2. cooling curve after arc-off (two-colour pyrometer), which constrains the solid contact most;
+3. mass and Al change per melt (balance, ICP-OES);
+4. pyrometer on the melt during the arc;
+5. hearth cooling-water calorimetry during the arc, which constrains the liquid contact most;
+6. supply voltage per electrode, which also tests the furnace arc cycle (a peak near 0.5 kHz if it is physical).
 
-A protocol of 3-5 runs (3.4 cm^3 with voltages, water calorimetry and pyrometry logged and the button weighed;
-10 cm^3 and 25 cm^3 sectioned; a binary pair at steady and stepped currents) reduces the prediction spread by about
-90 % ([results/design/README.md](results/design/README.md)).
+The cooling curve and hearth calorimetry together separate the two contact conductances. Photographs that fix where
+the four arc feet land on the button would test the main suspect of the hot-spot conflict.
 
 ## Quick start
 
@@ -267,9 +292,10 @@ web app from a cluster, tunnel to it over SSH ([docs/web.md](docs/web.md)).
 
 ## Limitations and assumptions
 
-- The furnace geometry (tilt, tip height, tip circle), rod, gas pressure and arc voltage are not published.
+- The furnace geometry (tilt, tip height, tip circle), rod, gas pressure and arc voltage are not published. With the
+  assumed tilt and gap the four arc feet sit 2.5 mm from the centre and merge on the melt.
 - The contact conductance between button and hearth is the least known input and controls whether the small button
-  overheats and whether the large one melts. The reduced model still uses one conductance for solid and liquid contact.
+  overheats and whether the large one melts. The observations constrain the solid contact, not the liquid contact.
 - The arc is in local thermodynamic equilibrium everywhere; the electrode layers, where it is not, are not resolved.
   Metal vapour is not in the gas properties, and the melt does not act back on the arc.
 - The arc sees a flat anode at a fixed temperature; the pool model sees a flat-topped cylinder in full contact with
@@ -289,10 +315,11 @@ an earlier model of this furnace that was withdrawn; they are not part of the tw
 
 Pieces of general use were contributed to the uwplasma codes: ESSOS
 [#284](https://github.com/uwplasma/ESSOS/pull/284) (neutral-gas collisions, differentiable electric and
-time-dependent fields; open, under review) and [#289](https://github.com/uwplasma/ESSOS/pull/289) (chunked Biot-Savart coil sum;
-merged), SOLVAX [#244](https://github.com/uwplasma/SOLVAX/pull/244) (checkpoint option for `chunk_map`; open) and
-HARTMAX [#364](https://github.com/uwplasma/HARTMAX/pull/364) (free surface with Marangoni stress, driven boundary
-current and carried scalar; open). The arc model uses SOLVAX operators.
+time-dependent fields; under revision after an independent audit found eight further defects, not ready for
+re-review) and [#289](https://github.com/uwplasma/ESSOS/pull/289) (chunked Biot-Savart coil sum; merged), SOLVAX
+[#244](https://github.com/uwplasma/SOLVAX/pull/244) (checkpoint option for `chunk_map`) and HARTMAX
+[#364](https://github.com/uwplasma/HARTMAX/pull/364) (free surface with Marangoni stress, driven boundary current and
+carried scalar), both audited with fixes in progress. The arc model uses SOLVAX operators.
 
 ## Citation and acknowledgements
 
