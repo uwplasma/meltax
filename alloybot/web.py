@@ -72,7 +72,7 @@ OUTPUTS = {
               r"a=\sqrt{I_{\max}/(\pi\sigma E)}", G_ARC, "scale"),
     "p_pinch": ("Pinch pressure at the cathode", "Pa", 1.0, "formula", True, "exponential cathode current profile (theory.pinch_pressure_exponential)",
                 r"p_c=\left(\ln 2-\tfrac12\right)\frac{\mu_0 I_{\max} j_{\max}}{2\pi}", G_ARC, "scale"),
-    "u_jet": ("Cathode jet speed", "m/s", 1.0, "formula", True, "Maecker jet from the pinch pressure, gas density at the peak arc temperature",
+    "u_jet": ("Cathode jet speed", "m/s", 1.0, "formula", True, "Maecker jet from the pinch pressure, gas density at the peak arc temperature (theory.jet_speed)",
               r"v=\sqrt{2p_c/\rho(T_{\rm jet})}", G_ARC, "scale"),
     "P_anode": ("Arc heat landing on the button", "W", 1.0, "formula", True, "a Gaussian of radius sigma_q at each arc foot, the part that falls on the button (pool.captured_fraction)",
                 r"P=\eta V\sum_k I_k\,f_{\rm cap}(R,r_f,\sigma_q)", G_HEAT, "scale"),
@@ -188,7 +188,7 @@ def reduced(s, u):
     loss = al(b["T_peak"]) * As + al(b["T_bulk"]) * (b["free_area"] - As)
     mass = v["rho"] * s["volume"]
     p_c = T.pinch_pressure_exponential(Imax, u["j_max"])
-    return dict(E_col=E, a_col=T.column_radius(Imax, gc["sigma"], gc["nec"]), p_pinch=p_c, u_jet=np.sqrt(2 * p_c / gj["rho"]),
+    return dict(E_col=E, a_col=T.column_radius(Imax, gc["sigma"], gc["nec"]), p_pinch=p_c, u_jet=T.jet_speed(Imax, None, gj["rho"], j_max=u["j_max"]),
                 P_anode=power, P_rad=b["P_rad"], P_hearth=b["P_hearth"], q_peak=q, u_L=uL, u_M=uM, dT_spot=T.marangoni_superheat(q, v["sigma_q"], uM, v["k_liq"], alpha), skull=b["skull"],
                 melt_fraction=b["melt_fraction"], T_bulk=b["T_bulk"], T_peak=b["T_peak"], al_loss=loss, al_loss_wt=loss * s["t_melt"] / mass,
                 t_melt_min=mass * (v["cp_sol"] * (v["T_sol"] - v["T_water"]) + v["latent"]) * b["melt_fraction"] / power,

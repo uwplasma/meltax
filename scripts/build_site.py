@@ -41,21 +41,27 @@ def library_run(out, names=None, dt_scale=1.0):
         subprocess.run([sys.executable, "-m", "alloybot.web", "job", *args, "--frames", "40", "--dt-scale", str(dt_scale), "--out", str(out / name)], cwd=ROOT, check=False)
 
 
-def site_meta():
-    """Everything the page needs for tier 1: inputs, unknowns, outputs, constants, argon table, drop-shape table."""
-    from alloybot import metal as M
-    from alloybot.properties import KEYS, load
+def site_meta(old=None):
+    """Everything the page needs for tier 1: inputs, unknowns, outputs, constants, argon table, drop-shape table.
 
-    g = load()
-    tab = np.asarray(g.table)
-    col = lambda k: np.round(tab[:, KEYS.index(k)], 12).tolist()
+    With ``old`` (a previous meta.json) the argon and drop tables are kept and only the light parts are rewritten."""
+    from alloybot import metal as M
+
+    if old is None:
+        from alloybot.properties import KEYS, load
+
+        g = load()
+        tab = np.asarray(g.table)
+        col = lambda k: np.round(tab[:, KEYS.index(k)], 12).tolist()
+        tables = dict(gas=dict(T=(g.t0 + g.dt * np.arange(tab.shape[0])).tolist(), rho=col("rho"), sigma=col("sigma"), nec=col("nec")), drop=drop_table())
+    else:
+        tables = dict(gas=old["gas"], drop=old["drop"])
     return dict(params={k: dict(label=l, unit=u, default=d, hard=h, valid=v, status=st, source=src, si=f) for k, (l, u, d, h, v, st, src, f) in W.PARAMS.items()},
                 unknown={k: dict(nominal=n, lo=lo, hi=hi, label=l, unit=u, source=src) for k, (n, lo, hi, l, u, src) in W.UNKNOWN.items()},
                 outputs={k: dict(label=l, unit=u, scale=sc, provenance=pv, preliminary=pr, formula=f, tex=tex, group=gr, spark=sp)
                          for k, (l, u, sc, pv, pr, f, tex, gr, sp) in W.OUTPUTS.items()},
                 presets=W.PRESETS, alloys=W.ALLOYS,
-                const=dict(V=M.V, VAPOUR={k: list(v) for k, v in M.VAPOUR.items()}, R_GAS=M.R_GAS, SB=M.SB, MU0=M.MU0, T_BOIL=M.T_BOIL, X_Al=M.X["Al"]),
-                gas=dict(T=(g.t0 + g.dt * np.arange(tab.shape[0])).tolist(), rho=col("rho"), sigma=col("sigma"), nec=col("nec")), drop=drop_table())
+                const=dict(V=M.V, VAPOUR={k: list(v) for k, v in M.VAPOUR.items()}, R_GAS=M.R_GAS, SB=M.SB, MU0=M.MU0, T_BOIL=M.T_BOIL, X_Al=M.X["Al"]), **tables)
 
 
 def drop_table(n=61, ns=201):
@@ -169,6 +175,8 @@ def build(heavy=True):
     if heavy or not (DATA / "meta.json").exists():
         (DATA / "meta.json").write_text(json.dumps(site_meta(), separators=(",", ":")))
         (DATA / "reference.json").write_text(json.dumps(reference_cases(), separators=(",", ":")))
+    else:  # labels, ranges and formulas follow alloybot/web.py; the tables and reference cases need the full build
+        (DATA / "meta.json").write_text(json.dumps(site_meta(json.loads((DATA / "meta.json").read_text())), separators=(",", ":")))
     (DATA / "status.json").write_text(json.dumps(status(), separators=(",", ":")))
     if not (DATA / "library.json").exists():
         (DATA / "library.json").write_text("[]")
