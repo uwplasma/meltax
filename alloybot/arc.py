@@ -38,6 +38,7 @@ from .properties import load
 
 MU0, KB, QE, STEFAN = 4e-7 * np.pi, 1.380649e-23, 1.602176634e-19, 5.670374419e-8
 BIG = 1e12  # stands for the conductivity or viscosity of a wall
+FACES = ((0, 0), (0, -1), (1, 0), (1, -1), (2, -1))  # outer faces where A takes Biot-Savart values (the anode is z = 0)
 PHI_ENDS = (("neumann", "neumann"), ("neumann", "neumann"), ("dirichlet", "neumann"))  # potential: grounded anode
 P_ENDS = (("dirichlet", "dirichlet"), ("dirichlet", "dirichlet"), ("neumann", "dirichlet"))  # pressure: open faces
 
@@ -71,7 +72,6 @@ class Arc:
     rod_radius: float = 1.6e-3  # m
     cone_half_angle: float = 30.0  # degrees
     lead_length: float = 0.1  # m of rod carried as a filament
-    rod_spread: bool = False  # "plane", "cone", "surface": smooth each rod filament over the radius sqrt(I / (pi j_max)) of the current it hands to the gas
     j_max: float = 1.2e8  # A/m^2, cathode current density on the rod axis
     cathode: str = "plane"  # where the current leaves the gas: "plane", "cone", "surface" or "thermionic" (see setup)
     cutoff_radius: float = 3.0e-3  # m, outer radius of the current density on the tip plane (Hsu et al., Eq. 10)
@@ -97,7 +97,7 @@ class Arc:
     pcg_steps: int = 2000  # iteration cap of those solves
     radiation_scale: float = 1.0  # multiplies the net emission; other than 1 only in sensitivity studies
     electron_enthalpy: float = 1.0  # multiplies the electron enthalpy term; other than 1 only in sensitivity studies
-    gas: str = "argon_lte_1atm"
+    gas: str = "argon_lte_1atm_menart"  # Menart and Malik net emission (lines and continuum); _cram... variants in properties.md
 
     @property
     def shape(self):
@@ -262,18 +262,17 @@ def setup(cfg: Arc):
         off_axis = np.minimum(off_axis, r)
         solid |= bodies[-1]
         top = tip + cfg.lead_length * axis
-        # A filament's field grows as 1/r down to `core`; below the tip plane that adds a grid-dependent pinch unless the
-        # rod current is spread over the radius of the current it delivers (rod_spread).
-        c = max(core, np.sqrt(abs(current) / (np.pi * cfg.j_max))) if cfg.rod_spread and cfg.cathode != "thermionic" and current else core
-        # A conducting rod carries its current inside the grid, where magnetic_field() already counts it: the filament
-        # then starts where the current leaves the rod (its last cells in the domain), not at the tip.
-        start = tip + axis * (s[bodies[-1]].max() if cfg.cathode == "thermionic" else 0.0)
-        b_ext += current * (_segment_field(pts, start, top, c) + _segment_field(pts, top * mirror, start * mirror, c))
+        # Inside the domain the rod current is part of the grid current: in the conducting rod ("thermionic") or as the
+        # closure current j_rod below; only the part of the rod outside the domain is a filament.
+        exit_s = s[bodies[-1]].max() if cfg.cathode == "thermionic" else (cfg.edges[2][-1] - tip[2]) / axis[2]
+        start = tip + axis * exit_s
+        b_ext += current * (_segment_field(pts, start, top, core) + _segment_field(pts, top * mirror, start * mirror, core))
         root = tip - axis * tip[2] / axis[2]  # where the rod axis meets the anode
         f = np.clip((pts - root) @ (tip - root) / np.sum((tip - root) ** 2), 0.0, 1.0)
         dist = np.linalg.norm(pts - root - f[..., None] * (tip - root), axis=-1)
         t0 = np.maximum(t0, cfg.t_ambient + (cfg.t_init - cfg.t_ambient) * np.exp(-((dist / cfg.r_init) ** 2)))
     held, above = np.zeros(n, bool), np.zeros(n, bool)  # rod cells at the prescribed temperature; gas that carries no current
+    j_rod = np.zeros(n + (3,))  # current that closes each prescribed cathode sink through its rod, for the magnetic field only
     for body, tip, axis, current in zip(bodies, np.array(cfg.tips), np.array(cfg.axes), cfg.currents):
         if current == 0.0:
             continue
@@ -284,13 +283,20 @@ def setup(cfg: Arc):
             end = np.where(body, s, -np.inf) > s[body].max() - 1e-3
             sink += current * end / np.sum(end * vol)
             held |= end
-        elif cfg.cathode == "plane":
+            continue
+        b, rc = 1.0 / cfg.cutoff_radius, cfg.cutoff_radius
+        for _ in range(200):  # I = 2 pi j_max (1 - (1 + b rc) exp(-b rc)) / b^2
+            b = np.sqrt(2 * np.pi * cfg.j_max * (1 - (1 + b * rc) * np.exp(-b * rc)) / abs(current))
+        # Above the tip plane the rod carries the current with the plane's profile (the continuation that Hsu's Eq. 4,
+        # B from the enclosed current, implies); it enters only the magnetic field.
+        j_rod += (np.sign(current) * cfg.j_max * np.exp(-b * r) * ((s > 0) & (r < rc)))[..., None] * axis
+        if cfg.cathode == "plane":
             # Hsu, Etemadi and Pfender (1983), Sec. II C: the axial density j_max exp(-b r) on the plane through the tip
             # normal to the rod, out to the cutoff radius, with b from the current (their Eq. 10); nothing flows above it.
-            b, rc = 1.0 / cfg.cutoff_radius, cfg.cutoff_radius
-            for _ in range(200):  # I = 2 pi j_max (1 - (1 + b rc) exp(-b rc)) / b^2
-                b = np.sqrt(2 * np.pi * cfg.j_max * (1 - (1 + b * rc) * np.exp(-b * rc)) / abs(current))
-            layer = (s <= 0) & (s > -1.5 * min(v.min() for v in w)) & (r < rc) & ~solid
+            dz = float(np.min(w[2][np.abs(z - tip[2]) < 1.5 * w[2].max()]))  # axial spacing at the tip: one cell layer
+            layer = (s <= 0) & (s > -dz) & (r < rc) & ~solid
+            if not layer.any():
+                raise ValueError("no gas cell under the tip plane: refine the grid near the tip")
             sink += current * layer * np.exp(-b * r) / np.sum(layer * np.exp(-b * r) * vol)
             above |= s > 0
         else:  # on the faces of the cone: "cone" per area normal to the rod, "surface" per area of the cone
@@ -317,6 +323,7 @@ def setup(cfg: Arc):
     t0[held] = cfg.t_rod
     return dict(path=jnp.asarray(path), anode_T=jnp.asarray(anode), held=jnp.asarray(held, jnp.float64), off_axis=jnp.asarray(off_axis),
         dead=jnp.asarray(above & ~solid, jnp.float64),
+        j_rod=jnp.asarray(np.moveaxis(j_rod, -1, 0)), boundary=_boundary_kernel(cfg, x, y, z),
         x=x, y=y, z=z, gasmask=jnp.asarray(~solid, jnp.float64), sink=jnp.asarray(sink), b_ext=jnp.asarray(np.moveaxis(b_ext, -1, 0)),
         T0=jnp.asarray(t0), gas=load(cfg.gas),
         op_phi=flux_form_operator(w, PHI_ENDS, 1.0, 0.0, 1.0), op_p=flux_form_operator(w, P_ENDS, 1.0, 0.0, 1.0),
@@ -331,9 +338,51 @@ def initial(geo):
     return State(geo["T0"], jnp.zeros((3,) + n), tuple(jnp.zeros(n[:ax] + (n[ax] + 1,) + n[ax + 1:]) for ax in range(3)), jnp.zeros(n), jnp.zeros(n))
 
 
+def _boundary_kernel(cfg, x, y, z, block=8):
+    """Data for Biot-Savart values of A on the outer faces: current summed over blocks of block^3 cells, kernels
+    1/|P - X| plus or minus the image below the anode, for the face centres P of the x, y and top faces."""
+    w = widths(cfg)
+    ids = [np.arange(len(c)) // block for c in (x, y, z)]
+    nb = [i[-1] + 1 for i in ids]
+    block_id = (ids[0][:, None, None] * nb[1] + ids[1][None, :, None]) * nb[2] + ids[2][None, None, :]
+    vol = _volume(w)
+    pts = np.stack(np.meshgrid(x, y, z, indexing="ij"), -1)
+    nblk = nb[0] * nb[1] * nb[2]
+    centre = np.stack([np.bincount(block_id.ravel(), (pts[..., a] * vol).ravel(), nblk) for a in range(3)], -1)
+    centre /= np.bincount(block_id.ravel(), np.broadcast_to(vol, pts.shape[:3]).ravel(), nblk)[:, None]
+    e = [np.asarray(v) for v in cfg.edges]
+    faces = []  # face-centre points (m1, m2, 3) of each face in FACES
+    for ax, end in FACES:
+        c = [x, y, z]
+        c[ax] = np.array([e[ax][end]])
+        faces.append(jnp.asarray(np.stack(np.meshgrid(*c, indexing="ij"), -1).squeeze(ax)))
+    return dict(block_id=jnp.asarray(block_id.ravel()), faces=faces, centre=jnp.asarray(centre))
+
+
+def _boundary_rhs(cfg, bk, Jv):
+    """Right-hand side terms 2 g / w^2 that impose the Biot-Savart values g of A on the Dirichlet faces."""
+    w = widths(cfg)
+    Jb = [jax.ops.segment_sum(Jv[i].ravel(), bk["block_id"], bk["centre"].shape[0]) for i in range(3)]
+    out = [jnp.zeros(Jv.shape[1:]) for _ in range(3)]
+    c, ci = bk["centre"], bk["centre"] * jnp.array([1.0, 1.0, -1.0])  # block centres and their images below the anode
+    for (ax, end), P in zip(FACES, bk["faces"]):
+        d = 1.0 / jnp.linalg.norm(P[..., None, :] - c, axis=-1)
+        di = 1.0 / jnp.linalg.norm(P[..., None, :] - ci, axis=-1)
+        for i in range(3):  # A_x, A_y odd about the anode, A_z even
+            g = MU0 / (4 * np.pi) * ((d + di if i == 2 else d - di) @ Jb[i])
+            idx = [slice(None)] * 3
+            idx[ax] = end
+            out[i] = out[i].at[tuple(idx)].add(2.0 * g / w[ax][end] ** 2)
+    return out
+
+
 def magnetic_field(cfg, geo, J):
-    """B of the gas current J (3, nx, ny, nz), mirrored in the anode plane, plus the field of the rods."""
-    A = [geo["fd_axy"].solve(MU0 * J[0]), geo["fd_axy"].solve(MU0 * J[1]), geo["fd_az"].solve(MU0 * J[2])]
+    """B of the gas current J (3, nx, ny, nz) and of the rods: the current closed through each rod inside the domain, A from
+    Biot-Savart values on the outer faces (images below the anode), the rod beyond the domain as a filament."""
+    J = J + geo["j_rod"]
+    vol = _volume(widths(cfg))
+    g = _boundary_rhs(cfg, geo["boundary"], J * vol)
+    A = [geo["fd_axy"].solve(MU0 * J[0] + g[0]), geo["fd_axy"].solve(MU0 * J[1] + g[1]), geo["fd_az"].solve(MU0 * J[2] + g[2])]
 
     def dA(i, ax):  # A_x and A_y are odd in z about the anode, A_z is even; A = 0 on the other faces
         return _ddx(A[i], ax, widths(cfg), ("odd" if i < 2 else None) if ax == 2 else "odd", "odd")
@@ -502,7 +551,7 @@ def diagnostics(cfg: Arc, geo, s: State):
         current_anode=float(np.sum(jz * area)), volts=float(em["volts"]),
         volts_max=float(-jnp.min(em["phi"])), t_max=float(jnp.max(g * s.T)), u_max=float(jnp.max(jnp.abs(s.u))),
         w_min=float(jnp.min(s.u[2])), p_max=float(jnp.max(g * s.p)), p_anode_max=float(jnp.max(s.p[:, :, 0])),
-        p_tip=float(np.max(np.asarray(s.p)[near_tip])), t_max_from_tip=float(np.min(np.linalg.norm(pts[hottest] - tips, axis=-1))),
+        p_tip_max=float(np.max(np.asarray(s.p)[near_tip])), t_max_from_tip=float(np.min(np.linalg.norm(pts[hottest] - tips, axis=-1))),
         jz_anode_max=float(np.max(np.abs(jz))), q_anode_max=float(np.max(q_electron + q_cond + q_rad)),
         anode_power_electron=float(np.sum(q_electron * area)), anode_power_conduction=float(np.sum(q_cond * area)),
         anode_power_radiation=float(np.sum(q_rad * area)), joule_total=float(jnp.sum(em["joule"] * vol)),
@@ -510,6 +559,7 @@ def diagnostics(cfg: Arc, geo, s: State):
         **{f"power_{k}": v for k, v in watts.items()}, power_residual=float(sum(watts.values())),
         electrodes=scalings(cfg, geo, s, em, pr),
     )
+    scal["p_tip"], scal["volts_axis"] = scal["electrodes"][0]["p_tip_axis"], scal["electrodes"][0]["volts_axis"]
     return {k: np.asarray(v) for k, v in out.items()}, scal
 
 
@@ -553,6 +603,8 @@ def scalings(cfg: Arc, geo, s: State, em, pr):
         row["mass_flow_10kK"] = float(np.max(np.sum(rho * np.maximum(-u[2], 0.0) * hot * area[:, :, None], axis=(0, 1))[below]))
         row["lorentz_lateral"] = [float(np.sum((force[i] * vol * sector[:, :, None])[:, :, below])) for i in range(2)]
         top = np.where(below)[0][-1]
+        ix, iy = on_axis(top)  # the cell on the rod axis just under the tip plane: Hsu's phi_D and p_cathode are read there
+        row["volts_axis"], row["p_tip_axis"] = float(-phi[ix, iy, top]), float(np.asarray(s.p)[ix, iy, top])
         centroids = []
         for jz in (J[2, :, :, top], np.asarray(em["Jf"][2][:, :, 0])):
             wgt = jz * area * sector
@@ -576,8 +628,11 @@ def solve(cfg: Arc, steps=20000, chunk=50, tol=5e6, drift=20.0, min_time=5e-4, s
         history.append({k: float(v) for k, v in mon.items()})
         h, span = history[-1], float(mon["dt"]) * chunk * cfg.em_every
         elapsed += span
+        h["solver_capped"] = float(max(h["pcg_phi"], h["pcg_p"]) >= cfg.pcg_steps)
         if log:
             log(f"{done:7d} " + " ".join(f"{k}={v:.4g}" for k, v in h.items()), flush=True)
+            if h["solver_capped"]:
+                log(f"warning: a pressure or potential solve reached its {cfg.pcg_steps}-iteration cap", flush=True)
         steady = len(history) > 1 and all(abs(h[k] - history[-2][k]) < drift * span * abs(h[k]) for k in ("t_max", "u_max", "volts", "t_rod"))
         if not np.isfinite(h["t_max"]) or (elapsed >= min_time and steady and h["change"] < tol * h["dt"]):
             break
