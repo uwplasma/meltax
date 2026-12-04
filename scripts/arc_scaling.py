@@ -15,6 +15,7 @@ from pathlib import Path
 import numpy as np
 
 from alloybot.properties import load as load_gas
+from alloybot.theory import column_field, column_radius, jet_thrust
 
 MU0 = 4e-7 * np.pi
 RES = Path("results/arc")
@@ -43,10 +44,10 @@ def main():
         pc = (np.log(2) - 0.5) * MU0 * I * jm / (2 * np.pi)
         rho = float(gas(np.asarray(s["t_max"]))["rho"])
         a_c, a = np.sqrt(I / (np.pi * jm)), np.sqrt(I / (np.pi * max(s["jz_anode_max"], 1.0)))
-        thrust = MU0 * I**2 / (4 * np.pi) * np.log(a / a_c)
+        thrust = jet_thrust(I, a_c, a)
         pr = gas(np.asarray(e["t_axis_0.5"]))
-        e_col = float(np.sqrt(4 * np.pi * pr["nec"] / pr["sigma"]))
-        r_col = float(np.sqrt(I / (np.pi * pr["sigma"] * e_col)))
+        e_col = float(column_field(pr["sigma"], pr["nec"]))
+        r_col = float(column_radius(I, pr["sigma"], pr["nec"]))
         flux = "/".join(f"{1e3 * e[f'momentum_flux_{x}']:.2f}" for x in (0.25, 0.5, 0.75))
         w(f"| {f.stem} | {I:.0f} | {pc:.0f} | {s['p_tip']:.0f} | {s['p_tip'] / pc:.2f} | {np.sqrt(2 * pc / rho):.0f} | "
           f"{np.sqrt(2 * s['p_tip'] / rho):.0f} | {s['u_max']:.0f} | {1e3 * thrust:.2f} | {flux} | {e_col:.0f} | {e['e_field_mid']:.0f} | "
