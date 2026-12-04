@@ -35,8 +35,9 @@ RESULTS = ROOT / "results"
 CACHE = Path(os.environ.get("ALLOYBOT_WEB_CACHE", Path.home() / ".cache" / "alloybot-web"))
 TIP = "published (Selvaraj & Kube 2026)"
 # name: label, unit, default, hard limits (clamped), validated range (warned), status, source, factor to SI
-PARAMS = {f"I{k}": (f"Current, electrode {k} ({45 + 90 * (k - 1)} deg)", "A", 115.0, (0.0, 600.0), (0.0, 460.0), "published",
-                    "4 x 115 A in the vapour test; arc model run for single arcs of 50-460 A", 1.0) for k in range(1, 5)}
+PARAMS = {f"I{k}": (f"Current, electrode {k} ({pos})", "A", 115.0, (0.0, 600.0), (0.0, 460.0), "published",
+                    "4 x 115 A in the vapour test; arc model run for single arcs of 50-460 A", 1.0)
+          for k, pos in zip(range(1, 5), ("top left", "top right", "bottom right", "bottom left"))}  # clockwise in top view, as in the AlloyBot figure
 PARAMS.update({
     "period": ("Stepping period (0 = steady)", "s", 0.0, (0.0, 60.0), (0.0, 5.0), "not published", "pattern stepped clockwise once per quarter period; no effect on the estimates (the reduced models see the time-mean current of each electrode), only on the scene and the local 3-D run", 1.0),
     "tilt": ("Rod tilt from the vertical", "deg", 35.0, (0.0, 60.0), (25.0, 45.0), "estimated", "from photographs; arc runs 25-45 deg", math.pi / 180),
@@ -53,7 +54,7 @@ PARAMS.update({
     "n": ("Grid cells across (local 3-D run)", "cells", 16.0, (8.0, 48.0), (24.0, 48.0), "numerical", "only for the 3-D run on the local server; results use 24-48 cells, coarser runs are qualitative", 1.0),
 })
 ALLOYS = {"Ti-6Al-4V": {}}  # name: overrides of alloybot.metal.V; add an alloy as a full property set here
-PRESETS = {"4 x 115 A": [115.0] * 4, "50/20/30/40 A stepped": [20.0, 50.0, 40.0, 30.0], "single electrode": [460.0, 0.0, 0.0, 0.0]}
+PRESETS = {"4 x 115 A": [115.0] * 4, "50/20/30/40 A stepped": [50.0, 20.0, 30.0, 40.0], "single electrode": [460.0, 0.0, 0.0, 0.0]}
 # unknown inputs behind the interval: nominal, low, high, label, unit, source (design.PRIOR for the design model)
 def _prior(k, label, unit):
     from . import design as Dm
@@ -307,7 +308,8 @@ def run_job(p, out, frames=20, dt_scale=1.0):
     s, out, t0 = si(p), Path(out), time.time()
     H = P.sessile_drop(s["volume"])["height"]
     R = math.sqrt(s["volume"] / (math.pi * H))  # cylinder of the drop's height and volume (run_pool.balance)
-    I = jnp.asarray([s[f"I{k}"] for k in range(1, 5)])
+    # pool.electrodes puts electrode j at 45 + 90 j degrees: top right, top left, bottom left, bottom right
+    I = jnp.asarray([s["I2"], s["I1"], s["I4"], s["I3"]])
     per = s["period"]
     cur = (lambda t: I) if per <= 0 else (lambda t: I[(jnp.arange(4) + jnp.floor(4 * t / per).astype(int)) % 4])
     el = P.electrodes(H, n=4, r_tip=s["r_tip"], tilt=p["tilt"], gap=s["gap"])

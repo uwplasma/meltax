@@ -193,7 +193,7 @@ const PLOTNOTE=()=>PLOTSTATE==="failed"?'<div class="notice">Charts need Plotly 
 function loadScript(src){return new Promise((ok,no)=>{const e=document.createElement("script");e.src=src;e.crossOrigin="anonymous";e.onload=ok;e.onerror=no;document.head.append(e)})}
 function loadPlotly(){loadScript("https://cdn.jsdelivr.net/npm/plotly.js-dist-min@2.35.2/plotly.min.js").then(()=>{PLOTSTATE="ok";compute();if(VIEWRUN){drawRun();drawRunHist()}},()=>{PLOTSTATE="failed";compute()})}
 let KATEX=null;function withKatex(){return KATEX??=loadScript("https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js")}
-let EXTRA=null,GEN=0,POST=true,M,STATUS,LIB=[],P={},U={},R=null,PIN=null,SEL=0,PLAY=null,STEP=0,SERVER=false;
+let EXTRA=null,GEN=0,POST=true,M,STATUS,LIB=[],P={},U={},R=null,PIN=null,SEL=0,PLAY=null,STEP=0,SERVER=!!document.querySelector("meta[name=alloybot-server]");
 const GROUPS=["Arc","Heat to the button","Melt","Flow and mixing","Evaporation"];
 const INPUT_GROUPS=[["Cycle",["t_melt","period"]],["Geometry",["tilt","gap","r_tip","rod"]],["Button and hearth",["volume","h_contact","h_liquid","emissivity","emissivity_liquid","pressure"]],["3-D run (local server)",["n"]]];
 const LOG=new Set(["h_contact","h_liquid","volume"]);

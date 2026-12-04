@@ -57,6 +57,7 @@ def test_instant_equals_theory_and_design():
     p, _ = W.validate({"I1": 50.0, "I2": 20.0, "I3": 30.0, "I4": 40.0, "volume": 3.4, "h_contact": 7e3, "h_liquid": 2e4, "t_melt": 30.0})
     out = {o["key"]: o for o in W.instant(p)["outputs"]}
     gas, u = load(), {k: v[0] for k, v in W.UNKNOWN.items()}
+    u.update(W.ranges()[2])  # the posterior nominal values the page and the CLI use
     gc, gj = gas(np.asarray(u["T_col"])), gas(np.asarray(u["T_jet"]))
     r_f = 6e-3 - 5e-3 * np.tan(np.deg2rad(35.0))
     ref = dict(E_col=1e-3 * float(T.column_field(gc["sigma"], gc["nec"])), a_col=1e3 * float(T.column_radius(50.0, gc["sigma"], gc["nec"])),
