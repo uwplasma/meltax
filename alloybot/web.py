@@ -46,8 +46,8 @@ PARAMS.update({
     "rod": ("Rod diameter", "mm", 3.2, (1.0, 6.4), (2.4, 4.0), "assumed", "common welding rod, 60 deg cone; drawn in the scene; no effect on the estimates (enters only the arc model)", 1e-3),
     "pressure": ("Argon pressure", "kPa", 101.325, (50.0, 200.0), (50.0, 105.0), "assumed", "1 atm; sets the boiling point and the evaporation; the arc closed forms use 1 atm gas tables", 1e3),
     "volume": ("Button volume", "cm3", 3.4, (0.3, 60.0), (1.0, 25.0), "published", "1-5 cm3 basic crucible (3.4 shown), 25 cm3 large crucible", 1e-6),
-    "h_contact": ("Solid contact conductance (skull on copper)", "W/m2K", 1.0e3, (100.0, 1e5), (1e3, 1e4), "inferred", "about 1e3 with the liquid value below passes all three AlloyBot observations in the two-state balance (results/STATUS.md, results/pool/HANDOFF.md); literature 1e3-1e4 after solid contact (Wang & Matthys, OSTI 462604)", 1.0),
-    "h_liquid": ("Liquid contact conductance (molten bottom on copper)", "W/m2K", 3.0e4, (100.0, 1e5), (1e4, 1e5), "inferred", "at least 3e4 with the solid value above passes the AlloyBot observations (results/STATUS.md); literature 1e4-1e5 for liquid metal on copper (Wang & Matthys)", 1.0),
+    "h_contact": ("Solid contact conductance (skull on copper)", "W/m2K", 1.6e3, (100.0, 1e5), (3e2, 1e4), "inferred", "posterior median from AlloyBot's published observations (results/design/posterior.json); literature 1e3-1e4 after solid contact (Wang & Matthys, OSTI 462604), 300 for a VAR ingot bottom", 1.0),
+    "h_liquid": ("Liquid contact conductance (molten bottom on copper)", "W/m2K", 3.1e4, (100.0, 1e5), (1e4, 1e5), "inferred", "posterior median from AlloyBot's published observations (results/design/posterior.json); literature 1e4-1e5 for liquid metal on copper (Wang & Matthys)", 1.0),
     "emissivity": ("Emissivity of the solid", "1", M.V["emissivity"], (0.05, 1.0), (M.P["emissivity"][1], M.P["emissivity"][2]), "literature", M.P["emissivity"][3], 1.0),
     "emissivity_liquid": ("Emissivity of the liquid", "1", M.V["emissivity_liquid"], (0.05, 1.0), (M.P["emissivity_liquid"][1], M.P["emissivity_liquid"][2]), "literature", M.P["emissivity_liquid"][3], 1.0),
     "t_melt": ("Arc time per melt", "s", 20.0, (0.5, 600.0), (10.0, 150.0), "published", "2 min cycles in the vapour test; 20 s recommended for 3.4 cm3 (results/design/optimise.md); also the length of a 3-D run", 1.0),
@@ -60,7 +60,7 @@ def _prior(k, label, unit):
     from . import design as Dm
 
     lo, hi, _, src = Dm.PRIOR[k]
-    return (Dm.NOMINAL[k], lo, hi, label, unit, src)
+    return (float(Dm.NOMINAL[k]), lo, hi, label, unit, src)
 
 
 UNKNOWN = {
@@ -69,6 +69,7 @@ UNKNOWN = {
     "film": _prior("film", "argon film thickness for evaporation", "m"),
     "spot": _prior("spot", "hot-spot excess over the boundary-layer estimate", "1"),
     "chi": _prior("chi", "share of the other arc power reaching the electrode water", "1"),
+    "nu": _prior("nu", "convection multiplier of the liquid conductivity (Nusselt number)", "1"),
     "T_col": (13e3, 12e3, 15e3, "column axis temperature", "K", "mid-gap axis of the arc runs 12-13 kK, Hsu 15 kK (results/arc/README.md)"),
     "T_jet": (17e3, 15e3, 21e3, "peak arc temperature", "K", "4 x 115 A runs 16.8-17.7 kK; Hsu 200 A 21.2 kK"),
     "j_max": (1.2e8, 6e7, 2.4e8, "cathode current density", "A/m2", "Hsu et al. 1983; assumption for 3.2 mm rods (results/arc/ASSUMPTIONS.md)"),
@@ -92,17 +93,18 @@ OUTPUTS = {
     "P_side": ("Radiated from the side at arc-off", "W", 1.0, "reduced model", False, "side wall radiating per cell (design.column)", r"P_{\rm side}=\sum\epsilon\sigma_{SB}(T^4-T_w^4)\,2\pi R\Delta z", G_HEAT, "emissivity"),
     "P_electrode": ("Into the electrode cooling water", "W", 1.0, "reduced model", True, "share chi of the arc power not delivered to the anode (design.arc)", r"P_e=\chi Q(1/\eta-1)", G_HEAT, "scale"),
     "melt": ("Melt fraction at arc-off", "%", 100.0, "reduced model", False, "transient 1-D enthalpy column of the button (design.column)", r"f=\langle f_\ell(T)\rangle", G_MELT, "h_contact"),
-    "t_full": ("Time to full melt", "s", 1.0, "reduced model", False, "arc-on time with the melt fraction below 0.99 (design.summarize)", r"t_{\rm full}=\int_{\rm on}[f<0.99]\,dt", G_MELT, "scale"),
+    "t_full": ("Time to full melt", "s", 1.0, "reduced model", False, "first time the melt fraction reaches 0.965 (design.first_crossing); shown as 'does not fully melt' when it never does", r"t_{\rm full}=\min\{t: f(t)\ge 0.965\}", G_MELT, "scale"),
     "skull": ("Skull at arc-off", "mm", 1e3, "reduced model", False, "solid layer left on the hearth (design.column)", r"s=\sum(1-f_i)\Delta z", G_MELT, "h_contact"),
     "superheat": ("Mean liquid superheat at arc-off", "K", 1.0, "reduced model", True, "liquid-weighted temperature over the liquidus (design.column)", r"\bar T_\ell-T_{\rm liq}", G_MELT, "scale"),
     "T_top": ("Melt surface temperature at arc-off", "K", 1.0, "reduced model", True, "top cell of the column (design.column)", r"T_{\rm top}", G_MELT, "scale"),
     "T_spot": ("Hot-spot temperature at arc-off", "K", 1.0, "reduced model", True, "surface plus the spot excess, held at the boiling point (design.column)", r"T_s=\min(T+\chi_s\Delta T,\,T_b)", G_MELT, "scale"),
     "T_cool10": ("Surface 10 s after arc-off", "K", 1.0, "reduced model", False, "cooling of the top cell (design.summarize)", r"T_{\rm top}(t_{\rm off}+10\,{\rm s})", G_MELT, "volume"),
     "T_cool30": ("Surface 30 s after arc-off", "K", 1.0, "reduced model", False, "cooling of the top cell (design.summarize)", r"T_{\rm top}(t_{\rm off}+30\,{\rm s})", G_MELT, "volume"),
-    "u_L": ("Lorentz speed in the melt", "m/s", 1.0, "formula", True, "spot currents merged into one column below the surface (theory.lorentz_speed_ring)", r"u_L=\frac{I}{2\pi a_{\rm eff}}\sqrt{\mu_0/\rho},\ a_{\rm eff}^2=\sigma_j^2+r_f^2/2", G_FLOW, "scale"),
+    "u_L": ("Lorentz speed in the melt", "m/s", 1.0, "formula", True, "the larger of the merged-column and the separate-spot estimate (theory.lorentz_speed_ring, as in design.predict)", r"u_L=\frac{I}{2\pi a_{\rm eff}}\sqrt{\mu_0/\rho},\ a_{\rm eff}^2=\sigma_j^2+r_f^2/2", G_FLOW, "scale"),
     "u_L_one": ("Lorentz speed, one arc carrying all the current", "m/s", 1.0, "formula", True, "the same total current through one spot (theory.lorentz_speed)", r"u_1=\frac{I}{2\pi\sigma_j}\sqrt{\mu_0/\rho}", G_FLOW, "scale"),
     "u_M": ("Marangoni surface speed", "m/s", 1.0, "formula", False, "thermocapillary flow under the peak heat flux (theory.marangoni_speed, as in design.summarize)", r"u_M=\sqrt{|\gamma_T|\,q\sqrt{\alpha\nu}/(\mu k)}", G_FLOW, "scale"),
     "t_mix": ("Mixing time of the liquid, lower bound", "s", 1.0, "formula", False, "chaotic stirring at the Marangoni speed over the liquid size (design.summarize); homogenisation is limited by the skull, not by this", r"t\ge\frac{L}{2u}\ln\frac{uL}{D}", G_FLOW, "scale"),
+    "flips": ("Melts to homogeneity (compartment estimate)", "melts", 1.0, "reduced model", True, "each melt mixes melt fraction x (1 - exp(-t_liquid/t_mix)); melts to bring the unmixed part below 1 % (design.summarize); the 3-D flip sequence is pending", r"n=\ln 0.01/\ln(1-f(1-e^{-t_\ell/t_m}))", G_FLOW, "volume"),
     "al_mg": ("Al lost per melt (not yet credible)", "mg", 1.0, "reduced model", True, "evaporation through the argon film, integrated over the cycle (design.summarize); evaporation law under review", r"\int\dot m_{\rm Al}\,dt", G_EVAP, "pressure"),
     "d_al_wt": ("Al change per melt (not yet credible)", "wt.%", 1.0, "reduced model", True, "Al lost minus 6 % of the total mass lost, over the button mass (design.summarize); evaporation law under review", r"100\,(m_{\rm Al}-0.06\,m)/M", G_EVAP, "pressure"),
 }
@@ -181,29 +183,27 @@ def thrusts(Itot, Imax, nact, r_f, j_max):
 
 @lru_cache(maxsize=1)
 def posterior():
-    """Contact conductance (W/m2K) and film (mm) at 5 / 50 / 95 % of the ensemble conditioned on AlloyBot's published
-    observations (results/design/ensemble.md, row 'F1 + F3 (used below)'); None when the design study is absent."""
-    f = RESULTS / "design" / "ensemble.md"
-    if not f.exists():
-        return None
-    row = next(l for l in f.read_text().splitlines() if l.startswith("| F1 + F3 (used below)")).split("|")[1:-1]
-    num = lambda c: [float(x) for x in c.split("/")]
-    return dict(h=num(row[2]), film_mm=num(row[5]), source="results/design/ensemble.md, published observations F1 + F3, 5 / 50 / 95 %")
+    """Percentiles (p05 ... p95) of the unknown inputs conditioned on AlloyBot's published observations
+    (results/design/posterior.json, the single source); None when the design study is absent."""
+    f = RESULTS / "design" / "posterior.json"
+    return json.loads(f.read_text()) if f.exists() else None
 
 
 def ranges():
-    """Unknown-input ranges and the inputs treated as unknown for the intervals: the posterior when it exists."""
-    pins = {"h_contact": (1e3, 1e4), "h_liquid": (1e4, 1e5)}  # literature ranges of the two contact states (Wang & Matthys)
+    """Unknown-input ranges, the inputs treated as unknown, and the nominal unknowns: 5-95 % of the posterior when it exists."""
     po = posterior()
     if po is None:
-        return {}, pins, {}
-    return {"film": (po["film_mm"][0] * 1e-3, po["film_mm"][2] * 1e-3)}, pins, {"film": po["film_mm"][1] * 1e-3}
+        return {}, {"h_contact": (3e2, 1e4), "h_liquid": (1e4, 1e5)}, {}
+    q = po["params"]
+    rng = {k: (q[k]["p05"], q[k]["p95"]) for k in UNKNOWN if k in q}
+    pins = {"h_contact": (q["h"]["p05"], q["h"]["p95"]), "h_liquid": (q["h_liquid"]["p05"], q["h_liquid"]["p95"])}
+    return rng, pins, {k: q[k]["p50"] for k in UNKNOWN if k in q}
 
 
 def design_params(s, u):
     """Parameters of alloybot.design.predict from the page inputs (SI) and the unknowns."""
     return dict(h=s["h_contact"], h_liquid=s["h_liquid"], qa=u["qa"], eta=u["eta"], emissivity=s["emissivity_liquid"], emissivity_solid=s["emissivity"],
-                tilt=s["tilt"] * 180 / math.pi, gap=s["gap"], r_tip=s["r_tip"], pressure=s["pressure"], film=u["film"], spot=u["spot"], chi=u["chi"])
+                tilt=s["tilt"] * 180 / math.pi, gap=s["gap"], r_tip=s["r_tip"], pressure=s["pressure"], film=u["film"], spot=u["spot"], chi=u["chi"], nu=u["nu"])
 
 
 def reduced(s, u):
@@ -219,15 +219,13 @@ def reduced(s, u):
     r_f = abs(s["r_tip"] - s["gap"] * np.tan(s["tilt"]))  # arc foot: the rod axis continued to the melt (design.foot_radius)
     p_c = T.pinch_pressure_exponential(Imax, u["j_max"])
     F4, F1 = thrusts(Itot, Imax, nact, r_f, u["j_max"])
-    mass_mg = v["rho"] * s["volume"] * 1e6
-    al_cap = WT_AL * mass_mg  # cannot lose more Al than the button holds
-    d["al_clamped"] = d["al_mg"] > al_cap
-    d["al_mg"], d["d_al_wt"] = min(d["al_mg"], al_cap), min(d["d_al_wt"], 100 * WT_AL)
-    d["boiling"] = bool(d["T_top"] >= Dm.t_boil(s["pressure"]) - 1.5 or d["boils"])
+    d["t_full_raw"], d["t_full"] = d["t_full"], d["t_full_or_ton"]
+    d["t_mix"] = d["t_mix"] if math.isfinite(d["t_mix"]) else 0.0  # no arc, no stirring  # design.summarize: inf when the button never melts through
+    d["al_clamped"], d["boiling"] = bool(d["loss_capped"]), bool(d["boils"])
     if Itot < 1e-9:  # no arc
         return dict(d, E_col=0.0, a_col=0.0, p_pinch=0.0, u_jet=0.0, F_four=0.0, F_one=0.0, u_L=0.0, u_L_one=0.0, boils=bool(d["boils"]))
     return dict(d, E_col=E, a_col=T.column_radius(Imax, gc["sigma"], gc["nec"]), p_pinch=p_c, u_jet=T.jet_speed(Imax, None, gj["rho"], j_max=u["j_max"]),
-                F_four=F4, F_one=F1, u_L=T.lorentz_speed_ring(Itot, max(nact, 1), u["sigma_j"], r_f, v["rho"]), u_L_one=T.lorentz_speed(Itot, u["sigma_j"], v["rho"]),
+                F_four=F4, F_one=F1, u_L=max(T.lorentz_speed_ring(Itot, max(nact, 1), u["sigma_j"], r_f, v["rho"]), T.lorentz_speed(Itot / max(nact, 1), u["sigma_j"], v["rho"])), u_L_one=T.lorentz_speed(Itot, u["sigma_j"], v["rho"]),
                 boils=bool(d["boils"]))
 
 
@@ -265,7 +263,7 @@ def _instant(key):
         out.append(dict(key=k, label=label, unit=unit, value=v0 * scale, lo=min(lo, hi) * scale, hi=max(lo, hi) * scale,
                         provenance=prov, preliminary=prelim, formula=formula,
                         drivers=sorted(([n, d] for n, d in drivers.items() if d > 0), key=lambda x: -x[1])[:6]))
-    return out, dict(boils=bool(f0["boils"]), boiling=f0["boiling"], al_clamped=bool(f0["al_clamped"]), melted=f0["melt_max"] >= 0.99, liquid=f0["melt"] >= 0.01)
+    return out, dict(boils=bool(f0["boils"]), boiling=f0["boiling"], al_clamped=bool(f0["al_clamped"]), melted=bool(f0["melts_fully"]), liquid=f0["melt"] >= 0.01)
 
 
 def instant(p):
@@ -273,7 +271,7 @@ def instant(p):
     t0 = time.time()
     out, st = _instant(tuple(sorted(p.items())))
     warn = (["the melt surface reaches the boiling point: outside the validity of the model (the evaporation law that limits it is under review)"] if st["boiling"] else [])
-    warn += ["the Al loss reached the Al in the button and was clamped: the evaporation law is under review"] if st["al_clamped"] else []
+    warn += ["the mass loss reached the button mass and was capped: outside the validity of the model"] if st["al_clamped"] else []
     warn += [] if st["melted"] else ["the button does not melt through during the arc time: the time to full melt is not defined"]
     return dict(outputs=out, warnings=warn, state=st, wall_ms=1e3 * (time.time() - t0), command=command("instant", p))
 

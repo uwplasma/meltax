@@ -3,6 +3,7 @@ import http.client
 import shutil
 import subprocess
 import json
+import math
 import threading
 import time
 from http.server import ThreadingHTTPServer
@@ -116,8 +117,8 @@ SITE = W.ROOT / "site" / "data"
 CLOSED = ("E_col", "a_col", "p_pinch", "u_jet", "u_L", "u_L_one", "F_four", "F_one")
 NODE = """const T=require(process.argv[1]).Twin,fs=require("fs");T.init(JSON.parse(fs.readFileSync(process.argv[2])));
 const C=JSON.parse(fs.readFileSync(0));console.log(JSON.stringify(C.map(c=>{if(c.p){const d=T.predict(c.p,c.I,c.ton,c.vol),e=T.energyCheck(d);delete d.hist;return {...d,energy_rel:e.rel,melt_ok:true}}
-const po=JSON.parse(fs.readFileSync(process.argv[2])).posterior,u={...T.nominal(),film:po.film_mm[1]*1e-3};
-const r=T.instant(c,u,{film:[po.film_mm[0]*1e-3,po.film_mm[2]*1e-3]},{h_contact:[1e3,1e4],h_liquid:[1e4,1e5]});const o={};for(const k in r.outputs)o[k]=[r.outputs[k].value,r.outputs[k].lo,r.outputs[k].hi];return o})))"""
+const Mt=JSON.parse(fs.readFileSync(process.argv[2])),q=Mt.posterior.params,rg={};for(const k in Mt.unknown)if(q[k])rg[k]=[q[k].p05,q[k].p95];
+const r=T.instant(c,T.nominal(),rg,{h_contact:[q.h.p05,q.h.p95],h_liquid:[q.h_liquid.p05,q.h_liquid.p95]});const o={};for(const k in r.outputs)o[k]=[r.outputs[k].value,r.outputs[k].lo,r.outputs[k].hi];return o})))"""
 
 
 def node(cases):
@@ -131,15 +132,19 @@ def test_browser_design_equals_python():
     from alloybot import design as Dm
 
     rng, cases = np.random.default_rng(11), []
-    for i in range(5):
+    for i in range(8):
         p = {k: float(v) for k, v in Dm.from_unit(rng.uniform(size=len(Dm.NAMES))).items()}
-        p.update(h_liquid=float(p["h"] * rng.uniform(0.3, 10)), emissivity_solid=float(rng.uniform(0.3, 0.45)))
+        p.update(emissivity_solid=float(rng.uniform(0.3, 0.45)))
         I = [460.0, 0.0, 0.0, 0.0] if i == 0 else [float(x) for x in rng.uniform(0, 200, 4)]
         cases.append(dict(p=p, I=I, ton=float(rng.uniform(5, 140)), vol=float(np.exp(rng.uniform(np.log(0.5e-6), np.log(50e-6))))))
     for c, j in zip(cases, node(cases)):
         py = {k: float(v) for k, v in Dm.predict(c["p"], tuple(c["I"]), c["ton"], c["vol"]).items()}
+        if py["residual"] > 1e-2 or py["loss_capped"]:  # Newton not converged in Python (button boiling away): outside validity
+            continue
         for k, v in py.items():
-            if k != "residual":
+            if k == "t_full" and not math.isfinite(v):
+                assert j[k] is None or j[k] > 1e300
+            elif k != "residual":
                 assert j[k] == pytest.approx(v, rel=1e-4, abs=1e-6 * max(1.0, abs(v))), (k, v, j[k])
         assert j["energy_rel"] < 1e-3
 

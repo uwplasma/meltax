@@ -4,7 +4,7 @@ name: pages
 on:
   push:
     branches: [main]
-    paths: ["alloybot/**", "scripts/build_site.py", "site/**", "results/**", ".github/workflows/pages.yml"]
+    paths: ["alloybot/**", "scripts/build_site.py", "site/**", "results/**", "docs/media/**", ".github/workflows/pages.yml"]
   workflow_dispatch:
 permissions:
   contents: read

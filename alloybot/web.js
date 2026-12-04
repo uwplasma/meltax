@@ -67,19 +67,19 @@
   function si(p) { const o = { alloy: p.alloy }; for (const k in D.params) o[k] = p[k] * D.params[k].si; return o; }
   const colCache = new Map();
   function designParams(s, u) { return { h: s.h_contact, h_liquid: s.h_liquid, qa: u.qa, eta: u.eta, emissivity: s.emissivity_liquid, emissivity_solid: s.emissivity,
-    tilt: s.tilt * 180 / PI, gap: s.gap, r_tip: s.r_tip, pressure: s.pressure, film: u.film, spot: u.spot, chi: u.chi }; }
+    tilt: s.tilt * 180 / PI, gap: s.gap, r_tip: s.r_tip, pressure: s.pressure, film: u.film, spot: u.spot, chi: u.chi, nu: u.nu }; }
   function reduced(s, u) { // web.reduced: design.predict for the button and the arc heat, theory's closed forms for the arc and the flow
     const C = D.const, V = C.V, I = [s.I1, s.I2, s.I3, s.I4], Itot = I.reduce((a, b) => a + b), Imax = Math.max(...I), nact = I.filter(x => x > 0.5).length;
     const dp = designParams(s, u), key = JSON.stringify([dp, I, s.t_melt, s.volume]);
     let d = colCache.get(key); if (!d) { d = predict(dp, I, s.t_melt, s.volume); if (colCache.size > 200) colCache.clear(); colCache.set(key, d); }
     const gc = gas(u.T_col), gj = gas(u.T_jet), E = Math.sqrt(4 * PI * gc.nec / gc.sigma), rf = Math.abs(s.r_tip - s.gap * Math.tan(s.tilt));
     const pc = (Math.log(2) - 0.5) * C.MU0 * Imax * u.j_max / (2 * PI), [F4, F1] = thrusts(Itot, Imax, nact, rf, u.j_max);
-    const aeff = Math.sqrt(u.sigma_j ** 2 + 0.5 * rf ** 2 * (Math.max(nact, 1) > 1)), mass_mg = V.rho * s.volume * 1e6, cap = 0.06 * mass_mg;
-    d = { ...d, al_clamped: d.al_mg > cap, al_mg: Math.min(d.al_mg, cap), d_al_wt: Math.min(d.d_al_wt, 6.0), boiling: !!(d.T_top >= tBoil(s.pressure) - 1.5 || d.boils) };
+    const aeff = Math.sqrt(u.sigma_j ** 2 + 0.5 * rf ** 2 * (Math.max(nact, 1) > 1));
+    d = { ...d, t_full_raw: d.t_full, t_full: d.t_full_or_ton, t_mix: isFinite(d.t_mix) ? d.t_mix : 0, al_clamped: !!d.loss_capped, boiling: !!d.boils };
     if (Itot < 1e-9) return { ...d, E_col: 0, a_col: 0, p_pinch: 0, u_jet: 0, F_four: 0, F_one: 0, u_L: 0, u_L_one: 0, boils: !!d.boils, r_foot: rf };
     return { ...d, E_col: E, a_col: Math.sqrt(Imax / (PI * gc.sigma * E)), p_pinch: pc, u_jet: Math.sqrt(2 * pc / gj.rho),
       F_four: F4, F_one: F1,
-      u_L: Itot / (2 * PI * aeff) * Math.sqrt(C.MU0 / V.rho), u_L_one: Itot / (2 * PI * u.sigma_j) * Math.sqrt(C.MU0 / V.rho), boils: !!d.boils, r_foot: rf }; }
+      u_L: Math.max(Itot / (2 * PI * aeff), Itot / Math.max(nact, 1) / (2 * PI * u.sigma_j)) * Math.sqrt(C.MU0 / V.rho), u_L_one: Itot / (2 * PI * u.sigma_j) * Math.sqrt(C.MU0 / V.rho), boils: !!d.boils, r_foot: rf }; }
   function thrusts(Itot, Imax, nact, rf, jmax) { // web.thrusts: merged ring held in a_c < R_r < a_m, separate arcs beyond the merged column
     const C = D.const, am = C.A_MERGED, ac = I_ => Math.sqrt(I_ / (PI * jmax)), n = Math.max(nact, 1);
     if (Itot < 1e-9) return [0, 0];
@@ -115,7 +115,7 @@
       for (const [n, d] of dev[k]) dr[n] = Math.max(dr[n] || 0, Math.abs(d) * sc);
       out[k] = { value: v0 * sc, lo: Math.min(lo, hi) * sc, hi: Math.max(lo, hi) * sc,
         drivers: Object.entries(dr).filter(([, d]) => d > 0).sort((a, b) => b[1] - a[1]).slice(0, 6) }; }
-    return { outputs: out, boils: f0.boils, geometry: f0, runs, state: { boiling: f0.boiling, al_clamped: f0.al_clamped, melted: f0.melt_max >= 0.99, liquid: f0.melt >= 0.01, arc: f0.P_anode > 0 } };
+    return { outputs: out, boils: f0.boils, geometry: f0, runs, state: { boiling: f0.boiling, al_clamped: f0.al_clamped, melted: !!f0.melts_fully, liquid: f0.melt >= 0.01, arc: f0.P_anode > 0 } };
   }
   function nominalOutputs(p, u = nominal()) { const f = reduced(si(p), u), o = {}; for (const k in D.outputs) o[k] = f[k] * D.outputs[k].scale; return o; }
 
@@ -137,8 +137,8 @@
   function tridiag(a, b, c, r) { const n = b.length, cp = new Float64Array(n), dp = new Float64Array(n);
     cp[0] = c[0] / b[0]; dp[0] = r[0] / b[0]; for (let i = 1; i < n; i++) { const m = b[i] - a[i] * cp[i - 1]; cp[i] = c[i] / m; dp[i] = (r[i] - a[i] * dp[i - 1]) / m; }
     const x = new Float64Array(n); x[n - 1] = dp[n - 1]; for (let i = n - 2; i >= 0; i--) x[i] = dp[i] - cp[i] * x[i + 1]; return x; }
-  function column(R, H, power, qpk0, nSpots, aSpot, tOn, p, tEnd = 150.0, n = 32) { // design.column: implicit Euler, Newton on the tridiagonal Jacobian
-    const V = D.const.V, C = D.const, nu = D.dsn.NU, dz = H / n, A = PI * R * R, rho = V.rho, Tw = V.T_water, Ts = V.T_sol, Tl = V.T_liq, Tw4 = Tw ** 4, SB = C.SB;
+  function column(R, H, power, qpk0, nSpots, aSpot, tOn, p, tEnd = 150.0, n = 32) { // design.column (round 2): contact state and spots lagged one step
+    const V = D.const.V, C = D.const, nu = p.nu ?? D.dsn.NU, dz = H / n, A = PI * R * R, rho = V.rho, Tw = V.T_water, Ts = V.T_sol, Tl = V.T_liq, Tw4 = Tw ** 4, SB = C.SB;
     const alpha = V.k_liq / (rho * V.cp_liq), nuk = V.mu / rho, qpk = qpk0 + 1.0;
     const uM = Math.sqrt(Math.abs(V.dgamma_dT) * qpk * Math.sqrt(alpha * nuk) / (V.mu * V.k_liq));
     const dTs = p.spot * qpk / V.k_liq * Math.sqrt(alpha * aSpot / uM), fa = Math.min(nSpots * PI * aSpot * aSpot / A, 1.0), Tb = tBoil(p.pressure);
@@ -149,63 +149,72 @@
     const mf = T => (sp(T - Ts) - sp(T - Tl)) / dTm, dmf = T => (sig((T - Ts) / 3) - sig((T - Tl) / 3)) / dTm;
     const en = T => V.cp_sol * T + (hl - V.cp_sol * Tl) * mf(T) + (V.cp_liq - V.cp_sol) * sp(T - Tl);
     const den = T => V.cp_sol + (hl - V.cp_sol * Tl) * dmf(T) + (V.cp_liq - V.cp_sol) * sig((T - Tl) / 3);
-    const evap = T => { if (T <= 1500.0) return [0, 0, 0]; const Tc = Math.min(Math.max(T, 1500.0), Tb - 1.0), [f, q] = evaporation(Tc, p.film, p.pressure); let m = 0; for (const k in f) m += f[k]; return [f.Al, m, q]; };
+    const evap = T => { const [f, q] = evaporation(T, p.film, p.pressure); let m = 0; for (const k in f) m += f[k]; return [f.Al, m, q]; };
     const kcell = T => { const ks = V.k_300 + (V.k_sol - V.k_300) * Math.min(Math.max((T - 300.0) / (Ts - 300.0), 0), 1); return ks + mf(T) * (nu * V.k_liq - ks); };
-    const hLiq = p.h_liquid ?? p.h, Rseat = p.R_seat ?? V.R_seat ?? 0.0;
-    const losses = Tt => { const Tp = -sp(-(Tt + Math.min(Math.max(mf(Tt), 0), 1) * dTs - Tb), 10.0) + Tb, a0 = evap(Tt), a1 = evap(Tp), mix = (x0, x1) => (1 - fa) * x0 + fa * x1;
-      return [mix(rad(Tt), rad(Tp)), mix(a0[2], a1[2]), mix(a0[0], a1[0]), mix(a0[1], a1[1]), Tp]; };
-    const topLoss = Tt => { const l = losses(Tt); return l[0] + l[1]; };
-    const baseFlux = (T0, k0) => { const hc = p.h + Math.min(Math.max(mf(T0), 0), 1) * (hLiq - p.h); return (T0 - Tw) / (1 / hc + Rseat + 0.5 * dz / k0); };
+    const hLiq = p.h_liquid ?? p.h, Rseat = p.R_seat ?? V.R_seat ?? 0.0, hcon = T0 => p.h + Math.min(Math.max(mf(T0), 0), 1) * (hLiq - p.h);
+    const spots = Tt => { const Tp = -sp(-(Tt + Math.min(Math.max(mf(Tt), 0), 1) * dTs - Tb), 10.0) + Tb, e = evap(Tp); return [rad(Tp), e[2], e[0], e[1], Tp]; };
+    const losses = (Tt, spt) => { const e = evap(Tt), mix = (x0, x1) => (1 - fa) * x0 + fa * x1; return [mix(rad(Tt), spt[0]), mix(e[2], spt[1]), mix(e[0], spt[2]), mix(e[1], spt[3])]; };
+    const topLoss = (Tt, spt) => { const l = losses(Tt, spt); return l[0] + l[1]; };
     const kf = new Float64Array(n), r = new Float64Array(n), a = new Float64Array(n), b = new Float64Array(n), c = new Float64Array(n), cp = new Float64Array(n), dp = new Float64Array(n), dT = new Float64Array(n);
     const trial = new Float64Array(n), best = new Float64Array(n), k = new Float64Array(n), h0 = new Float64Array(n);
-    function res(T, dt, on, out) { // residual rho dz (h - h0)/dt - net heat; returns [base, side, top]
-      let side = 0;
+    let hc = p.h, spt = null;
+    const baseFlux = T0 => (T0 - Tw) / (1 / hc + Rseat + 0.5 * dz / k[0]);
+    function res(T, dt, on, out) { let side = 0;
       for (let i = 0; i < n; i++) { const Ti = T[i], s = rad(Ti) * 2 * dz / R; out[i] = rho * dz * (en(Ti) - h0[i]) / dt + s; side += s; }
       for (let i = 0; i < n - 1; i++) { const F = -kf[i] * (T[i + 1] - T[i]) / dz; out[i] += F; out[i + 1] -= F; }
-      const top = topLoss(T[n - 1]); out[n - 1] -= on * power / A - top; const base = baseFlux(T[0], k[0]); out[0] += base; return [base, side]; }
+      out[n - 1] -= on * power / A - topLoss(T[n - 1], spt); const base = baseFlux(T[0]); out[0] += base; return [base, side]; }
     const dts = timeGrid(tEnd), rows = []; let T = new Float64Array(n).fill(300.0), t = 0;
     rows.E0 = rho * dz * A * n * en(300.0);
     for (const dt of dts) {
       const on = Math.min(Math.max((tOn - t) / dt, 0), 1);
       for (let i = 0; i < n; i++) { k[i] = kcell(T[i]); h0[i] = en(T[i]); }
       for (let i = 0; i < n - 1; i++) kf[i] = 2 * k[i + 1] * k[i] / (k[i + 1] + k[i]);
+      hc = hcon(T[0]); spt = spots(T[n - 1]);
       const Tn = Float64Array.from(T);
       for (let it = 0; it < 6; it++) {
         res(Tn, dt, on, r); let rm = 0; for (let i = 0; i < n; i++) rm = Math.max(rm, Math.abs(r[i]));
-        if (rm * dt / (rho * dz * V.cp_liq) < 1e-11) break; // converged: further sweeps of design.column do not move T
+        if (rm * dt / (rho * dz * V.cp_liq) < 1e-11) break;
         for (let i = 0; i < n; i++) { b[i] = rho * dz * den(Tn[i]) / dt + drad(Tn[i]) * 2 * dz / R + (i > 0 ? kf[i - 1] / dz : 0) + (i < n - 1 ? kf[i] / dz : 0); a[i] = i > 0 ? -kf[i - 1] / dz : 0; c[i] = i < n - 1 ? -kf[i] / dz : 0; }
-        const e = 1e-3; b[n - 1] += (topLoss(Tn[n - 1] + e) - topLoss(Tn[n - 1] - e)) / (2 * e); b[0] += (baseFlux(Tn[0] + e, k[0]) - baseFlux(Tn[0] - e, k[0])) / (2 * e);
+        const e = 1e-3; b[n - 1] += (topLoss(Tn[n - 1] + e, spt) - topLoss(Tn[n - 1] - e, spt)) / (2 * e); b[0] += 1 / (1 / hc + Rseat + 0.5 * dz / k[0]);
         cp[0] = c[0] / b[0]; dp[0] = r[0] / b[0]; for (let i = 1; i < n; i++) { const m = b[i] - a[i] * cp[i - 1]; cp[i] = c[i] / m; dp[i] = (r[i] - a[i] * dp[i - 1]) / m; }
         dT[n - 1] = dp[n - 1]; for (let i = n - 2; i >= 0; i--) dT[i] = dp[i] - cp[i] * dT[i + 1];
         let bv = Infinity;
         for (const f of STEPS) { for (let i = 0; i < n; i++) trial[i] = Tn[i] - f * Math.min(Math.max(dT[i], -500), 500); res(trial, dt, on, dp);
           let m = 0; for (let i = 0; i < n; i++) m = Math.max(m, Math.abs(dp[i])); if (m < bv) { bv = m; best.set(trial); }
-          if (f === 1.0 && m < 0.1 * rm) break; } // the full step already reduced the residual tenfold: design.column picks it too
+          if (f === 1.0 && m < 0.1 * rm) break; }
         Tn.set(best); }
       const [base, side] = res(Tn, dt, on, r); let err = 0; for (let i = 0; i < n; i++) err = Math.max(err, Math.abs(r[i])); err *= dt / (rho * dz * V.cp_liq);
-      const [radt, ev, al, mt, Tp] = losses(Tn[n - 1]); let fs = 0, sk = 0, ft = 0, E = 0;
+      const [radt, ev, al, mt] = losses(Tn[n - 1], spt), Tp = spots(Tn[n - 1])[4]; let fs = 0, sk = 0, ft = 0, E = 0;
       for (let i = 0; i < n; i++) { const f = Math.min(Math.max(mf(Tn[i]), 0), 1); fs += f; sk += (1 - f) * dz; ft += f * Tn[i]; E += en(Tn[i]); }
       rows.push([t + dt, fs / n, sk, Tn[n - 1], Tp, radt * A, ev * A, base * A, side * A, al * A, mt * A, ft / Math.max(fs, 1e-9), on, err, rho * dz * A * E]);
       T = Tn; t += dt; }
     return rows; }
   const STEPS = [1.0, 0.5, 0.25];
   const KEYS = ["t", "melt", "skull", "T_top", "T_spot", "P_rad", "P_evap", "P_hearth", "P_side", "al_rate", "mass_rate", "T_liquid", "on", "residual", "energy"];
-  function predict(p, currents, tOn, volume, tEnd = 150.0, n = 32) { // design.predict
+  function firstCrossing(t, x, level) { let i = x.findIndex(v => v >= level); if (i < 0) return Infinity; if (i === 0) return t[0];
+    const i0 = i - 1, fr = Math.min(Math.max((level - x[i0]) / (x[i] > x[i0] ? x[i] - x[i0] : 1.0), 0), 1); return t[i0] + fr * (t[i] - t[i0]); }
+  function predict(p, currents, tOn, volume, tEnd = 150.0, n = 32) { // design.predict (round 2)
     const V = D.const.V, a = D.dsn.arc, s = D.dsn.spread, [R, Hh] = button(volume), I = currents.map(Number), rf = Math.abs(p.r_tip - p.gap * Math.tan(p.tilt * PI / 180));
     const gq = (p.gap / 5e-3) ** a.gap_q, Q = I.map(x => x * a.q115 * (Math.max(x, 1.0) / 115.0) ** a.bq * gq * p.qa), sQ = Q.reduce((u, v) => u + v), sI = I.reduce((u, v) => u + v);
     const volts = Q.map((q, i) => q / Math.max(I[i], 1e-12) / p.eta), land = s.w * captured2(R, rf, s.s1) + (1 - s.w) * captured2(R, rf, s.s2), qpk = Q.map(q => q * s.w / (2 * PI * s.s1 ** 2));
     const nS = I.filter(x => x > 0.5).length, rows = column(R, Hh, sQ * land, Math.max(...qpk), nS, s.s1, tOn, p, tEnd, n), H = { energy0: rows.E0 }; KEYS.forEach((k, j) => H[k] = rows.map(r => r[j]));
-    const dt = H.t.map((x, i) => x - (i ? H.t[i - 1] : 0)), iOn = argmin(H.t.map(x => Math.abs(x - tOn))), at = k => H[k][iOn], mass = V.rho * volume;
-    const al = H.al_rate.reduce((u, v, i) => u + v * dt[i], 0), lost = H.mass_rate.reduce((u, v, i) => u + v * dt[i], 0), qq = Math.max(...qpk) + 1.0;
-    const uM = Math.sqrt(Math.abs(V.dgamma_dT) * qq * Math.sqrt((V.k_liq / (V.rho * V.cp_liq)) * (V.mu / V.rho)) / (V.mu * V.k_liq));
-    const tLiq = H.melt.reduce((u, v, i) => u + dt[i] * H.on[i] * v, 0), Lm = Math.max(at("melt") * volume ** (1 / 3), 1e-4), tmix = 0.5 * Lm / uM * Math.log(uM * Lm / 5e-9);
-    const sig = H.melt.map((m, i) => H.on[i] / (1 + Math.exp(-(0.99 - m) / 0.003))), i10 = argmin(H.t.map(x => Math.abs(x - (tOn + 10)))), i30 = argmin(H.t.map(x => Math.abs(x - (tOn + 30))));
-    const aeff = Math.sqrt(V.sigma_j ** 2 + 0.5 * rf ** 2 * (Math.max(nS, 1) > 1)), uL = sI / (2 * PI * aeff) * Math.sqrt(D.const.MU0 / V.rho);
-    return { melt: at("melt"), melt_max: Math.max(...H.melt), t_full: sig.reduce((u, v, i) => u + v * dt[i], 0), skull: at("skull"), T_top: at("T_top"), T_spot: at("T_spot"),
-      superheat: at("T_liquid") - V.T_liq, P_rad: at("P_rad"), P_evap: at("P_evap"), P_hearth: at("P_hearth"), P_side: at("P_side"), al_mg: al * 1e6, mass_mg: lost * 1e6,
-      d_al_wt: 100 * (al - 0.06 * lost) / mass, u_M: uM, t_mix: tmix, efolds: tLiq / tmix, T_cool10: H.T_top[i10], T_cool30: H.T_top[i30], residual: Math.max(...H.residual),
+    const dt = H.t.map((x, i) => x - (i ? H.t[i - 1] : 0)), iOn = argmin(H.t.map(x => Math.abs(x - tOn))), at = k => H[k][iOn], mass = V.rho * volume, Tb = tBoil(p.pressure), wAl = D.dsn.WT_AL;
+    const lost = Math.min(H.mass_rate.reduce((u, v, i) => u + v * dt[i], 0), mass), lostRaw = H.mass_rate.reduce((u, v, i) => u + v * dt[i], 0);
+    const al = Math.min(H.al_rate.reduce((u, v, i) => u + v * dt[i], 0), Math.min(wAl * mass, lost)), hot = H.on.reduce((u, v) => u + v, 0) > 0, qq = Math.max(...qpk);
+    const uM = qq > 0 ? Math.sqrt(Math.abs(V.dgamma_dT) * (qq + 1.0) * Math.sqrt((V.k_liq / (V.rho * V.cp_liq)) * (V.mu / V.rho)) / (V.mu * V.k_liq)) : 0;
+    const tLiq = H.melt.reduce((u, v, i) => u + dt[i] * H.on[i] * v, 0), Lm = Math.max(at("melt") * volume ** (1 / 3), 1e-4), um = Math.max(uM, 1e-9);
+    const tmix = uM > 0 ? 0.5 * Lm / um * Math.log(um * Lm / 5e-9) : Infinity, mixed = Math.min(Math.max(at("melt") * (1 - Math.exp(-tLiq / tmix)), 1e-3), 0.999);
+    const i10 = argmin(H.t.map(x => Math.abs(x - (tOn + 10)))), i30 = argmin(H.t.map(x => Math.abs(x - (tOn + 30)))), tFull = firstCrossing(H.t, H.melt, D.dsn.FULL);
+    const ns = Math.max(nS, 1), sj = V.sigma_j, ring = sI / (2 * PI * Math.sqrt(sj ** 2 + 0.5 * rf ** 2 * (ns > 1))) * Math.sqrt(D.const.MU0 / V.rho), single = sI / ns / (2 * PI * sj) * Math.sqrt(D.const.MU0 / V.rho);
+    const Ttr = Math.max(...H.T_top);
+    const out = { melt: at("melt"), melt_max: Math.max(...H.melt), t_full: tFull, melts_fully: isFinite(tFull) ? 1 : 0, t_full_or_ton: isFinite(tFull) ? tFull : tOn, skull: at("skull"),
+      T_top: Math.min(at("T_top"), Tb), T_spot: Math.min(at("T_spot"), Tb), superheat: at("melt") > 0.01 ? Math.max(at("T_liquid") - V.T_liq, 0) : 0,
+      P_rad: at("P_rad"), P_evap: at("P_evap"), P_hearth: at("P_hearth"), P_side: at("P_side"), al_mg: al * 1e6, mass_mg: lost * 1e6,
+      d_al_wt: 100 * (al - wAl * lost) / Math.max(mass - lost, 1e-12), loss_capped: lostRaw >= mass ? 1 : 0, u_M: hot ? uM : 0, t_mix: tmix, efolds: tLiq / tmix,
+      flips: Math.log(0.01) / Math.log1p(-mixed), T_cool10: Math.min(H.T_top[i10], Tb), T_cool30: Math.min(H.T_top[i30], Tb), residual: Math.max(...H.residual), T_top_raw: Ttr,
       landed: sQ * land, capture: land, P_anode: sQ, volts: volts.reduce((u, v, i) => u + v * I[i], 0) / Math.max(sI, 1e-9), P_electrode: p.chi * sQ * (1 / p.eta - 1),
-      q_peak: Math.max(...qpk), u_L: uL, boils: H.T_spot[iOn] >= tBoil(p.pressure) - 1.5 ? 1 : 0, hist: H, R, H: Hh, foot: rf }; }
+      q_peak: Math.max(...qpk), u_L: Math.max(ring, single), T_boil: Tb, hist: H, R, H: Hh, foot: rf };
+    out.boils = Math.max(Ttr, out.T_spot) >= Tb - 1.5 ? 1 : 0; return out; }
   const argmin = a => a.reduce((b, v, i) => v < a[b] ? i : b, 0);
   function design(T, p) { // trilinear interpolation of the design-model table (data/design.json) in log current, log volume, arc time
     const g = T.grid, I = [p.I1, p.I2, p.I3, p.I4], Ie = I.reduce((a, b) => a + b) / 4, ax = [g.current.map(Math.log), g.volume.map(Math.log), g.t_on];

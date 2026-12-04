@@ -61,7 +61,7 @@ def site_meta(old=None):
                 unknown={k: dict(nominal=n, lo=lo, hi=hi, label=l, unit=u, source=src) for k, (n, lo, hi, l, u, src) in W.UNKNOWN.items()},
                 outputs={k: dict(label=l, unit=u, scale=sc, provenance=pv, preliminary=pr, formula=f, tex=tex, group=gr, spark=sp)
                          for k, (l, u, sc, pv, pr, f, tex, gr, sp) in W.OUTPUTS.items()},
-                presets=W.PRESETS, alloys=W.ALLOYS, posterior=W.posterior(), model_error=model_error(),
+                presets=W.PRESETS, alloys=W.ALLOYS, posterior=W.posterior(), posterior_samples=posterior_samples(), model_error=model_error(),
                 const=dict(V=M.V, VAPOUR={k: list(v) for k, v in M.VAPOUR.items()}, R_GAS=M.R_GAS, SB=M.SB, MU0=M.MU0, T_BOIL=M.T_BOIL, X_Al=M.X["Al"], A_MERGED=W.A_MERGED), **tables)
 
 
@@ -71,7 +71,7 @@ def design_constants():
 
     x, w = np.polynomial.legendre.leggauss(48)
     vol, H = Dm.drop_table()
-    return dict(leg=dict(x=x.tolist(), w=w.tolist()), drop=dict(volume=list(map(float, vol)), height=list(map(float, H))), NU=float(Dm.NU),
+    return dict(leg=dict(x=x.tolist(), w=w.tolist()), drop=dict(volume=list(map(float, vol)), height=list(map(float, H))), NU=float(Dm.NU), WT_AL=float(Dm.WT_AL), FULL=float(Dm.FULL),
                 arc={k: float(Dm.arc_fit()[k]) for k in ("q115", "bq", "gap_q")}, spread={k: float(Dm.spread_fit()[k]) for k in ("w", "s1", "s2")})
 
 
@@ -139,7 +139,7 @@ def library_pack(dirs):
 
 
 
-MODEL_FILES = ("alloybot/design.py", "alloybot/metal.py", "alloybot/theory.py", "alloybot/properties.py", "alloybot/pool.py", "alloybot/web.py", "alloybot/data", "results/design", "results/arc")
+MODEL_FILES = ("docs/media", "alloybot/design.py", "alloybot/metal.py", "alloybot/theory.py", "alloybot/properties.py", "alloybot/pool.py", "alloybot/web.py", "alloybot/data", "results/design", "results/arc")
 
 
 def git_head(*paths):
@@ -147,12 +147,32 @@ def git_head(*paths):
     return subprocess.run(["git", "log", "-1", "--format=%h", "--", *paths], cwd=ROOT, capture_output=True, text=True).stdout.strip() or "unknown"
 
 
+def posterior_samples(n=64, seed=5):
+    """Members for the browser's importance reweighting: Latin-hypercube draws from the posterior marginals of
+    results/design/posterior.json (piecewise linear between the prior bounds and the 5/16/50/84/95 % points, in the
+    logarithm for log-uniform priors). Correlations between inputs are not kept."""
+    from alloybot import design as Dm
+
+    po = W.posterior()
+    if po is None:
+        return []
+    rng, cols = np.random.default_rng(seed), {}
+    for k, q in po["params"].items():
+        lo, hi, kind, _ = Dm.PRIOR[k]
+        f = np.log if kind == "log" else (lambda x: x)
+        g = np.exp if kind == "log" else (lambda x: x)
+        xp, yp = [0, .05, .16, .5, .84, .95, 1], f(np.array([lo, q["p05"], q["p16"], q["p50"], q["p84"], q["p95"], hi]))
+        u = (rng.permutation(n) + rng.uniform(size=n)) / n
+        cols[k] = g(np.interp(u, xp, np.maximum.accumulate(yp)))
+    return [{k: float(round(cols[k][i], 8)) for k in cols} for i in range(n)]
+
+
 def model_error():
-    """Reduced model against the 3-D pool runs (results/design/validation.json, rms fraction) for the outputs it covers."""
-    f = W.RESULTS / "design" / "validation.json"
+    """Reduced model against the 3-D pool runs (results/design/model_error.json, rms relative error) for the outputs it covers."""
+    f = W.RESULTS / "design" / "model_error.json"
     if not f.exists():
         return {}
-    e = json.loads(f.read_text())["errors"]
+    e = json.loads(f.read_text())
     pick = {"melt": "melt at end", "skull": "skull mm", "P_hearth": "P hearth W", "P_rad": "P top W", "P_side": "P side W", "T_top": "T surface mean K",
             "T_spot": "T surface max K", "al_mg": "Al film mg/s"}
     return {k: float(e[v]["rms"]) for k, v in pick.items() if v in e}
@@ -267,6 +287,12 @@ def build(heavy=True):
     (SITE / "index.html").write_text((ROOT / "alloybot" / "web.html").read_text().replace("__BUILD__", build_id))  # versioned asset URLs
     shutil.copy(ROOT / "alloybot" / "web.js", SITE / "web.js")
     (SITE / ".nojekyll").write_text("")
+    media = ROOT / "docs" / "media"
+    for f in ("alloybot_twin_720p.mp4", "alloybot_twin_poster.png"):  # the film (first cut) for the Overview section
+        if (media / f).exists():
+            (SITE / "media").mkdir(exist_ok=True)
+            if not (SITE / "media" / f).exists() or (SITE / "media" / f).stat().st_size != (media / f).stat().st_size:
+                shutil.copy(media / f, SITE / "media" / f)
     if heavy or not (DATA / "meta.json").exists():
         (DATA / "meta.json").write_text(json.dumps(dict(site_meta(), build=build_id), separators=(",", ":")))
         (DATA / "reference.json").write_text(json.dumps(reference_cases(), separators=(",", ":")))
