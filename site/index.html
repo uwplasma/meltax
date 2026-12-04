@@ -323,7 +323,7 @@ function drawExplore(){if(!hasPlotly()){$("explot").innerHTML='<div class="notic
     {x:xs,y:v,mode:"lines",line:{color:acc,width:3},name:o.label,hovertemplate:`%{y:.3g} ${UNIT(o.unit)}<extra></extra>`},
     {x:[cur],y:[R.outputs[yk].value],mode:"markers",marker:{size:11,color:css("--ink")},name:"your inputs",hovertemplate:`%{x:.3g}, %{y:.3g} ${UNIT(o.unit)}<extra>your inputs</extra>`}],
     {...PL(),showlegend:true,legend:{orientation:"h",y:-0.22},xaxis:{title:{text:exploreInputs().find(e=>e[0]===xk)[1]},type:lg?"log":"linear",gridcolor:css("--line")},
-      yaxis:{title:{text:`${o.label} (${UNIT(o.unit)})`},gridcolor:css("--line"),rangemode:"tozero"},margin:{l:70,r:20,t:20,b:90}},CFG)}
+      yaxis:{title:{text:`${o.label} (${UNIT(o.unit)})`},gridcolor:css("--line"),rangemode:o.unit==="K"?"normal":"tozero"},margin:{l:70,r:20,t:20,b:90}},CFG)}
 // ------------------------------------------------------------ what to measure
 function drawMeasure(){const keys=["melt_fraction","T_peak","P_anode","al_loss","u_M"],score={},why={};
   for(const k of keys){const r=R.outputs[k],tot=r.drivers.reduce((a,[,d])=>a+d*d,0)||1;for(const[n,d]of r.drivers){score[n]=(score[n]||0)+d*d/tot/keys.length;(why[n]??=[]).push([M.outputs[k].label,d*d/tot])}}
@@ -349,7 +349,7 @@ function pickRun(){if(!LIB.length)return;if(AUTO){const best=LIB.map((e,i)=>[run
 async function showRun(){const e=LIB[+$("run").value];$("rinfo").textContent="loading…";
   try{VIEWRUN=await loadRun(e)}catch(err){$("rinfo").textContent="Could not load the run: "+err.message;return}
   RFI=VIEWRUN.frames.length-1;$("rtime").max=RFI;$("rtime").value=RFI;drawRun();drawRunHist();
-  $("rinfo").innerHTML=`${esc(runLabel(e))}; grid ${e.shape.join("×")}; melt fraction at ${fmt(e.t.at(-1))} s: ${fmt(100*e.final.melt_fraction)} %; mixing time ${e.mixing_time!=null?fmt(e.mixing_time)+" s":"over "+fmt(e.mix_window)+" s"} (closed-form lower bound ${fmt(R.outputs.t_mix.value)} s). <span class="prelim">preliminary</span> coarse grid, not converged${e.error?"; "+esc(e.error):""}.`}
+  $("rinfo").innerHTML=`${esc(runLabel(e))}; grid ${e.shape.join("×")}; melt fraction at ${fmt(e.t.at(-1))} s: ${fmt(100*e.final.melt_fraction)} %; mixing time ${e.mixing_time!=null?fmt(e.mixing_time)+" s":"over "+fmt(e.mix_window)+" s"} (closed-form lower bound ${fmt(R.outputs.t_mix.value)} s). <span class="prelim">preliminary</span> coarse grid, not converged${e.error?"; "+esc(e.error.replace(/(\d+\.\d{2})\d+/g,"$1")):""}.`}
 function drawRun(){const D=VIEWRUN;if(!D||!hasPlotly())return;const F=D.frames[RFI],[nx,ny,nz]=D.shape,id=(i,j,k)=>(i*ny+j)*nz+k,fk=$("field").value,view=$("view").value;
   $("rt").textContent=`t = ${fmt(F.t)} s`;const pal={T:INFERNO,f:CIVIDIS,u:VIRIDIS,c:"YlGnBu"}[fk],unit={T:"K",f:"1",u:"m/s",c:"1"}[fk],name={T:"temperature",f:"liquid fraction",u:"flow speed",c:"tracer"}[fk];
   const inR=(x,y)=>x*x+y*y<=D.R*D.R,rng=fk==="T"?D.T:fk==="u"?[0,D.u_max]:[0,1],X=[],Y=[],Z=[];
