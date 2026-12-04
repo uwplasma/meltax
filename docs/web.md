@@ -123,12 +123,19 @@ git remote add origin <public repository URL> && git push -u origin main
 # then Settings, Pages, "Deploy from a branch", main, / (root)
 ```
 
-The transient design model (`alloybot/design.py`) appears in two ways. The local server calls `design.predict` at the
-16/50/84 % contact conductance of the posterior (`/api/instant`, field `design`). The static site interpolates
-`data/design.json`: `design.predict` on 10 currents per electrode (20-200 A, four equal) x 12 volumes (0.5-50 cm3) x 3 arc
-times (20, 45, 120 s) at the three conductances, with the melt fraction and surface temperature every 2 s. Interpolation
-error against direct runs at 24 random points (90th percentile): 0.25 s in time to full melt, 2 % in melt fraction,
-130 K in superheat, 50 K in surface temperature; the superheat error is large only next to the melt-through line.
+One model evaluation drives every panel. `web.reduced` (Python) and `Twin.reduced` (`alloybot/web.js`) call the
+transient design model `design.predict` (arc heat, landed heat, the 1-D enthalpy column with melting, the two-state
+contact, phase-dependent emittance, boiling-pinned hot spots, evaporation) and add theory's closed forms for the arc and
+the melt flow. `web.js` contains a line-by-line port of `design.predict`: implicit Euler on the same time grid, Newton on
+the tridiagonal Jacobian (analytic here, forward-mode in JAX), the same evaporation law. Against Python over random
+points of the whole input space every output agrees to better than 1e-4 relative (tests/test_web.py; typically 1e-6),
+and the energy balance (stored enthalpy against the integrated arc, radiation, evaporation, side and hearth power)
+closes to 1e-6 of the gross flow. One evaluation takes 20-50 ms in a browser; the intervals take nine evaluations
+(unknowns that do not reach the column reuse it). The cards, the scene, the cycle curves, the operating map (computed
+at the current inputs), the explore plot, the strip and the exports all read the same results. The diagnostics panel
+(`#diag` or the key D) shows the consistency checks: energy closure, melt fraction in [0, 1], intervals around the value,
+monotonic trends in conductance and current, map against cards, exports against the display.
+
 The operating map, the measurement ranking and four-run protocol, and the recommended settings are read from
 `results/design/` at build time. Intervals default to the posterior from the published observations (contact
 conductance 3.1e3-8e3 W/m2K, film 1.0-2.9 mm, `results/design/ensemble.md`), with a toggle back to the prior.

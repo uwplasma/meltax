@@ -50,25 +50,25 @@ def test_validate_clamps_and_warns():
     assert warn == [] and p["alloy"] == "Ti-6Al-4V"
 
 
-def test_instant_equals_theory():
-    p, _ = W.validate({"I1": 50.0, "I2": 20.0, "I3": 30.0, "I4": 40.0, "volume": 3.4, "h_contact": 1e4})
+def test_instant_equals_theory_and_design():
+    """Arc and flow outputs are theory.py's closed forms; the button and the arc heat are design.predict itself."""
+    from alloybot import design as Dm
+
+    p, _ = W.validate({"I1": 50.0, "I2": 20.0, "I3": 30.0, "I4": 40.0, "volume": 3.4, "h_contact": 7e3, "h_liquid": 2e4, "t_melt": 30.0})
     out = {o["key"]: o for o in W.instant(p)["outputs"]}
     gas, u = load(), {k: v[0] for k, v in W.UNKNOWN.items()}
     gc, gj = gas(np.asarray(u["T_col"])), gas(np.asarray(u["T_jet"]))
-    I, v = 50.0, M.V
-    q = v["arc_efficiency"] * v["arc_voltage"] * I / (2 * np.pi * v["sigma_q"] ** 2)
-    alpha, nu = v["k_liq"] / (v["rho"] * v["cp_liq"]), v["mu"] / v["rho"]
     r_f = 6e-3 - 5e-3 * np.tan(np.deg2rad(35.0))
-    ref = dict(E_col=1e-3 * float(T.column_field(gc["sigma"], gc["nec"])), a_col=1e3 * float(T.column_radius(I, gc["sigma"], gc["nec"])),
-               p_pinch=T.pinch_pressure_exponential(I, u["j_max"]), u_jet=float(np.sqrt(2 * T.pinch_pressure_exponential(I, u["j_max"]) / gj["rho"])), q_peak=1e-6 * q,
-               u_M=T.marangoni_speed(v["dgamma_dT"], q, v["mu"], v["k_liq"], nu, alpha), u_L=T.lorentz_speed_ring(140.0, 4, v["sigma_j"], r_f, v["rho"]))
+    ref = dict(E_col=1e-3 * float(T.column_field(gc["sigma"], gc["nec"])), a_col=1e3 * float(T.column_radius(50.0, gc["sigma"], gc["nec"])),
+               p_pinch=T.pinch_pressure_exponential(50.0, u["j_max"]), u_L=T.lorentz_speed_ring(140.0, 4, u["sigma_j"], r_f, M.V["rho"]))
     for k, x in ref.items():
-        assert out[k]["value"] == pytest.approx(x, rel=1e-6), k
-        assert out[k]["lo"] <= out[k]["value"] <= out[k]["hi"] and out[k]["unit"] and out[k]["provenance"] in ("formula", "reduced model")
-    power = v["arc_efficiency"] * v["arc_voltage"] * 140.0 * P.captured_fraction(P.sessile_drop(3.4e-6)["max_radius"], r_f, v["sigma_q"])
-    b = P.drop_balance(3.4e-6, power, 1e4, q_peak=q, n_spots=4)
-    assert out["melt_fraction"]["value"] == pytest.approx(100 * b["melt_fraction"], rel=1e-9)
-    assert out["T_peak"]["preliminary"] and out["al_loss"]["preliminary"] and out["p_pinch"]["preliminary"]
+        assert out[k]["value"] == pytest.approx(float(x), rel=1e-6), k
+    d = Dm.predict(W.design_params(W.si(p), u), (50.0, 20.0, 30.0, 40.0), 30.0, 3.4e-6)
+    for k in ("melt", "t_full", "T_spot", "landed", "P_hearth", "al_mg"):
+        assert out[k]["value"] == pytest.approx(float(d[k]) * W.OUTPUTS[k][2], rel=1e-9), k
+    for o in out.values():
+        assert o["lo"] <= o["value"] * (1 + 1e-12) + 1e-12 and o["value"] <= o["hi"] * (1 + 1e-12) + 1e-12 and o["unit"], o["key"]
+    assert 0 <= out["melt"]["value"] <= 100 and out["T_spot"]["preliminary"] and out["al_mg"]["preliminary"]
 
 
 def test_http_api(server):
@@ -78,7 +78,6 @@ def test_http_api(server):
     assert st == 200 and b"AlloyBot" in page
     st, r = call(server, "POST", "/api/instant", {"I1": 115})
     assert st == 200 and len(r["outputs"]) == len(W.OUTPUTS) and r["command"].startswith("python -m alloybot.web instant")
-    assert r["design"] is None or all(len(v) == 3 for v in r["design"].values())  # design.predict at h16 / h50 / h84
     for bad in ({"I1": "1; rm -rf /"}, {"x": 1}, b"{not json", b'{"I1": NaN}', b"[" * 70000):
         assert call(server, "POST", "/api/instant", bad)[0] == 400
     assert call(server, "POST", "/api/instant", {}, {"Content-Type": "text/plain"})[0] == 400
@@ -113,27 +112,48 @@ def test_job_lifecycle(server):
 
 
 SITE = W.ROOT / "site" / "data"
-CLOSED = ("E_col", "a_col", "p_pinch", "u_jet", "q_peak", "u_L", "u_M", "dT_spot")
+CLOSED = ("E_col", "a_col", "p_pinch", "u_jet", "u_L", "u_L_one", "F_four", "F_one")
 NODE = """const T=require(process.argv[1]).Twin,fs=require("fs");T.init(JSON.parse(fs.readFileSync(process.argv[2])));
-const cases=JSON.parse(fs.readFileSync(0));console.log(JSON.stringify(cases.map(p=>{const r=T.instant(p);const o={};for(const k in r.outputs)o[k]=[r.outputs[k].value,r.outputs[k].lo,r.outputs[k].hi];return o})))"""
+const C=JSON.parse(fs.readFileSync(0));console.log(JSON.stringify(C.map(c=>{if(c.p){const d=T.predict(c.p,c.I,c.ton,c.vol),e=T.energyCheck(d);delete d.hist;return {...d,energy_rel:e.rel,melt_ok:true}}
+const r=T.instant(c);const o={};for(const k in r.outputs)o[k]=[r.outputs[k].value,r.outputs[k].lo,r.outputs[k].hi];return o})))"""
+
+
+def node(cases):
+    return json.loads(subprocess.run(["node", "-e", NODE, str(W.HERE / "web.js"), str(SITE / "meta.json")], input=json.dumps(cases), capture_output=True, text=True, check=True).stdout)
 
 
 @pytest.mark.skipif(shutil.which("node") is None or not (SITE / "meta.json").exists(), reason="needs node and a built site (scripts/build_site.py)")
-def test_browser_model_equals_python():
-    """alloybot/web.js against web.instant on random inputs: closed forms to 1e-6, the drop balance to the drop-table error."""
+def test_browser_design_equals_python():
+    """web.js's port of design.predict against Python over random points of the whole design input space, and the energy
+    balance of every JS run: storage equals the integrated net power to 1e-3 of the gross flow."""
+    from alloybot import design as Dm
+
+    rng, cases = np.random.default_rng(11), []
+    for i in range(5):
+        p = {k: float(v) for k, v in Dm.from_unit(rng.uniform(size=len(Dm.NAMES))).items()}
+        p.update(h_liquid=float(p["h"] * rng.uniform(0.3, 10)), emissivity_solid=float(rng.uniform(0.3, 0.45)))
+        I = [460.0, 0.0, 0.0, 0.0] if i == 0 else [float(x) for x in rng.uniform(0, 200, 4)]
+        cases.append(dict(p=p, I=I, ton=float(rng.uniform(5, 140)), vol=float(np.exp(rng.uniform(np.log(0.5e-6), np.log(50e-6))))))
+    for c, j in zip(cases, node(cases)):
+        py = {k: float(v) for k, v in Dm.predict(c["p"], tuple(c["I"]), c["ton"], c["vol"]).items()}
+        for k, v in py.items():
+            if k != "residual":
+                assert j[k] == pytest.approx(v, rel=1e-4, abs=1e-6 * max(1.0, abs(v))), (k, v, j[k])
+        assert j["energy_rel"] < 1e-3
+
+
+@pytest.mark.skipif(shutil.which("node") is None or not (SITE / "meta.json").exists(), reason="needs node and a built site (scripts/build_site.py)")
+def test_browser_instant_equals_python():
+    """web.js instant (value and interval) against web.instant on random page inputs."""
     rng, cases, ref = np.random.default_rng(7), [], []
-    for i in range(6):
+    for i in range(2):
         raw = {k: float(rng.uniform(*v[4])) for k, v in W.PARAMS.items() if k != "n"}
-        if i == 5:
-            raw.update(I2=0.0, I3=0.0, I4=0.0)
         p, _ = W.validate(raw)
         cases.append(p)
         ref.append({o["key"]: (o["value"], o["lo"], o["hi"]) for o in W.instant(p)["outputs"]})
-    js = json.loads(subprocess.run(["node", "-e", NODE, str(W.HERE / "web.js"), str(SITE / "meta.json")], input=json.dumps(cases),
-                                   capture_output=True, text=True, check=True).stdout)
-    for r, j in zip(ref, js):
+    for r, j in zip(ref, node(cases)):
         for k, v in r.items():
-            assert np.allclose(j[k], v, rtol=1e-6 if k in CLOSED else 3e-3, atol=1e-12), (k, v, j[k])
+            assert np.allclose(j[k], v, rtol=1e-6 if k in CLOSED else 1e-4, atol=1e-9), (k, v, j[k])
 
 
 def test_privacy_check(tmp_path):

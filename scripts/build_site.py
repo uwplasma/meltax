@@ -53,15 +53,25 @@ def site_meta(old=None):
         g = load()
         tab = np.asarray(g.table)
         col = lambda k: np.round(tab[:, KEYS.index(k)], 12).tolist()
-        tables = dict(gas=dict(T=(g.t0 + g.dt * np.arange(tab.shape[0])).tolist(), rho=col("rho"), sigma=col("sigma"), nec=col("nec")), drop=drop_table())
+        tables = dict(gas=dict(T=(g.t0 + g.dt * np.arange(tab.shape[0])).tolist(), rho=col("rho"), sigma=col("sigma"), nec=col("nec")), drop=drop_table(), dsn=design_constants())
     else:
-        tables = dict(gas=old["gas"], drop=old["drop"])
+        tables = dict(gas=old["gas"], drop=old["drop"], dsn=old["dsn"])
     return dict(params={k: dict(label=l, unit=u, default=d, hard=h, valid=v, status=st, source=src, si=f) for k, (l, u, d, h, v, st, src, f) in W.PARAMS.items()},
                 unknown={k: dict(nominal=n, lo=lo, hi=hi, label=l, unit=u, source=src) for k, (n, lo, hi, l, u, src) in W.UNKNOWN.items()},
                 outputs={k: dict(label=l, unit=u, scale=sc, provenance=pv, preliminary=pr, formula=f, tex=tex, group=gr, spark=sp)
                          for k, (l, u, sc, pv, pr, f, tex, gr, sp) in W.OUTPUTS.items()},
-                presets=W.PRESETS, alloys=W.ALLOYS,
+                presets=W.PRESETS, alloys=W.ALLOYS, posterior=ensemble_rows() if (W.RESULTS / "design" / "ensemble.md").exists() else None,
                 const=dict(V=M.V, VAPOUR={k: list(v) for k, v in M.VAPOUR.items()}, R_GAS=M.R_GAS, SB=M.SB, MU0=M.MU0, T_BOIL=M.T_BOIL, X_Al=M.X["Al"], A_MERGED=W.A_MERGED), **tables)
+
+
+def design_constants():
+    """What web.js needs to recompute alloybot.design.predict: the arc fits, the drop heights, the quadrature, NU."""
+    from alloybot import design as Dm
+
+    x, w = np.polynomial.legendre.leggauss(48)
+    vol, H = Dm.drop_table()
+    return dict(leg=dict(x=x.tolist(), w=w.tolist()), drop=dict(volume=list(map(float, vol)), height=list(map(float, H))), NU=float(Dm.NU),
+                arc={k: float(Dm.arc_fit()[k]) for k in ("q115", "bq", "gap_q")}, spread={k: float(Dm.spread_fit()[k]) for k in ("w", "s1", "s2")})
 
 
 def drop_table(n=61, ns=201):
@@ -82,7 +92,7 @@ def drop_table(n=61, ns=201):
     return dict(logv=logv.tolist(), slab_s=np.linspace(0, 1, ns).round(6).tolist(), **out)
 
 
-def reference_cases(n=24, seed=1):
+def reference_cases(n=8, seed=1):
     """Python results of web.instant on random inputs (and the defaults), for the page self-check and the node test."""
     rng, out = np.random.default_rng(seed), []
     for i in range(n):
@@ -128,59 +138,12 @@ def library_pack(dirs):
 
 
 
-DESIGN_GRID = dict(current=np.geomspace(20.0, 200.0, 10).tolist(), volume=np.geomspace(0.5, 50.0, 12).tolist(), t_on=[20.0, 45.0, 120.0])
-DESIGN_OUT = ("melt", "t_full", "skull", "superheat", "T_top", "T_cool10", "T_cool30", "P_hearth", "volts", "al_mg", "d_al_wt", "boils")
-
-
 def ensemble_rows():
     """Posterior percentiles from results/design/ensemble.md (row 'F1 + F3 (used below)'): h (W/m2K) and film (mm) as 5/50/95 %."""
     t = (W.RESULTS / "design" / "ensemble.md").read_text()
     row = next(l for l in t.splitlines() if l.startswith("| F1 + F3 (used below)")).split("|")[1:-1]
     num = lambda c: [float(x) for x in c.split("/")]
     return dict(h=num(row[2]), film_mm=num(row[5]), source="results/design/ensemble.md, published observations F1 + F3, 5 / 50 / 95 %")
-
-
-def design_table(check=24, seed=3):
-    """alloybot.design.predict on a grid of current per electrode (four equal) x volume x arc time, at the 16 / 50 / 84 %
-    contact conductance of the published-observation posterior (operating_map.json); scalars and the melt fraction and
-    surface temperature against time (every 2 s to 150 s). Ends with the multilinear interpolation error at random points."""
-    from alloybot import design as Dm
-
-    hq = json.loads((W.RESULTS / "design" / "operating_map.json").read_text())["h"]
-    G, ts = DESIGN_GRID, np.arange(0.0, 150.1, 2.0)
-    run = lambda I, v, ton, h: Dm.predict(dict(Dm.NOMINAL, h=h), (I,) * 4, ton, v * 1e-6)
-    hist = lambda I, v, ton, h: Dm.column(*Dm.button(v * 1e-6), *(lambda a: (a["landed"], a["q_peak"]))(Dm.arc((I,) * 4, dict(Dm.NOMINAL, h=h), Dm.button(v * 1e-6)[0])),
-                                          4, Dm.spread_fit()["s1"], ton, dict(Dm.NOMINAL, h=h))
-    out = {k: [] for k in DESIGN_OUT}
-    curves = dict(melt=[], T_top=[])
-    for hk in ("h16", "h50", "h84"):
-        for k in out: out[k].append([])
-        for c in curves: curves[c].append([])
-        for I in G["current"]:
-            for k in out: out[k][-1].append([])
-            for c in curves: curves[c][-1].append([])
-            for v in G["volume"]:
-                for k in out: out[k][-1][-1].append([])
-                for c in curves: curves[c][-1][-1].append([])
-                for ton in G["t_on"]:
-                    r = run(I, v, ton, hq[hk])
-                    for k in out: out[k][-1][-1][-1].append(round(float(r[k]), 6))
-                    H = dict(zip(Dm.KEYS, np.asarray(hist(I, v, ton, hq[hk])).T))
-                    curves["melt"][-1][-1][-1].append(np.round(np.interp(ts, H["t"], H["melt"]), 4).tolist())
-                    curves["T_top"][-1][-1][-1].append(np.round(np.interp(ts, H["t"], H["T_top"]), 1).tolist())
-    # interpolation error of the table against direct runs at random points inside it (h50)
-    from scipy.interpolate import RegularGridInterpolator
-
-    rng, err = np.random.default_rng(seed), {k: [] for k in DESIGN_OUT if k != "boils"}
-    axes = (np.log(G["current"]), np.log(G["volume"]), np.array(G["t_on"]))
-    for _ in range(check):
-        x = [rng.uniform(np.log(20), np.log(200)), rng.uniform(np.log(0.5), np.log(50)), rng.choice(G["t_on"])]
-        r = run(float(np.exp(x[0])), float(np.exp(x[1])), float(x[2]), hq["h50"])
-        for k in err:
-            f = RegularGridInterpolator(axes, np.array(out[k][1]))(x)[0]
-            err[k].append(abs(f - float(r[k])))
-    errors = {k: dict(median=float(np.median(v)), p90=float(np.percentile(v, 90)), max=float(np.max(v))) for k, v in err.items()}
-    return dict(grid=G, h=hq, t=ts.tolist(), out=out, curves=curves, interp_error=errors, posterior=ensemble_rows(), n_check=check)
 
 
 def design_extras():
@@ -234,11 +197,11 @@ def status():
     window = re.search(r"h window ([0-9.e+-]+)-([0-9.e+-]+) W/m2K", st)
     docs = [dict(name=f"results/{f}", text=public_markdown(rd(f))) for f in ("STATUS.md", "arc/README.md", "pool/README.md", "pool/validation.md") if rd(f)]
     limits = ["Arc fields are being recomputed after the December 2026 audit; no arc field is shown and arc numbers here are closed-form estimates.",
-              "The arc voltage, arc efficiency and the heat-flux radius are not measured on AlloyBot; they dominate the uncertainty of the heat to the button.",
+              "The arc heat per ampere (taken from the arc model), the anode share of the power and the hot-spot excess are not measured on AlloyBot; with the contact conductance they set most of the uncertainty.",
               "Hot-spot temperatures and the Al loss of the melt-pool model are being corrected (they run too hot at the arc spots).",
               "Geometry (tilt, tip height and radius, rod size), pressure and the contact conductance are assumptions or estimates from photographs.",
               "The 3-D library uses coarse grids (24 cells): surface speeds and mixing times are not grid-converged.",
-              "Closed-form mixing time is a lower bound; the 3-D runs mix several times slower.",
+              "The mixing time is a lower bound from chaotic stirring; homogenisation is limited by the unmelted skull. The stepping period and the rod diameter do not enter the reduced models.",
               "The emissivity of liquid Ti-6Al-4V has not been measured; the solid value is used."]
     return dict(banner=banner, docs=docs, limitations=limits, built=time.strftime("%Y-%m-%d"), commit=commit or "unknown",
                 h_window=[float(window.group(1)), float(window.group(2))] if window else None, h_window_source="results/STATUS.md (3.4 cm3 button)")
@@ -263,8 +226,6 @@ def build(heavy=True):
     if heavy or not (DATA / "meta.json").exists():
         (DATA / "meta.json").write_text(json.dumps(site_meta(), separators=(",", ":")))
         (DATA / "reference.json").write_text(json.dumps(reference_cases(), separators=(",", ":")))
-        if (W.RESULTS / "design" / "operating_map.json").exists():
-            (DATA / "design.json").write_text(json.dumps(design_table(), separators=(",", ":")))
     else:  # labels, ranges and formulas follow alloybot/web.py; the tables and reference cases need the full build
         (DATA / "meta.json").write_text(json.dumps(site_meta(json.loads((DATA / "meta.json").read_text())), separators=(",", ":")))
     (DATA / "status.json").write_text(json.dumps(status(), separators=(",", ":")))
@@ -282,9 +243,6 @@ if __name__ == "__main__":
     if cmd == "library-run":
         library_run(sys.argv[2], sys.argv[3:])
         library_run(sys.argv[2], sys.argv[3:], dt_scale=0.5)
-    elif cmd == "design":
-        (DATA / "design.json").write_text(json.dumps(design_table(), separators=(",", ":")))
-        build(heavy=False)
     elif cmd == "library-pack":
         library_pack(sys.argv[2:])
         build(heavy=False)

@@ -38,79 +38,74 @@ TIP = "published (Selvaraj & Kube 2026)"
 PARAMS = {f"I{k}": (f"Current, electrode {k} ({45 + 90 * (k - 1)} deg)", "A", 115.0, (0.0, 600.0), (0.0, 460.0), "published",
                     "4 x 115 A in the vapour test; arc model run for single arcs of 50-460 A", 1.0) for k in range(1, 5)}
 PARAMS.update({
-    "period": ("Stepping period (0 = steady)", "s", 0.0, (0.0, 60.0), (0.0, 5.0), "not published", "pattern stepped clockwise once per quarter period; 3-D runs at 0.2, 1 and 5 s", 1.0),
+    "period": ("Stepping period (0 = steady)", "s", 0.0, (0.0, 60.0), (0.0, 5.0), "not published", "pattern stepped clockwise once per quarter period; no effect on the estimates (the reduced models see the time-mean current of each electrode), only on the scene and the local 3-D run", 1.0),
     "tilt": ("Rod tilt from the vertical", "deg", 35.0, (0.0, 60.0), (25.0, 45.0), "estimated", "from photographs; arc runs 25-45 deg", math.pi / 180),
     "gap": ("Tip height above the melt", "mm", 5.0, (1.0, 15.0), (3.0, 8.0), "assumed", "not published; arc runs 3-8 mm", 1e-3),
     "r_tip": ("Radius of the circle of tips", "mm", 6.0, (0.0, 20.0), (5.0, 7.0), "estimated", "from photographs; only 6 mm was run", 1e-3),
-    "rod": ("Rod diameter", "mm", 3.2, (1.0, 6.4), (2.4, 4.0), "assumed", "common welding rod, 60 deg cone; drawn in the scene, enters only the arc model", 1e-3),
-    "pressure": ("Argon pressure", "kPa", 101.325, (10.0, 200.0), (90.0, 110.0), "assumed", "1 atm; the gas tables and the 3-D run are at 1 atm, pressure enters the Al loss only", 1e3),
+    "rod": ("Rod diameter", "mm", 3.2, (1.0, 6.4), (2.4, 4.0), "assumed", "common welding rod, 60 deg cone; drawn in the scene; no effect on the estimates (enters only the arc model)", 1e-3),
+    "pressure": ("Argon pressure", "kPa", 101.325, (50.0, 200.0), (50.0, 105.0), "assumed", "1 atm; sets the boiling point and the evaporation; the arc closed forms use 1 atm gas tables", 1e3),
     "volume": ("Button volume", "cm3", 3.4, (0.3, 60.0), (1.0, 25.0), "published", "1-5 cm3 basic crucible (3.4 shown), 25 cm3 large crucible", 1e-6),
-    "h_contact": ("Contact conductance, button to hearth", "W/m2K", 6.0e3, (100.0, 1e5), (M.P["h_contact"][1], M.P["h_contact"][2]), "inferred", "posterior median 6e3 [3.1e3, 8e3] from AlloyBot's published observations (results/design/ensemble.md); literature: " + M.P["h_contact"][3], 1.0),
-    "emissivity": ("Emissivity of the solid", "1", M.V["emissivity"], (0.05, 1.0), (0.30, 0.45), "literature", M.P["emissivity"][3], 1.0),
+    "h_contact": ("Contact conductance, solid on copper", "W/m2K", 6.0e3, (100.0, 1e5), (M.P["h_contact"][1], M.P["h_contact"][2]), "inferred", "posterior median 6e3 [3.1e3, 8e3] from AlloyBot's published observations (results/design/ensemble.md); literature: " + M.P["h_contact"][3], 1.0),
+    "h_liquid": ("Contact conductance, liquid on copper", "W/m2K", 6.0e3, (100.0, 1e5), (1e3, 1e5), "assumed", "applies where the bottom is molten (two-state contact of pool.Pool); 1e4-1e5 for a liquid splat on metal (Wang & Matthys); defaults to the solid value", 1.0),
+    "emissivity": ("Emissivity of the solid", "1", M.V["emissivity"], (0.05, 1.0), (M.P["emissivity"][1], M.P["emissivity"][2]), "literature", M.P["emissivity"][3], 1.0),
+    "emissivity_liquid": ("Emissivity of the liquid", "1", M.V["emissivity_liquid"], (0.05, 1.0), (M.P["emissivity_liquid"][1], M.P["emissivity_liquid"][2]), "literature", M.P["emissivity_liquid"][3], 1.0),
     "t_melt": ("Arc time per melt", "s", 20.0, (0.5, 600.0), (10.0, 150.0), "published", "2 min cycles in the vapour test; 20 s recommended for 3.4 cm3 (results/design/optimise.md); also the length of a 3-D run", 1.0),
-    "n": ("Grid cells across (3-D run)", "cells", 16.0, (8.0, 48.0), (24.0, 48.0), "numerical", "results use 24-48 cells; coarser runs are qualitative", 1.0),
+    "n": ("Grid cells across (local 3-D run)", "cells", 16.0, (8.0, 48.0), (24.0, 48.0), "numerical", "only for the 3-D run on the local server; results use 24-48 cells, coarser runs are qualitative", 1.0),
 })
 ALLOYS = {"Ti-6Al-4V": {}}  # name: overrides of alloybot.metal.V; add an alloy as a full property set here
 PRESETS = {"4 x 115 A": [115.0] * 4, "50/20/30/40 A stepped": [20.0, 50.0, 40.0, 30.0], "single electrode": [460.0, 0.0, 0.0, 0.0]}
-# unknown inputs behind the interval: nominal, low, high, label, unit, source
-UNKNOWN = {k: (*M.P[k][:3], l, u, M.P[k][3]) for k, l, u in (
-    ("arc_efficiency", "arc efficiency", "1"), ("arc_voltage", "arc voltage", "V"), ("sigma_q", "heat-flux radius", "m"), ("sigma_j", "current radius", "m"),
-    ("mu", "liquid viscosity", "Pa s"), ("k_liq", "liquid conductivity", "W/mK"), ("dgamma_dT", "surface tension slope", "N/mK"),
-    ("gamma_Al", "Al activity coefficient", "1"), ("latent", "latent heat", "J/kg"), ("emissivity_liquid", "emissivity of the liquid", "1"))}
-UNKNOWN.update({
-    "T_col": (13e3, 12e3, 15e3, "column axis temperature", "K", "mid-gap axis of the arc runs 12-13 kK, Hsu 15 kK (results/arc/README.md sec. 1, 5)"),
+# unknown inputs behind the interval: nominal, low, high, label, unit, source (design.PRIOR for the design model)
+def _prior(k, label, unit):
+    from . import design as Dm
+
+    lo, hi, _, src = Dm.PRIOR[k]
+    return (Dm.NOMINAL[k], lo, hi, label, unit, src)
+
+
+UNKNOWN = {
+    "qa": _prior("qa", "arc heat per ampere, relative to the arc-model fit", "1"),
+    "eta": _prior("eta", "anode share of the electrical power", "1"),
+    "film": _prior("film", "argon film thickness for evaporation", "m"),
+    "spot": _prior("spot", "hot-spot excess over the boundary-layer estimate", "1"),
+    "chi": _prior("chi", "share of the other arc power reaching the electrode water", "1"),
+    "T_col": (13e3, 12e3, 15e3, "column axis temperature", "K", "mid-gap axis of the arc runs 12-13 kK, Hsu 15 kK (results/arc/README.md)"),
     "T_jet": (17e3, 15e3, 21e3, "peak arc temperature", "K", "4 x 115 A runs 16.8-17.7 kK; Hsu 200 A 21.2 kK"),
     "j_max": (1.2e8, 6e7, 2.4e8, "cathode current density", "A/m2", "Hsu et al. 1983; assumption for 3.2 mm rods (results/arc/ASSUMPTIONS.md)"),
-    "film": (1e-3, 3e-4, 1e-3, "argon film thickness for evaporation", "m", "assumed, 0.3-1 mm (results/pool/HANDOFF.md)"),
-})
+    "sigma_j": (*M.P["sigma_j"][:3], "anode current radius", "m", M.P["sigma_j"][3]),
+}
 # output: label, unit, display scale from SI, provenance, preliminary, formula (text), formula (TeX), group, sparkline input
 G_ARC, G_HEAT, G_MELT, G_FLOW, G_EVAP = "Arc", "Heat to the button", "Melt", "Flow and mixing", "Evaporation"
 OUTPUTS = {
-    "E_col": ("Column electric field", "V/mm", 1e-3, "formula", False, "radiation-limited column at the column temperature (theory.column_field)",
-              r"E=\sqrt{4\pi\varepsilon_N(T_c)/\sigma(T_c)}", G_ARC, "T_col"),
-    "a_col": ("Column radius, largest current", "mm", 1e3, "formula", False, "channel that carries the current at that field (theory.column_radius)",
-              r"a=\sqrt{I_{\max}/(\pi\sigma E)}", G_ARC, "scale"),
-    "p_pinch": ("Pinch pressure at the cathode", "Pa", 1.0, "formula", True, "exponential cathode current profile (theory.pinch_pressure_exponential)",
-                r"p_c=\left(\ln 2-\tfrac12\right)\frac{\mu_0 I_{\max} j_{\max}}{2\pi}", G_ARC, "scale"),
-    "u_jet": ("Cathode jet speed", "m/s", 1.0, "formula", True, "Maecker jet from the pinch pressure, gas density at the peak arc temperature (theory.jet_speed)",
-              r"v=\sqrt{2p_c/\rho(T_{\rm jet})}", G_ARC, "scale"),
-    "P_anode": ("Arc heat landing on the button", "W", 1.0, "formula", True, "a Gaussian of radius sigma_q at each arc foot, the part that falls on the button (pool.captured_fraction)",
-                r"P=\eta V\sum_k I_k\,f_{\rm cap}(R,r_f,\sigma_q)", G_HEAT, "scale"),
-    "q_peak": ("Peak heat flux, largest current", "MW/m2", 1e-6, "formula", True, "peak of the Gaussian heat flux of the largest current",
-               r"q=\eta V I_{\max}/(2\pi\sigma_q^2)", G_HEAT, "scale"),
-    "P_rad": ("Radiated by the button", "W", 1.0, "reduced model", False, "free surface at the bulk temperature, spots at the peak temperature (pool.drop_balance)",
-              r"P_{\rm rad}=\epsilon\sigma_{SB}\left[(T^4-T_w^4)(A_f-A_s)+((T+\Delta T)^4-T_w^4)A_s\right]", G_HEAT, "emissivity"),
-    "P_hearth": ("Into the water-cooled hearth", "W", 1.0, "reduced model", False, "through the skull and the contact conductance (pool.drop_balance)",
-                 r"P_h=A_c\,(T_m-T_w)/(s/k_s+1/h)", G_HEAT, "h_contact"),
-    "melt_fraction": ("Melt fraction", "%", 100.0, "reduced model", False, "steady balance of a sessile drop, 150 deg contact angle; well-mixed liquid (pool.drop_balance)",
-                      r"f=1-V_{\rm skull}(s)/V", G_MELT, "h_contact"),
-    "skull": ("Skull thickness", "mm", 1e3, "reduced model", False, "solid layer that carries the heat left over to the hearth (pool.drop_balance)",
-              r"s=k_s\left[(T_m-T_w)A_c/P_{\rm free}-1/h\right]", G_MELT, "h_contact"),
-    "T_bulk": ("Bulk melt temperature", "K", 1.0, "reduced model", False, "melting point while a skull exists, else the balance temperature (pool.drop_balance)",
-               r"P=\text{losses}(T)+hA_c(T-T_w)", G_MELT, "h_contact"),
-    "T_peak": ("Hottest surface temperature", "K", 1.0, "reduced model", True, "bulk temperature plus the superheat under the spots (pool.drop_balance)",
-               r"T_{\rm peak}=T+\Delta T", G_MELT, "scale"),
-    "dT_spot": ("Superheat under an arc spot", "K", 1.0, "formula", True, "thermocapillary boundary layer under the spot (theory.marangoni_superheat)",
-                r"\Delta T=\frac{q}{k}\sqrt{\alpha\sigma_q/u_M}", G_MELT, "scale"),
-    "t_melt_min": ("Time to melt, lower bound", "s", 1.0, "formula", False, "all landed heat goes into heating and melting the button",
-                   r"t\ge m\,[c_p(T_s-T_w)+L]\,f/P", G_MELT, "volume"),
-    "F_four": ("Gas thrust of the arcs, merged on the foot ring", "mN", 1e3, "formula", False, "N spots on the foot ring merging into one column of 3.7 mm (theory.merged_ring_thrust, manuscript Eq. 31)",
-               r"F=\frac{\mu_0I^2}{4\pi}\Big[\ln\frac{a_m}{R_r}-\frac14+\frac1N\Big(\ln\frac{R_r}{a_c}+\frac14\Big)-\frac{\ln N}{N}\Big]", G_ARC, "scale"),
-    "F_one": ("Gas thrust of one arc carrying all the current", "mN", 1e3, "formula", False, "the same total current through one electrode (theory.merged_ring_thrust with N = 1)",
-              r"F_1=\frac{\mu_0I^2}{4\pi}\ln\frac{a_m}{a_c(I)}", G_ARC, "scale"),
-    "u_L": ("Lorentz speed in the melt", "m/s", 1.0, "formula", False, "spot currents merged into one column below the surface (theory.lorentz_speed_ring)",
-            r"u_L=\frac{I}{2\pi a_{\rm eff}}\sqrt{\mu_0/\rho},\ a_{\rm eff}^2=\sigma_j^2+r_f^2/2", G_FLOW, "scale"),
-    "u_L_one": ("Lorentz speed, one arc carrying all the current", "m/s", 1.0, "formula", False, "the same total current through one spot (theory.lorentz_speed)",
-                r"u_1=\frac{I}{2\pi\sigma_j}\sqrt{\mu_0/\rho}", G_FLOW, "scale"),
-    "u_M": ("Marangoni surface speed", "m/s", 1.0, "formula", False, "thermocapillary flow under the heat flux at low Prandtl number (theory.marangoni_speed)",
-            r"u_M=\sqrt{|\gamma_T|\,q\sqrt{\alpha\nu}/(\mu k)}", G_FLOW, "scale"),
-    "t_mix": ("Mixing time, lower bound", "s", 1.0, "formula", False, "chaotic stirring at the fastest speed; the coarse 3-D runs mix 3-15 times slower (theory.mixing_time)",
-              r"t\ge\frac{L}{2u}\ln\frac{uL}{D},\ u=\max(u_L,u_M)", G_FLOW, "scale"),
-    "al_loss": ("Al evaporation rate", "mg/s", 1e6, "reduced model", True, "Hertz-Knudsen in series with Stefan flow through the argon film, spots at the peak temperature (metal.evaporation)",
-                r"\dot m=\sum_{\rm surface} j_{\rm Al}(T)\,A", G_EVAP, "h_contact"),
-    "al_loss_wt": ("Al lost per melt", "wt.%", 100.0, "reduced model", True, "evaporation rate times the melt time, over the button mass",
-                   r"\Delta w=\dot m\,t_{\rm melt}/m", G_EVAP, "h_contact"),
+    "E_col": ("Column electric field", "V/mm", 1e-3, "formula", False, "radiation-limited column at the column temperature (theory.column_field)", r"E=\sqrt{4\pi\varepsilon_N(T_c)/\sigma(T_c)}", G_ARC, "T_col"),
+    "a_col": ("Column radius, largest current", "mm", 1e3, "formula", False, "channel that carries the current at that field (theory.column_radius)", r"a=\sqrt{I_{\max}/(\pi\sigma E)}", G_ARC, "scale"),
+    "p_pinch": ("Pinch pressure at the cathode", "Pa", 1.0, "formula", True, "exponential cathode current profile (theory.pinch_pressure_exponential)", r"p_c=\left(\ln 2-\tfrac12\right)\frac{\mu_0 I_{\max} j_{\max}}{2\pi}", G_ARC, "scale"),
+    "u_jet": ("Cathode jet speed", "m/s", 1.0, "formula", True, "Maecker jet from the pinch pressure, gas density at the peak arc temperature (theory.jet_speed)", r"v=\sqrt{2p_c/\rho(T_{\rm jet})}", G_ARC, "scale"),
+    "F_four": ("Gas thrust of the arcs, merged on the foot ring", "mN", 1e3, "formula", False, "spots on the arc-foot ring merging into one 3.7 mm column (theory.merged_ring_thrust)", r"F=\frac{\mu_0I^2}{4\pi}\Big[\ln\frac{a_m}{R_r}-\frac14+\frac1N\Big(\ln\frac{R_r}{a_c}+\frac14\Big)-\frac{\ln N}{N}\Big]", G_ARC, "scale"),
+    "F_one": ("Gas thrust of one arc carrying all the current", "mN", 1e3, "formula", False, "the same total current through one electrode (theory.merged_ring_thrust, N = 1)", r"F_1=\frac{\mu_0I^2}{4\pi}\ln\frac{a_m}{a_c(I)}", G_ARC, "scale"),
+    "volts": ("Arc voltage, current-weighted", "V", 1.0, "reduced model", True, "anode heat per ampere over the anode share eta (design.arc)", r"V=\frac{Q(I)}{\eta I}", G_ARC, "scale"),
+    "P_anode": ("Arc heat at the anode, all electrodes", "W", 1.0, "reduced model", True, "fit to the arc-model anode heat, q115 (I/115 A)^b (gap/5 mm)^g x qa (design.arc_fit)", r"Q=\sum_k I_k\,q_{115}(I_k/115)^{b}(g/5\,{\rm mm})^{\gamma}q_a", G_HEAT, "scale"),
+    "landed": ("Arc heat landing on the button", "W", 1.0, "reduced model", True, "two-Gaussian spread of the anode map at the arc feet, the part over the button (design.arc)", r"P=Q\,[w f(R,r_f,s_1)+(1-w)f(R,r_f,s_2)]", G_HEAT, "volume"),
+    "q_peak": ("Peak heat flux of one spot", "MW/m2", 1e-6, "reduced model", True, "narrow Gaussian of the fitted spread (design.arc)", r"q=Q_k w/(2\pi s_1^2)", G_HEAT, "scale"),
+    "P_hearth": ("Into the water-cooled hearth at arc-off", "W", 1.0, "reduced model", False, "through the skull and the two-state contact (design.column)", r"P_h=A\,(T_0-T_w)/(1/h+\Delta z/2k)", G_HEAT, "h_contact"),
+    "P_rad": ("Radiated from the top at arc-off", "W", 1.0, "reduced model", False, "phase-dependent emittance, spots at their temperature (metal.radiation)", r"P_{\rm rad}=\epsilon(T)\sigma_{SB}(T^4-T_w^4)A", G_HEAT, "emissivity_liquid"),
+    "P_side": ("Radiated from the side at arc-off", "W", 1.0, "reduced model", False, "side wall radiating per cell (design.column)", r"P_{\rm side}=\sum\epsilon\sigma_{SB}(T^4-T_w^4)\,2\pi R\Delta z", G_HEAT, "emissivity"),
+    "P_electrode": ("Into the electrode cooling water", "W", 1.0, "reduced model", True, "share chi of the arc power not delivered to the anode (design.arc)", r"P_e=\chi Q(1/\eta-1)", G_HEAT, "scale"),
+    "melt": ("Melt fraction at arc-off", "%", 100.0, "reduced model", False, "transient 1-D enthalpy column of the button (design.column)", r"f=\langle f_\ell(T)\rangle", G_MELT, "h_contact"),
+    "t_full": ("Time to full melt", "s", 1.0, "reduced model", False, "arc-on time with the melt fraction below 0.99 (design.summarize)", r"t_{\rm full}=\int_{\rm on}[f<0.99]\,dt", G_MELT, "scale"),
+    "skull": ("Skull at arc-off", "mm", 1e3, "reduced model", False, "solid layer left on the hearth (design.column)", r"s=\sum(1-f_i)\Delta z", G_MELT, "h_contact"),
+    "superheat": ("Mean liquid superheat at arc-off", "K", 1.0, "reduced model", True, "liquid-weighted temperature over the liquidus (design.column)", r"\bar T_\ell-T_{\rm liq}", G_MELT, "scale"),
+    "T_top": ("Melt surface temperature at arc-off", "K", 1.0, "reduced model", True, "top cell of the column (design.column)", r"T_{\rm top}", G_MELT, "scale"),
+    "T_spot": ("Hot-spot temperature at arc-off", "K", 1.0, "reduced model", True, "surface plus the spot excess, held at the boiling point (design.column)", r"T_s=\min(T+\chi_s\Delta T,\,T_b)", G_MELT, "scale"),
+    "T_cool10": ("Surface 10 s after arc-off", "K", 1.0, "reduced model", False, "cooling of the top cell (design.summarize)", r"T_{\rm top}(t_{\rm off}+10\,{\rm s})", G_MELT, "volume"),
+    "T_cool30": ("Surface 30 s after arc-off", "K", 1.0, "reduced model", False, "cooling of the top cell (design.summarize)", r"T_{\rm top}(t_{\rm off}+30\,{\rm s})", G_MELT, "volume"),
+    "u_L": ("Lorentz speed in the melt", "m/s", 1.0, "formula", False, "spot currents merged into one column below the surface (theory.lorentz_speed_ring)", r"u_L=\frac{I}{2\pi a_{\rm eff}}\sqrt{\mu_0/\rho},\ a_{\rm eff}^2=\sigma_j^2+r_f^2/2", G_FLOW, "scale"),
+    "u_L_one": ("Lorentz speed, one arc carrying all the current", "m/s", 1.0, "formula", False, "the same total current through one spot (theory.lorentz_speed)", r"u_1=\frac{I}{2\pi\sigma_j}\sqrt{\mu_0/\rho}", G_FLOW, "scale"),
+    "u_M": ("Marangoni surface speed", "m/s", 1.0, "formula", False, "thermocapillary flow under the peak heat flux (theory.marangoni_speed, as in design.summarize)", r"u_M=\sqrt{|\gamma_T|\,q\sqrt{\alpha\nu}/(\mu k)}", G_FLOW, "scale"),
+    "t_mix": ("Mixing time of the liquid, lower bound", "s", 1.0, "formula", False, "chaotic stirring at the Marangoni speed over the liquid size (design.summarize); homogenisation is limited by the skull, not by this", r"t\ge\frac{L}{2u}\ln\frac{uL}{D}", G_FLOW, "scale"),
+    "al_mg": ("Al lost per melt (not yet credible)", "mg", 1.0, "reduced model", True, "evaporation through the argon film, integrated over the cycle (design.summarize); evaporation law under review", r"\int\dot m_{\rm Al}\,dt", G_EVAP, "pressure"),
+    "d_al_wt": ("Al change per melt (not yet credible)", "wt.%", 1.0, "reduced model", True, "Al lost minus 6 % of the total mass lost, over the button mass (design.summarize); evaporation law under review", r"100\,(m_{\rm Al}-0.06\,m)/M", G_EVAP, "pressure"),
 }
+GREY = ("al_mg", "d_al_wt")
 
 
 class BadInput(ValueError):
@@ -166,44 +161,29 @@ def gas(T):
 A_MERGED = 3.7e-3  # radius of the merged column, manuscript Sec. III (thrust of the jet)
 
 
-@lru_cache(maxsize=4096)
-def _balance(volume, power, h, film, q, nact, over):
-    from . import pool as P
-
-    return P.drop_balance(volume, power, h, film=film, q_peak=q, n_spots=nact, **dict(over))
+def design_params(s, u):
+    """Parameters of alloybot.design.predict from the page inputs (SI) and the unknowns."""
+    return dict(h=s["h_contact"], h_liquid=s["h_liquid"], qa=u["qa"], eta=u["eta"], emissivity=s["emissivity_liquid"], emissivity_solid=s["emissivity"],
+                tilt=s["tilt"] * 180 / math.pi, gap=s["gap"], r_tip=s["r_tip"], pressure=s["pressure"], film=u["film"], spot=u["spot"], chi=u["chi"])
 
 
 def reduced(s, u):
-    """Nominal outputs in SI for inputs ``s`` (SI) and unknowns ``u``. Swap point for alloybot.design when it lands."""
-    from . import pool as P
+    """All outputs in SI: design.predict for the button and the arc heat, theory's closed forms for the arc and the flow."""
+    from . import design as Dm
 
     I = np.array([s[f"I{k}"] for k in range(1, 5)])
-    Itot, Imax, nact = I.sum(), I.max(), int((I > 0).sum())
-    v = {**M.V, **ALLOYS[s["alloy"]], **{k: u[k] for k in u if k in M.V}, "emissivity": s["emissivity"]}
+    Itot, Imax, nact = I.sum(), I.max(), int((I > 0.5).sum())
+    d = {k: float(v) for k, v in Dm.predict(design_params(s, u), tuple(float(x) for x in I), float(s["t_melt"]), float(s["volume"])).items()}
+    v = M.V
     gc, gj = gas(u["T_col"]), gas(u["T_jet"])
     E = T.column_field(gc["sigma"], gc["nec"])
-    drop = P.sessile_drop(s["volume"])
-    r_f = abs(s["r_tip"] - s["gap"] * np.tan(s["tilt"]))  # arc foot: the rod axis continued to the melt (pool.electrodes)
-    eta_V = v["arc_efficiency"] * v["arc_voltage"]
-    power = eta_V * Itot * P.captured_fraction(drop["max_radius"], r_f, v["sigma_q"])
-    q = eta_V * Imax / (2 * np.pi * v["sigma_q"] ** 2)
-    alpha, nu = v["k_liq"] / (v["rho"] * v["cp_liq"]), v["mu"] / v["rho"]
-    uM = T.marangoni_speed(v["dgamma_dT"], q, v["mu"], v["k_liq"], nu, alpha)
-    uL = T.lorentz_speed_ring(Itot, nact, v["sigma_j"], r_f, v["rho"])
-    b = _balance(s["volume"], power, s["h_contact"], u["film"], q, nact, tuple(sorted((k, x) for k, x in v.items() if k != "h_contact")))
-    vap = {**M.VAPOUR, "Al": (*M.VAPOUR["Al"][:3], u["gamma_Al"] * M.X["Al"])}  # the activity coefficient is an unknown input
-    al = lambda T_: float(M.evaporation(np.float64(T_), u["film"], p=s["pressure"], species=vap)[0]["Al"])
-    As = min(nact * np.pi * v["sigma_q"] ** 2, b["free_area"])
-    loss = al(b["T_peak"]) * As + al(b["T_bulk"]) * (b["free_area"] - As)
-    mass = v["rho"] * s["volume"]
+    r_f = abs(s["r_tip"] - s["gap"] * np.tan(s["tilt"]))  # arc foot: the rod axis continued to the melt (design.foot_radius)
     p_c = T.pinch_pressure_exponential(Imax, u["j_max"])
     a_c = lambda I_: np.sqrt(I_ / (np.pi * u["j_max"]))
-    F4, F1 = T.merged_ring_thrust(Itot, nact, max(r_f, a_c(Imax)), a_c(Imax), A_MERGED), T.merged_ring_thrust(Itot, 1, a_c(Itot), a_c(Itot), A_MERGED)
-    return dict(E_col=E, a_col=T.column_radius(Imax, gc["sigma"], gc["nec"]), p_pinch=p_c, u_jet=T.jet_speed(Imax, None, gj["rho"], j_max=u["j_max"]),
-                P_anode=power, P_rad=b["P_rad"], P_hearth=b["P_hearth"], F_four=F4, F_one=F1, u_L_one=T.lorentz_speed(Itot, v["sigma_j"], v["rho"]), q_peak=q, u_L=uL, u_M=uM, dT_spot=T.marangoni_superheat(q, v["sigma_q"], uM, v["k_liq"], alpha), skull=b["skull"],
-                melt_fraction=b["melt_fraction"], T_bulk=b["T_bulk"], T_peak=b["T_peak"], al_loss=loss, al_loss_wt=loss * s["t_melt"] / mass,
-                t_melt_min=mass * (v["cp_sol"] * (v["T_sol"] - v["T_water"]) + v["latent"]) * b["melt_fraction"] / power,
-                t_mix=T.mixing_time(drop["contact_radius"], max(uL, uM), 5e-9), boils=b["boils"])
+    F4, F1 = T.merged_ring_thrust(Itot, max(nact, 1), max(r_f, a_c(Imax)), a_c(Imax), A_MERGED), T.merged_ring_thrust(Itot, 1, a_c(Itot), a_c(Itot), A_MERGED)
+    return dict(d, E_col=E, a_col=T.column_radius(Imax, gc["sigma"], gc["nec"]), p_pinch=p_c, u_jet=T.jet_speed(Imax, None, gj["rho"], j_max=u["j_max"]),
+                F_four=F4, F_one=F1, u_L=T.lorentz_speed_ring(Itot, max(nact, 1), u["sigma_j"], r_f, v["rho"]), u_L_one=T.lorentz_speed(Itot, u["sigma_j"], v["rho"]),
+                boils=bool(d["boils"]))
 
 
 @lru_cache(maxsize=256)
@@ -225,7 +205,7 @@ def _instant(key):
         drivers = {}
         for name, d in dev[k]:
             drivers[name] = max(drivers.get(name, 0.0), abs(d) * scale)
-        top = 1.0 if k == "melt_fraction" else math.inf  # every output is >= 0; a fraction is <= 1
+        top = 1.0 if k == "melt" else math.inf  # every output is >= 0; a fraction is <= 1
         out.append(dict(key=k, label=label, unit=unit, value=float(f0[k]) * scale, lo=max(float(f0[k]) - dn, 0.0) * scale, hi=min(float(f0[k]) + up, top) * scale,
                         provenance=prov, preliminary=prelim, formula=formula,
                         drivers=sorted(([n, d] for n, d in drivers.items() if d > 0), key=lambda x: -x[1])[:6]))
@@ -236,31 +216,8 @@ def instant(p):
     """Tier 1: every output with value, interval, unit, provenance and formula; plus the transient design model."""
     t0 = time.time()
     out, boils = _instant(tuple(sorted(p.items())))
-    warn = ["the drop balance reaches the boiling point: outside the validity of the model"] if boils else []
-    return dict(outputs=out, warnings=warn, design=design_outputs(p), wall_ms=1e3 * (time.time() - t0), command=command("instant", p))
-
-
-@lru_cache(maxsize=256)
-def _design(key):
-    """alloybot.design.predict at the 16 / 50 / 84 % contact conductance of the posterior (results/design/operating_map.json)."""
-    from . import design as Dm
-
-    p = dict(key)
-    hq = json.loads((RESULTS / "design" / "operating_map.json").read_text())["h"]
-    s = si(p)
-    I = tuple(float(s[f"I{k}"]) for k in range(1, 5))
-    geo = dict(Dm.NOMINAL, tilt=p["tilt"], gap=s["gap"], r_tip=s["r_tip"], pressure=s["pressure"])
-    runs = {q: Dm.predict(dict(geo, h=hq[q]), I, float(s["t_melt"]), float(s["volume"])) for q in ("h16", "h50", "h84")}
-    keys = ("melt", "t_full", "skull", "superheat", "T_top", "T_cool10", "T_cool30", "P_hearth", "volts", "al_mg", "d_al_wt", "boils")
-    return {k: [float(runs[q][k]) for q in ("h16", "h50", "h84")] for k in keys}
-
-
-def design_outputs(p):
-    """Design-model outputs [at h16, h50, h84], or None when alloybot/design.py or its results are missing."""
-    try:
-        return _design(tuple(sorted(p.items())))
-    except (ImportError, FileNotFoundError, KeyError):
-        return None
+    warn = ["the hot spots reach the boiling point: the evaporation law that limits them is under review"] if boils else []
+    return dict(outputs=out, warnings=warn, wall_ms=1e3 * (time.time() - t0), command=command("instant", p))
 
 
 def command(kind, p):
