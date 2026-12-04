@@ -19,8 +19,12 @@ Every simulated panel is tagged preliminary. The arc panels show fields from bef
 runs is being rendered. How each segment is produced: [docs/media/README.md](docs/media/README.md).
 <!-- PENDING: replace by cut 2 when rendered -->
 
-- Web app: <https://rogeriojorge.github.io/alloybot-arc-confinement/> (reduced model in the browser, operating map,
-  measurement ranking, precomputed 3-D runs); a local version with coarse 3-D runs is in [docs/web.md](docs/web.md).
+- Web app (public, no login, runs in the browser): <https://rogeriojorge.github.io/alloybot-arc-confinement/>.
+  Set the currents, geometry, button and hearth inputs and read the predictions with their ranges; press `P` or
+  the Present button for the presentation tour; the Share button copies a link that restores the inputs. It is
+  rebuilt and redeployed from this repository on every push to `main` (the build date and commit are shown at
+  the bottom of the page; diagnostics at `#diag`). To run it locally, with coarse 3-D runs of your own inputs:
+  `python -m alloybot.web`, then open <http://localhost:8765>. Details and remote use: [docs/web.md](docs/web.md).
 - Manuscript: [preprint/alloybot_arc_mhd_preprint.pdf](preprint/alloybot_arc_mhd_preprint.pdf), source in
   [preprint/](preprint/). Its result sections are stubs marked TODO until the reruns land.
 - Handoff for anyone continuing the work: [handoff/README.md](handoff/README.md).
