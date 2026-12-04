@@ -541,7 +541,7 @@ def balance_verdict(al_budget_mg_s=0.1):
     rows = json.loads((OUT / "balance_drop.json").read_text())
     out = ["# Heat balance of a sessile-drop button (results/pool/balance_drop.json)", "",
            "Steady, well-mixed liquid; drop shape from Young-Laplace (gamma 1.49 N/m, rho 4127 kg/m3); four 2.5 mm hot spots at the",
-           f"thermocapillary boundary-layer excess; radiation (emissivity {M.V['emissivity']}) and evaporation (Ti and Al, Stefan flow through the film) from the whole free surface.",
+           f"thermocapillary boundary-layer excess; radiation (emittance {M.V['emissivity']} solid, {M.V['emissivity_liquid']} liquid, metal.radiation) and evaporation (Ti and Al, Stefan flow through the film) from the whole free surface.",
            f"Al budget: {al_budget_mg_s} mg/s averaged (16 mg over 160 s of arc; more arc time makes it tighter).", "",
            "| angle | landed power | evaporation | 3.4 cm3 not boiling for h >= | 3.4 cm3 Al loss within budget for h >= | 3.4 cm3 fully molten for h <= | 25 cm3 melt fraction at h = 1e3 / 3e3 / 1e4 |",
            "|---|---|---|---|---|---|---|"]
