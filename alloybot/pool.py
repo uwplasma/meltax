@@ -50,12 +50,12 @@ def sessile_drop(volume, theta=np.deg2rad(150.0), gamma=None, rho=None, n=400):
                             np.pi * y[0] ** 2 * np.sin(y[2]), 2 * np.pi * y[0]]
         ev = lambda s, y: y[2] - theta
         ev.terminal = True
-        s0 = 1e-6 * b
-        sol = solve_ivp(rhs, (s0, 50.0), [s0, s0**2 / (2 * b), s0 / b, 0.0, np.pi * s0**2], events=ev, rtol=1e-10, atol=1e-12, dense_output=True, max_step=0.01)
+        s0 = 1e-6 * min(b, 1.0)
+        sol = solve_ivp(rhs, (s0, 400.0), [s0, s0**2 / (2 * b), s0 / b, 0.0, np.pi * s0**2], events=ev, rtol=1e-10, atol=1e-12, max_step=0.05)
         return sol
 
     vol = lambda b: shape(b).y[3, -1] * a**3
-    b = brentq(lambda lb: vol(np.exp(lb)) - volume, np.log(1e-3), np.log(1e12), xtol=1e-12)
+    b = brentq(lambda lb: vol(np.exp(lb)) / volume - 1.0, np.log(1e-3), 200.0, xtol=1e-9)
     sol = shape(np.exp(b))
     x, z = sol.y[0] * a, sol.y[1] * a
     h = z[-1]

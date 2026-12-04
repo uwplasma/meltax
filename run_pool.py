@@ -543,6 +543,40 @@ def furnace_report():
     print("\n".join(out))
 
 
+ZACHARIA = {100.0: (5.8, 2.4, 2160.0 + 273.15, 5.8, 2.6, 2090.0 + 273.15), 150.0: (8.8, 4.4, 2426.0 + 273.15, 8.1, 3.8, 2570.0 + 273.15)}
+# Zacharia & David (1991), OSTI 6292869, Table 3 cases 4 and 5: experiment diameter, depth (mm), peak T (K); their prediction
+
+
+def validation_report():
+    """results/pool/validation.md: stationary GTA spot welds (304 SS) and tin melting against the published numbers."""
+    out = ["# Validation against published cases", "",
+           "## Stationary GTA spot weld, 304 stainless steel (Zacharia & David 1991, Table 3, cases 4-5, OSTI 6292869, opened)", "",
+           "Inputs from the paper: current, voltage, efficiency 0.8, d gamma/dT = -0.35e-4 N/m/K (Table 2 as printed). Not stated there and",
+           "assumed: weld time 5 s (the companion 1989 report, OSTI 6302008, 150 A, 5 s), Gaussian heat-flux radius (sigma 1.22 mm =",
+           "r_b/sqrt(6) for the 3 mm arc radius of the 1989 report with their exp(-3 r^2/r_b^2) form, and 2.0 mm), current radius = heat radius.",
+           "Properties: Kim, ANL-75-55 (1975) (liquid k estimated there, viscosity of iron). Molecular transport; no enhancement factor.", "",
+           "| current (A) | sigma (mm) | n | diameter sim / exp / their model (mm) | depth sim / exp / their model (mm) | peak T sim / exp / their model (K) | u surface max (m/s) |",
+           "|---|---|---|---|---|---|---|"]
+    for f in sorted(OUT.glob("weld_*.json")):
+        d = json.loads(f.read_text())
+        e = ZACHARIA[d["current"]]
+        out.append(f"| {d['current']:.0f} | {d['sigma_q_mm']:g} | {d['n']} | {d['diameter_mm']:.2f} / {e[0]} / {e[3]} | {d['depth_mm']:.2f} / {e[1]} / {e[4]} | "
+                   f"{d['T_peak_K']:.0f} / {e[2]:.0f} / {e[5]:.0f} | {d['u_surface_max']:.3f} |")
+    out += ["", "Peak pool velocity for comparison (other source, computed with a unified arc model, SUS304, 150 A): 47-54 cm/s from 1 to 20 s,",
+            "Marangoni alone 18 cm/s with d gamma/dT = -4.58e-4 (Tanaka, Ushio & Lowke, Trans. JWRI 32, 259 (2003), opened).", "",
+            "## Melting of tin in a side-heated square cavity (Hannoun, Alexiades & Mai, Numer. Heat Transfer B 44, 253 (2003), opened)", "",
+            "0.1 m cavity, left wall 508 K, right wall at the melting point 505 K, Ra = 2.5e5, Pr = 0.02, Ste = 0.01, g = 10 m/s2.",
+            "Reference: total liquid fraction about 0.6 at 2500 s (200 x 200, centred scheme), 5 % above the largest value of the",
+            "benchmark exercise; conduction alone (Neumann) gives 0.45. Quasi-2-D runs: 2 cells in y with free-slip walls.", "",
+            "| n (cells per side) | f_L at 100 / 200 / 450 / 1000 / 2000 / 2500 s |", "|---|---|"]
+    for f in sorted(OUT.glob("tin_n*.json")):
+        d = json.loads(f.read_text())
+        h = np.array([(x[0], x[1]) for x in d["history"]])
+        out.append(f"| {d['n']} | " + " / ".join("%.3f" % np.interp(t, h[:, 0], h[:, 1]) for t in (100, 200, 450, 1000, 2000, 2500) if t <= h[-1, 0]) + " |")
+    (OUT / "validation.md").write_text("\n".join(out) + "\n")
+    print("\n".join(out))
+
+
 def tables():
     """results/pool/scaling.md: simulated speeds against the Lorentz and thermocapillary estimates, per grid."""
     v, runs, rows = M.V, scaling(), {}
@@ -616,4 +650,4 @@ if __name__ == "__main__":
     elif cmd == "list":
         print("\n".join(scaling()))
     else:
-        {"balance": balance, "verify": verify, "balance_drop": balance_drop, "scaling_report": scaling_report, "balance_verdict": balance_verdict, "property_spread": property_spread, "furnace_report": furnace_report}[cmd]()
+        {"balance": balance, "verify": verify, "balance_drop": balance_drop, "scaling_report": scaling_report, "balance_verdict": balance_verdict, "property_spread": property_spread, "furnace_report": furnace_report, "validation_report": validation_report}[cmd]()

@@ -129,9 +129,9 @@ def test_sessile_drop_limits():
     small = P.sessile_drop(1e-11, np.pi / 2)  # gravity negligible: hemisphere
     assert small["contact_radius"] == pytest.approx((3e-11 / (2 * np.pi)) ** (1 / 3), rel=1e-3)
     assert small["height"] == pytest.approx(small["contact_radius"], rel=1e-3)
-    big = P.sessile_drop(2e-4, np.deg2rad(150.0))  # puddle: height 2 a sin(theta/2)
+    big = P.sessile_drop(2e-2, np.deg2rad(150.0))  # wide puddle: height tends to 2 a sin(theta/2)
     assert big["height"] == pytest.approx(2 * a * np.sin(np.deg2rad(75.0)), rel=0.01)
-    assert big["volume"] == pytest.approx(2e-4, rel=1e-6)
+    assert big["volume"] == pytest.approx(2e-2, rel=1e-6)
 
 
 def test_surface_temperature_solves_the_face_balance():
