@@ -25,7 +25,7 @@ BG, FG, DIM = "#16181d", "#f2f2f2", "#9aa0a8"
 KB, QE, ME, HP, EPS0 = 1.380649e-23, 1.602176634e-19, 9.1093837015e-31, 6.62607015e-34, 8.8541878128e-12
 TAG = {"sim": ("simulated", "#2e7d32"), "pre": ("simulated, preliminary", "#b26a00"), "est": ("estimate / schematic, not simulated", "#1565c0"),
        "geo": ("assumed geometry", "#5d4037"), "nc": ("simulated, preliminary, not converged", "#c62828"),
-       "prov": ("simulated, provisional: unsteady cycle not yet checked independently", "#c62828")}
+       "prov": ("simulated, provisional", "#c62828")}
 A = None  # parsed arguments, set in each process
 
 # ------------------------------------------------------------------ film outline: (key, seconds)
@@ -99,6 +99,8 @@ def figure(title, caption, number):
 
 def tagbox(fig, x, y, kind, size=15, ha="left"):
     text, colour = TAG[kind]
+    if kind == "prov" and A is not None and A.prov_note:
+        text = f"{text}; {A.prov_note}"
     fig.text(x, y, text, fontsize=size, color="white", ha=ha, va="center", bbox=dict(boxstyle="round,pad=0.3", fc=colour, ec="none"))
 
 
@@ -258,7 +260,7 @@ def seg_title(i, n, out):
     fig.text(0.5, 0.40, "3-D LTE magnetohydrodynamic arc model  +  3-D melt-pool model with Marangoni, Lorentz, buoyancy and gas shear",
              fontsize=22, ha="center", color=DIM, alpha=a)
     fig.text(0.5, 0.28, "Every panel is tagged:", fontsize=20, ha="center", color=DIM, alpha=a)
-    for x, k in zip((0.06, 0.15, 0.32, 0.59), ("sim", "pre", "nc", "est")):
+    for x, k in zip((0.03, 0.11, 0.27, 0.63), ("sim", "pre", "prov", "est")):
         tagbox(fig, x, 0.22, k, size=18)
     save(fig, out)
 
@@ -455,25 +457,25 @@ def seg_unsteady(i, n, out):
     d = arc(A.arc)
     k, slow, t_ms = record_frame(d, i, n)
     T = np.asarray(d["T_hist"][k], float)
-    img = arc_volume(A.arc, T, (1060, 700), azimuth=-50 + 20 * i / n, elevation=36)
-    fig = figure("The arcs do not settle: a relaxation cycle", f"Time-accurate run, slow motion: 1 s of film = {1e3 / slow:.2f} ms of arc time "
-                 f"({slow:,.0f} times slower). Left: emission seen obliquely. Right: emission summed along vertical lines of sight, the view of a camera above "
-                 "the furnace as in the AlloyBot photographs. "
-                 "Bottom: axis voltage and peak temperature.", "2/8")
-    image(fig, img, [0.005, 0.30, 1060 / W, 700 / H])
-    ax = fig.add_axes([0.60, 0.33, 0.30, 0.53], facecolor=BG)
+    img = arc_volume(A.arc, T, (1060, 700), azimuth=-50 + 20 * i / n, elevation=40, distance=98)
+    fig = figure("The arcs do not settle: a relaxation cycle", f"Slow motion: 1 s of film = {1e3 / slow:.2f} ms of arc time ({slow:,.0f} times slower). "
+                 "Left: emission seen obliquely. Right: emission summed along vertical lines of sight, as a camera above the furnace sees it.", "2/8")
+    image(fig, img, [0.005, 0.32, 1060 / W, 700 / H])
+    ax = fig.add_axes([0.60, 0.36, 0.28, 0.46], facecolor=BG)
     P = photo(d, T)
     draw_photo(ax, d, P, title="seen from above", vmax=float(mean_photo(A.arc).max()) * 3)
-    a2 = fig.add_axes([0.06, 0.135, 0.88, 0.12], facecolor=BG)
+    a2 = fig.add_axes([0.06, 0.17, 0.88, 0.12], facecolor=BG)
     trace(a2, d, t_ms)
-    fig.text(0.58, 0.895, f"t = {t_ms:6.3f} ms", fontsize=26, family="DejaVu Sans Mono")
-    tagbox(fig, 0.02, 0.895, tag("arc"))
+    fig.text(0.55, 0.36, f"t = {t_ms:5.2f} ms", fontsize=26, family="DejaVu Sans Mono", ha="right")
+    tagbox(fig, 0.985, 0.895, tag("arc"), ha="right")
     save(fig, out)
 
 
 def anode_series(d):
-    q, jz = np.asarray(d["hist_anode_q"], float) / 1e6, np.abs(np.asarray(d["hist_anode_jz"], float)) / 1e6
-    return q.mean(0), q.std(0), jz.mean(0), jz.std(0)
+    """Time mean of the electron + conduction heat flux, rms of the electron heat flux, mean and rms of the anode current
+    density (MW/m2, MA/m2)."""
+    qm = (d["mean_anode_q_electron"] + d["mean_anode_q_conduction"]) / 1e6
+    return qm, d["rms_anode_q_electron"] / 1e6, np.abs(d["mean_anode_jz"]) / 1e6, d["rms_anode_jz"] / 1e6
 
 
 def seg_anode(i, n, out):
@@ -481,7 +483,7 @@ def seg_anode(i, n, out):
     x, y = d["mm"][0], d["mm"][1]
     qm, qs, jm, js = anode_series(d)
     span = (d["hist_anode_t"][-1] - d["hist_anode_t"][0]) * 1e3
-    panels = [("heat flux, time mean (MW/m2)", qm, "inferno"), ("heat flux, rms (MW/m2)", qs, "inferno"),
+    panels = [("heat flux, time mean (MW/m2)", qm, "inferno"), ("electron heat flux, rms (MW/m2)", qs, "inferno"),
               ("current density, time mean (MA/m2)", jm, "plasma"), ("current density, rms (MA/m2)", js, "plasma")]
     tips, axes = np.asarray(d["tips"]) * 1e3, np.asarray(d["axes"])
     feet = tips - axes * (tips[:, 2] / axes[:, 2])[:, None]
@@ -502,14 +504,14 @@ def seg_anode(i, n, out):
         ax.tick_params(labelsize=13)
         cb = fig.colorbar(im, cax=fig.add_axes([x0, 0.185, 0.19, 0.016]), orientation="horizontal")
         cb.ax.tick_params(labelsize=13)
-        tagbox(fig, x0, 0.86, tag("arc"), size=12)
+    tagbox(fig, 0.03, 0.885, tag("arc"))
     fig.text(0.5, 0.25, "+  electrode tips      x  rod axes meet the button      circle  button edge, 9.5 mm", fontsize=18, ha="center", color="#4fc3f7")
     save(fig, out)
 
 
 def seg_variants(i, n, out):
-    cases = [(A.arc, "assumed: tilt 35 deg, tips on a 6 mm ring")] + [(p_, lab) for p_, lab in
-             ((A.arc_tilt25, "tilt 25 deg, tips on a 6 mm ring"), (A.arc_ring9, "tilt 35 deg, tips on a 9 mm ring")) if p_ and Path(p_).exists()]
+    cases = [(A.arc, "assumed: tilt 35, ring 6 mm")] + [(p_, lab) for p_, lab in
+             ((A.arc_tilt25, "tilt 25, ring 6 mm"), (A.arc_ring9, "tilt 35, ring 9 mm")) if p_ and Path(p_).exists()]
     fig = figure("Geometry is the main unknown", "Tilt, tip height and tip circle are not published. With the assumed values the rod axes meet "
                  "the button close to the centre and the four attachments crowd together; the AlloyBot photographs show four separate arcs. "
                  "Time means of each record, seen from above.", "4/8")
@@ -520,7 +522,7 @@ def seg_variants(i, n, out):
         tips, axes = np.asarray(d["tips"]) * 1e3, np.asarray(d["axes"])
         rf = float(np.mean(np.hypot(*(tips - axes * (tips[:, 2] / axes[:, 2])[:, None])[:, :2].T)))
         ax = fig.add_axes([0.04 + w * j, 0.20, w * 0.8, 0.58], facecolor=BG)
-        draw_photo(ax, d, mean_photo(p_), title=f"{lab}\nrod axes meet the button {rf:.1f} mm from the centre", vmax=vmax)
+        draw_photo(ax, d, mean_photo(p_), title=f"{lab}\nrod axes reach the button {rf:.1f} mm off-centre", vmax=vmax)
         tagbox(fig, 0.04 + w * j, 0.87, tag("arc", p_), size=12)
     save(fig, out)
 
@@ -533,16 +535,15 @@ def seg_stepped_arc(i, n, out):
     cur = mons[int(np.argmin(np.abs(tm - t_ms)))]["currents"]
     rot = int(d["rotate_at"]) if "rotate_at" in d else -1
     t_rot = float(tm[rot]) if 0 <= rot < len(tm) else None
-    fig = figure("Unequal currents: one quarter-turn of the 50/20/30/40 A pattern", f"Seen from above; slow motion, 1 s of film = {1e3 / slow:.2f} ms "
-                 f"({slow:,.0f} times slower). At the dashed line the currents step a quarter turn clockwise, as the AlloyBot controller "
-                 "does every quarter period; the arcs follow within a fraction of a millisecond.", "6/8")
-    ax = fig.add_axes([0.05, 0.30, 0.40, 0.56], facecolor=BG)
+    fig = figure("Unequal currents: one quarter-turn of the 50/20/30/40 A pattern", f"Slow motion, 1 s of film = {1e3 / slow:.2f} ms ({slow:,.0f} times "
+                 "slower). At the dashed line the currents step a quarter turn clockwise, as the AlloyBot controller does every quarter period.", "6/8")
+    ax = fig.add_axes([0.05, 0.34, 0.40, 0.52], facecolor=BG)
     draw_photo(ax, d, photo(d, np.asarray(d["T_hist"][k], float)), currents=cur, title="arcs seen from above", vmax=float(mean_photo(A.arc_stir).max()) * 3)
-    img = arc_volume(A.arc_stir, np.asarray(d["T_hist"][k], float), (900, 620), azimuth=-40, elevation=40)
-    image(fig, img, [0.50, 0.30, 900 / W, 620 / H])
-    a2 = fig.add_axes([0.06, 0.135, 0.88, 0.11], facecolor=BG)
+    img = arc_volume(A.arc_stir, np.asarray(d["T_hist"][k], float), (900, 620), azimuth=-40, elevation=40, distance=98)
+    image(fig, img, [0.50, 0.32, 900 / W, 620 / H])
+    a2 = fig.add_axes([0.06, 0.17, 0.88, 0.11], facecolor=BG)
     trace(a2, d, t_ms, rotate=t_rot)
-    fig.text(0.50, 0.895, f"t = {t_ms:6.3f} ms", fontsize=26, family="DejaVu Sans Mono")
+    fig.text(0.97, 0.36, f"t = {t_ms:5.2f} ms", fontsize=26, family="DejaVu Sans Mono", ha="right")
     tagbox(fig, 0.985, 0.895, tag("arc", A.arc_stir), ha="right")
     save(fig, out)
 
@@ -595,7 +596,7 @@ def seg_cut(i, n, out):
     keep = (pl["solid"][sub[1], sub[0]] < 0.5) & (np.hypot(us, uz) > 2.0)
     S, Z = np.meshgrid(pl["s"][sub[0]], pl["z"][sub[1]])
     a1.quiver(S[keep], Z[keep], us[keep], uz[keep], color="white", scale=2500, width=0.0022, headwidth=4)
-    a1.quiverkey(a1.quiver([], [], [], [], scale=2500), 0.9, 1.06, 100, "100 m/s", color="white", labelcolor=FG, fontproperties=dict(size=14))
+    a1.quiverkey(a1.quiver([], [], [], [], scale=2500), 1.08, 0.08, 100, "100 m/s", color="white", labelcolor=FG, fontproperties=dict(size=14))
     a1.set_xlabel("")
     a2 = fig.add_axes([0.04, 0.185, 0.74, 0.32], facecolor=BG)
     J = np.hypot(pl["Js"], pl["Jz"]) / 1e6
@@ -798,8 +799,8 @@ def seg_pool3d(i, n, out, t0, t1, title, caption, number):
 def seg_melt(i, n, out):
     d = pool(A.pool)
     seg_pool3d(i, n, out, 0.0, float(d["t_tracer"]) - 0.2, "The button melts",
-               f"From 300 K, contact conductance {float(d['h_contact']):.0f} W/m2K, heated by {A.pool_note}. A solid skull stays on the "
-               "cooled hearth. Cut-away view, time-lapse.", "5/8")
+               f"From 300 K, heated by {A.pool_note}; hearth contact {float(d['h_contact']):.0f} W/m2K solid, "
+               f"{float(d['h_liquid']) if 'h_liquid' in d else float(d['h_contact']):.0f} liquid. A solid skull stays on the hearth. Cut-away, time-lapse.", "5/8")
 
 
 @lru_cache(None)
@@ -921,7 +922,7 @@ def seg_forces(i, n, out):
     d = pool(A.pool)
     t1 = min(float(d["t_off"]), float(d["t"][-1])) - 0.05
     sel = (d["t"] > t1 - 5.0) & (d["t"] <= t1)
-    k = pool_index(d, t1)
+    k = pool_index(d, t1 - 0.1)  # the last snapshot with the arcs on
     m = np.asarray(d["metal"])[..., -1]
     mar = np.where(m, np.hypot(*d["marangoni_xy"][k]), np.nan)
     lor = np.where(m, np.hypot(*d["lorentz_xy"][k]), np.nan)
@@ -969,9 +970,8 @@ def seg_stepped(i, n, out):
     ph = int(np.floor(4 * t / period)) % 4
     rot = int(b["rotate_at"]) if "rotate_at" in b else -1
     pre = max(1, rot // 3) if rot > 0 else None  # snapshots (every 3 updates) before the arc run's own quarter turn
-    fig = figure("The melt under stepped and steady currents", f"Real time. Melt driven by the time-mean anode maps of each arc run; the "
-                 f"stepped pattern is turned a quarter clockwise every {period / 4:.2f} s. Left of each pair: the time-mean arc seen from "
-                 "above for the present step. The two cases also differ in total power (460 against 140 A).", "6/8")
+    fig = figure("The melt under stepped and steady currents", "Real time. Each melt is driven by the time-mean anode maps of its arc run; "
+                 f"the stepped pattern turns a quarter clockwise every {period / 4:.2f} s. The cases also differ in power (460 against 140 A).", "6/8")
     photos = (mean_photo(A.arc), rotated(mean_photo(A.arc_stir, 0, pre), ph))
     vmax = float(max(p_.max() for p_ in photos))
     cur = np.asarray(b["currents"])  # currents at the end of the arc record
@@ -1011,8 +1011,8 @@ def seg_cooling(i, n, out):
     t = (t_end - t_off) * i / max(n - 1, 1)
     k = pool_index(d, t_off + t)
     fig = figure("The cooling curve after arc-off", "The design study ranks a pyrometer reading 10 and 30 s after arc-off as the most informative "
-                 f"measurement: it pins the hearth contact conductance (results/design). Here: solid {float(d['h_contact']):.0f}, liquid "
-                 f"{float(d['h_liquid']) if 'h_liquid' in d else float(d['h_contact']):.0f} W/m2K.", "7/8")
+                 f"measurement of the hearth contact (results/design). Here: {float(d['h_contact']):.0f} W/m2K solid, "
+                 f"{float(d['h_liquid']) if 'h_liquid' in d else float(d['h_contact']):.0f} liquid.", "7/8")
     a1 = fig.add_axes([0.03, 0.27, 0.27, 0.56], facecolor=BG)
     surface_panel(a1, d, k, "surface temperature")
     a1.set_xlabel("x (mm)", fontsize=14)
@@ -1114,6 +1114,7 @@ def main():
     ap.add_argument("--arc-tilt25", default="", help="geometry variant (time-accurate record), optional")
     ap.add_argument("--arc-ring9", default="", help="geometry variant (time-accurate record), optional")
     ap.add_argument("--fps", type=int, default=30)
+    ap.add_argument("--prov-note", default="", help="appended to the provisional tag, e.g. the arc commit the records predate")
     ap.add_argument("--preliminary", default="arc,pool")
     ap.add_argument("--pool-note", default="the anode maps of the preliminary furnace runs (arc version before the 2026-12-04 fixes)",
                     help="caption text naming what drives the pool")

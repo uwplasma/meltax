@@ -112,7 +112,7 @@ def arc_time(case, um=250, spinup=300, updates=700, every=2, u_every=4, stat_eve
     out.parent.mkdir(parents=True, exist_ok=True)
     np.savez_compressed(out, T_hist=np.stack(Ts), u_hist=np.stack(us), t_hist=np.array([m["time"] for m in mons])[::int(every)],
                         tu_hist=np.array([m["time"] for m in mons])[::int(u_every)], monitors=json.dumps(mons), scalars=json.dumps(scal, default=float),
-                        hist_anode_q=(stack["q_electron"] + stack["q_conduction"]).astype(np.float16), hist_anode_jz=stack["jz"].astype(np.float16),
+                        hist_anode_q_MW=((stack["q_electron"] + stack["q_conduction"]) / 1e6).astype(np.float16), hist_anode_jz_MA=(stack["jz"] / 1e6).astype(np.float16),
                         hist_anode_t=np.array([m["time"] for m in mons])[::int(stat_every)], time_accurate=True, converged=False, rotate_at=int(rotate_at),
                         tips=np.array(cfg.tips), axes=np.array(cfg.axes), currents=np.array(cfg.currents), rod_radius=cfg.rod_radius,
                         cone_half_angle=cfg.cone_half_angle, gas=cfg.gas, **stats, **{k: np.asarray(v, np.float32) for k, v in last.items()})
