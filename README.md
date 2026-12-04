@@ -75,7 +75,7 @@ flowchart LR
 |---|---|---|---|
 | Gas properties | transport within 10 % of Murphy and Arundell to 15 kK; enthalpy is the integral of cp (test) | above 20 kK (no Ar2+) | density, enthalpy and cp not checked against a published table |
 | Arc model | field closure and pinch tested against exact results; coarse check of the fixes below | all benchmark and furnace numbers: being recomputed | far field not steady in 4-8 ms pseudo-time on the old runs; local time stepping just added |
-| Pool model | Stefan, thermocapillary slot flow (order 2.2), tin melting, energy conservation | furnace runs (driven by superseded arc maps) | spot-weld depth 1.9-3.5 times too shallow; furnace surface speeds not grid converged |
+| Pool model | Stefan, tin melting, energy conservation; thermocapillary slot flow (order 2.2, test failing on main, being checked) | furnace runs (driven by superseded arc maps) | spot-weld depth 1.9-3.5 times too shallow; furnace surface speeds not grid converged |
 | Closed forms | Marangoni speed (limit 0.48-0.52 m/s against 0.48 m/s) and one-arc Lorentz speed against the 3-D runs | four-spot Lorentz estimate (being revised) | skull estimate low by a factor 2.6-3.8 for the 3.4 cm^3 button |
 | Furnace predictions | none yet | 3.4 cm^3 melt fraction, 25 cm^3 partial melt | effect of stepping the currents on mixing; 3-D peak surface temperature (above boiling before the new evaporation law) |
 
@@ -107,7 +107,7 @@ From [results/pool/README.md](results/pool/README.md) and [results/pool/validati
 | Case | Reference | Result |
 |---|---|---|
 | Stefan melting front | Neumann solution | 0.05 % error at 80 cells |
-| Thermocapillary return flow in a slot | exact slot solution | max error 0.0105 (4 cells deep), 0.0023 (8 cells): order 2.2 |
+| Thermocapillary return flow in a slot | exact slot solution | max error 0.0105 (4 cells deep), 0.0023 (8 cells): order 2.2. Its test fails on the current main and is being checked <!-- PENDING: thermocapillary order after the face-conduction change, tests/test_pool.py --> |
 | Energy conservation | enthalpy change against net power | 0.5 % |
 | Tin melting, Ra = 2.5e5 (Hannoun et al. 2003) | liquid fraction about 0.6 at 2500 s | 0.588 (50 cells), 0.599 (100 cells) |
 | GTA spot weld on 304 steel, 100 and 150 A (Zacharia and David 1991) | diameter 5.8 and 8.8 mm, depth 2.4 and 4.4 mm | diameter 5.50-8.69 mm (1-36 % off, depending on the assumed heat radius); depth 0.87-1.57 mm: fails |
@@ -191,11 +191,11 @@ The commands below were run on 2026-12-04 on macOS (CPU).
 ```bash
 git clone https://github.com/rogeriojorge/alloybot-arc-confinement && cd alloybot-arc-confinement
 pip install -r requirements.txt                            # jax, solvax, scipy, numpy, matplotlib
-python -m pytest -q -m "not slow"                          # unit tests of tests/
+python -m pytest -q -m "not slow"                          # unit tests, about 20 min on a loaded laptop
 python -m alloybot.web instant I1=50 I2=20 I3=30 I4=40 period=1 h_contact=1e4   # closed forms with ranges, JSON, 3 s
 python -m alloybot.web                                     # web app on http://localhost:8765/
 python -m alloybot.web job n=12 t_melt=6 --out run1        # coarse 3-D melt with Gaussian arc spots, minutes
-PYTHONPATH=. python scripts/run_arc.py hsu200 300 200      # coarse Hsu 200 A arc, writes results/arc/hsu200_300um.*
+PYTHONPATH=. python scripts/run_arc.py hsu200 300 200      # coarse Hsu 200 A arc, over 10 min; writes results/arc/hsu200_300um.*
 ```
 
 The production arc runs are listed in [results/arc/production_cases.txt](results/arc/production_cases.txt) and the
