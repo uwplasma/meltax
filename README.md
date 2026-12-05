@@ -38,7 +38,10 @@ estimated from its photographs or assumed. The assumed values and the ranges run
 | Quantity | Value | Status | Source |
 |---|---|---|---|
 | Electrodes | 4 tungsten rods, evenly spaced, pointing diagonally down; one TIG supply each | published | Selvaraj et al. |
-| Current | 4 x 115 A, cycles of 2 min | published | Selvaraj et al. |
+| Current | up to 115 A per electrode; 4 x 115 A in the vapour-lid test | published | Selvaraj et al. |
+| Ti80Al20 vapour-lid test | 5 melts of 2 min at 4 x 115 A; aluminium deposited visibly on the lid and in the exhaust channels | published | Selvaraj et al. Fig. 6 caption |
+| Ti-6Al-4V button (Table 2) | 6.5 wt.% Al weighed, 6.4 measured (EDX, +-1 at.%); "no significant evaporative losses" of Al | published | Selvaraj et al. Table 2 |
+| Melt history and mass of that Ti-6Al-4V button | 5 melts of 2 min at 4 x 115 A, about 11 g | assumed (not published) | [HANDOFF](results/pool/HANDOFF.md) |
 | Unequal-current demonstration | labels 50/20/30/40 A clockwise from top left (Fig. 5(i)); the caption describes a 20 A base with a 50 A peak | published, internally inconsistent | Selvaraj et al. Fig. 5(i) |
 | Button volume | 1-5 cm^3 in the basic crucible (3.4 cm^3 shown); 25 cm^3 (about 110 g Ti-6Al-4V) in the large one, stated as the practical limit | published | Selvaraj et al. |
 | Hearth, atmosphere | water-cooled copper; argon purified by a heated getter | published | Selvaraj et al. |
@@ -50,7 +53,7 @@ estimated from its photographs or assumed. The assumed values and the ranges run
 | Rod | 3.2 mm diameter, 60 deg cone | assumed | [arc ASSUMPTIONS](results/arc/ASSUMPTIONS.md) |
 | Cathode current density | 1.2e8 A/m^2 (Hsu et al. 1983, 200 A) | assumed for these rods | [arc ASSUMPTIONS](results/arc/ASSUMPTIONS.md) |
 | Arc voltage | not published | computed by the arc model | [arc README](results/arc/README.md) |
-| Button-hearth contact conductance | solid contact about 1e3, liquid contact >= 3e4 W/(m^2 K); 1e4 W/(m^2 K) in most 3-D runs | inferred from the AlloyBot observations | [alloybot_checks.md](results/pool/alloybot_checks.md), [pool ASSUMPTIONS](results/pool/ASSUMPTIONS.md) items 17, 22 |
+| Button-hearth contact conductance | solid contact about 1e3, liquid contact >= 3e4 W/(m^2 K); 1e4 W/(m^2 K) in most 3-D runs | inferred from the 1-D checks, one of which rests on an assumed melt history | [alloybot_checks.md](results/pool/alloybot_checks.md), [pool ASSUMPTIONS](results/pool/ASSUMPTIONS.md) items 17, 22 |
 | Alloy | Ti-6Al-4V, properties with their spread | literature | [results/pool/PROPERTIES.md](results/pool/PROPERTIES.md) |
 
 ## How the twin is built
@@ -117,7 +120,10 @@ enthalpy and rod-field fixes are in [results/arc/superseded/](results/arc/supers
 ### The four arcs
 
 The four-arc case has no steady state. Marched in time at 4 x 115 A, it settles into a bounded cycle with a period
-of 1.8-2.1 ms, and its physical status is provisional ([results/arc/README.md](results/arc/README.md)).
+of 1.8-2.1 ms, and its physical status is provisional ([results/arc/README.md](results/arc/README.md)). The cycle is
+not grid converged: the period is 2.07, 1.92 and 1.78 ms at 0.4, 0.25 and 0.2 mm, and the swing of the arc voltage is
+7.6-13.5 V in the baseline run but reaches 35.5 V in others ([results/arc/ASSUMPTIONS.md](results/arc/ASSUMPTIONS.md),
+Numerics).
 
 - Evidence for a physical mode: period and amplitude do not change with a 1.7 times wider and 1.8 times taller
   domain, inflow at rest, half the time step, fields every 5 instead of 25 steps, or a 1000 K instead of 2500 K
@@ -129,7 +135,12 @@ of 1.8-2.1 ms, and its physical status is provisional ([results/arc/README.md](r
   finest furnace grid (0.2 mm) is coarser than the single-arc ladder; rotating the pattern on the mesh changes the
   peak speed by a third at 0.4 mm.
 - Deciding runs are the same case at 0.15 and 0.1 mm. If the cycle is physical, each supply's voltage spectrum shows
-  a peak near 0.5 kHz.
+  a line near 0.5 kHz. That frequency overlaps the harmonics of a mains rectifier, so a line alone does not decide.
+  The discriminating tests are a frequency proportional to the current over three or more currents, no line with one
+  or two arcs, and phase offsets between the electrodes.
+
+The gas thrust of four separated arcs is 0.30 of that of one arc carrying the total current. The merged-ring value of
+0.23 used the wrong ring radius and is being re-derived. <!-- PENDING: re-derived merged-ring thrust (theory.merged_ring_thrust, manuscript) -->
 
 The furnace production runs are queued on Perlmutter ([results/arc/perlmutter/README.md](results/arc/perlmutter/README.md)).
 Until they finish there are no corrected furnace anode maps.
@@ -170,16 +181,19 @@ across extrapolations; 0.477 m/s is reached at a 2.6 um top cell ([surface_layer
 
 ### Inference and design
 
-The reduced model, conditioned on AlloyBot's observations, maps how melting depends on button size and current
+The reduced model, conditioned on the published observations, maps how melting depends on button size and current
 ([results/design/README.md](results/design/README.md)).
 
 ![Operating map of the reduced model](results/design/operating_map.png)
 
 The figure shows melt-through fraction, peak surface temperature over boiling and Al lost per melt for four equal
-electrodes and 120 s of arc, at the posterior median of the solid-contact conductance. Two observations condition
-it: a 3.4 cm^3 button melts at 4 x 115 A, and a Ti-6Al-4V button kept its Al (6.5 wt.% weighed, 6.4 measured). The
-posterior gives a solid contact of 360 / 1600 / 7600 W/(m^2 K) (5 / 50 / 95 %), leaves the liquid contact at its prior,
-and infers Nu = 8.5-29, which no independent measurement checks ([posterior.json](results/design/posterior.json)).
+electrodes and 120 s of arc, at the posterior median of the solid-contact conductance. The published facts constrain
+the unknowns only weakly. Every parameter set melts the 3.4 cm^3 button at 4 x 115 A, so that observation constrains
+nothing. The Al retention of the Ti-6Al-4V button removes weakly stirred members, but only through an assumed melt
+history and mass. The 25 cm^3 limit is not used as a constraint; read as a one-pass full melt it would leave 7 of
+2048 members. The posterior gives a solid contact of 360 / 1600 / 7600 W/(m^2 K) (5 / 50 / 95 %), leaves the liquid
+contact at its prior, and infers Nu = 8.5-29, which no independent measurement checks
+([posterior.json](results/design/posterior.json), [results/design/README.md](results/design/README.md)).
 
 - Against 18 3-D runs the reduced model has an rms error of 22 % in final melt fraction, 2300 % in skull thickness and
   28 % in hearth power. Most of it comes from the 4 mm button, which the 3-D model melted at 4400 K under the old
@@ -200,8 +214,12 @@ and infers Nu = 8.5-29, which no independent measurement checks ([posterior.json
 
 The main open question is the hot spot on the button. With the surface layer resolved, the hot spot of the 3.4 cm^3
 button at 4 x 115 A stays near the 3585 K boiling point: 3502, 3542 and 3547 K at top cells of 165, 40 and 27 um,
-while the surface speed rises from 0.36 to 0.65 m/s ([surface_layer.md](results/pool/surface_layer.md)). AlloyBot's
-Al retention implies spots no hotter than 2460-2900 K ([HANDOFF](results/pool/HANDOFF.md)). The suspects, in order:
+while the surface speed rises from 0.36 to 0.65 m/s ([surface_layer.md](results/pool/surface_layer.md)). Whether this
+conflicts with the furnace is not established. The bound of 2460-2900 K on the spots
+([HANDOFF](results/pool/HANDOFF.md)) follows from the Al retention of the Ti-6Al-4V button only for an assumed melt
+history (5 melts of 2 min) and mass (about 11 g), an assumed argon film of 0.3-3 mm, and an EDX accuracy of +-1 at.%,
+which allows a loss several times larger than the central value. The Ti80Al20 deposits on the lid show that
+aluminium does evaporate at 4 x 115 A. If the conflict is real, the possible causes are:
 
 1. The assumed geometry. The rod axes meet the button 2.5 mm from the centre, so the four feet merge into one spot,
    while the photographs show four separate arcs. Runs with the feet on 4 and 6 mm rings are queued.
@@ -210,9 +228,9 @@ Al retention implies spots no hotter than 2460-2900 K ([HANDOFF](results/pool/HA
 3. The arc power and spot radius, which wait for the corrected furnace anode maps.
 4. Turbulent transport in the melt, which the grids do not resolve.
 
-The 1-D sessile-drop balance passes all three AlloyBot observations (Al kept, 25 cm^3 made, Al vapour under the lid)
-with solid contact near 1e3 W/(m^2 K) and liquid contact >= 3e4 W/(m^2 K), but it assumes four separate 2.5 mm spots
-([alloybot_checks.md](results/pool/alloybot_checks.md)).
+The 1-D sessile-drop balance passes all three AlloyBot checks (Al kept by the Ti-6Al-4V button under the assumed
+history, a 25 cm^3 button made, Al vapour under the lid) with solid contact near 1e3 W/(m^2 K) and liquid contact
+>= 3e4 W/(m^2 K). It assumes four separate 2.5 mm spots ([alloybot_checks.md](results/pool/alloybot_checks.md)).
 
 Other open results and limitations:
 
@@ -241,7 +259,12 @@ The full assumption lists are [results/arc/ASSUMPTIONS.md](results/arc/ASSUMPTIO
 
 ## What to measure next
 
-The reduced model ranks measurements by how much they would narrow its predictions. The response is strongly
+Two facts can be asked of the AlloyBot group before any new run: the melt history (number and length of melts,
+currents) and the mass of the Table 2 Ti-6Al-4V button, which decide whether its Al retention constrains the hot
+spot, and the real electrode geometry (tilt, tip height, tip circle, where the arcs land), which decides whether the
+feet merge.
+
+The reduced model ranks new measurements by how much they would narrow its predictions. The response is strongly
 nonlinear (contact switching, boiling pin), so only the order is meaningful
 ([measurements.md](results/design/measurements.md)):
 
@@ -250,10 +273,10 @@ nonlinear (contact switching, boiling pin), so only the order is meaningful
 3. mass and Al change per melt (balance, ICP-OES);
 4. a pyrometer on the melt during the arc;
 5. hearth cooling-water calorimetry during the arc, which constrains the liquid contact most;
-6. the voltage of each supply, which also tests the furnace arc cycle.
+6. the voltage of each supply, which also tests the furnace arc cycle at three or more currents and with one or two
+   arcs.
 
-The cooling curve and hearth calorimetry together separate the two contact conductances. Photographs that show where
-the four arc feet land on the button would test the first suspect for the hot spot.
+The cooling curve and hearth calorimetry together separate the two contact conductances.
 
 ## Quick start
 
