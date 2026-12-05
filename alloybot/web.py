@@ -50,7 +50,7 @@ PARAMS.update({
     "h_liquid": ("Liquid contact conductance (molten bottom on copper)", "W/m2K", 3.1e4, (100.0, 1e5), (1e4, 1e5), "inferred", "posterior median from AlloyBot's published observations (results/design/posterior.json); literature 1e4-1e5 for liquid metal on copper (Wang & Matthys)", 1.0),
     "emissivity": ("Emissivity of the solid", "1", M.V["emissivity"], (0.05, 1.0), (M.P["emissivity"][1], M.P["emissivity"][2]), "literature", M.P["emissivity"][3], 1.0),
     "emissivity_liquid": ("Emissivity of the liquid", "1", M.V["emissivity_liquid"], (0.05, 1.0), (M.P["emissivity_liquid"][1], M.P["emissivity_liquid"][2]), "literature", M.P["emissivity_liquid"][3], 1.0),
-    "t_melt": ("Arc time per melt", "s", 20.0, (0.5, 600.0), (10.0, 150.0), "published", "2 min cycles in the vapour test; 20 s recommended for 3.4 cm3 (results/design/optimise.md); also the length of a 3-D run", 1.0),
+    "t_melt": ("Arc time per melt", "s", 120.0, (0.5, 600.0), (10.0, 150.0), "published", "published: 2 min cycles (vapour test); 20 s is the shortest arc time that melts most cases of a 3.4 cm3 button (results/design/optimise.md)", 1.0),
     "n": ("Grid cells across (local 3-D run)", "cells", 16.0, (8.0, 48.0), (24.0, 48.0), "numerical", "only for the 3-D run on the local server; results use 24-48 cells, coarser runs are qualitative", 1.0),
 })
 ALLOYS = {"Ti-6Al-4V": {}}  # name: overrides of alloybot.metal.V; add an alloy as a full property set here

@@ -95,6 +95,7 @@ def test_http_api(server):
     assert len(d["maps"]["q"]["data"]) == d["nx"] * d["ny"]
 
 
+@pytest.mark.slow  # starts a real coarse 3-D pool run in a child process; minutes on a loaded laptop
 def test_job_lifecycle(server):
     raw = {"n": 8, "t_melt": 0.5, "volume": 1.0, "I1": 20, "I2": 0, "I3": 0, "I4": 0}
     st, r = call(server, "POST", "/api/jobs", raw)
@@ -156,15 +157,24 @@ def test_browser_design_equals_python():
 def test_browser_instant_equals_python():
     """web.js instant (value and interval, posterior ranges as on the page) against web.instant on random page inputs."""
     rng, cases, ref = np.random.default_rng(7), [], []
-    for i in range(4):
+    for i in range(12):
+        if len(cases) == 4:
+            break
         raw = {k: float(rng.uniform(*v[4])) for k, v in W.PARAMS.items() if k != "n"}
         p, _ = W.validate(raw)
         s_ = dict(W.si(p), alloy=p["alloy"])
         u0 = {k: v[0] for k, v in W.UNKNOWN.items()}
-        if abs(W.reduced(s_, u0)["melt"] - W.reduced(dict(s_, h_contact=s_["h_contact"] * (1 + 1e-9)), u0)["melt"]) > 1e-6:
-            continue  # branch point of the two-state contact: rounding picks the branch
+        u0.update(W.ranges()[2])  # the posterior nominal values web.instant uses: the branch check must see the same state
+        d0 = W.reduced(s_, u0)
+        if d0["loss_capped"] or d0["residual"] > 1e-2:
+            continue  # the button boils away (Al loss capped) or Newton does not converge: outside validity, as in the design test
+        d1 = W.reduced(dict(s_, h_contact=s_["h_contact"] * (1 + 1e-9)), u0)
+        if any(not np.isclose(d1[k], d0[k], rtol=1e-4, atol=1e-9) for k in W.OUTPUTS if k not in CLOSED and np.isfinite(d0[k])):
+            continue  # Python itself moves by more than the tolerance under a 1e-9 change of an input (branch point of the
+            # two-state contact, or a trajectory that amplifies round-off near boiling): the port cannot be compared there
         cases.append(p)
         ref.append({o["key"]: (o["value"], o["lo"], o["hi"]) for o in W.instant(p)["outputs"]})
+    assert len(cases) == 4
     for r, j in zip(ref, node(cases)):
         for k, v in r.items():
             assert np.isclose(j[k][0], v[0], rtol=1e-6 if k in CLOSED else 1e-4, atol=1e-9), (k, v, j[k])
