@@ -79,6 +79,56 @@ then open http://localhost:8765/. If 8765 is taken on either side, change the fi
 (`salloc`, then tunnel to the compute node through the login node with `-J`). Login nodes usually forbid
 long CPU jobs; tier 1 and tier 3 are light.
 
+## Page structure
+
+One question per region, in reading order.
+
+| region | content |
+|---|---|
+| bar | name; Export menu (pin, CSV, JSON, melt log, print, 3-D PNG); Present; theme; Share (copies the link with the inputs in the hash) |
+| hero, left | "What happens when you melt this button?"; alloy, button size (with the mass), current per electrode (All equal: one slider; Set each: presets, the dial and one slider), arc time; the Assumptions button with the count of inputs that differ from default; warnings |
+| hero, centre | the 3-D furnace, camera and stepping controls in a bar above it, one legend below it (temperature ramp, scale bar, one note); labels E1-E4 and the cut-away labels only |
+| hero, right | four answers (`ANS`): does it melt through (yes/no with the melt fraction), time to full melt, hot-spot temperature, melts to homogeneity; each with value, unit, one plain sentence, one range and a Details block |
+| Assumptions sheet | geometry, contact conductances, emissivities, pressure, stepping period, the unknown inputs, posterior or prior ranges; reset to defaults; Esc closes |
+| tabs | Explore (operating map, recommendations, any output against any input, the contact-conductance strip); Arcs (arc and heat cards, one electrode or four, voltage oscillation, 3-D arc maps, arc model against measurements); Melt (cycle curves, melt, flow and evaporation cards, 3-D melt-pool results, coarse runs); Measure (questions, ranking, four-run protocol, enter my measurement); Model and accuracy (what is modelled and assumed, comparisons, calibration facts and posterior variant, assumptions and limitations, the film); Plan a melt |
+
+The open tab is kept in the link (`tab=`). Each tab starts with one sentence saying what it answers. `#diag` (or the key D)
+opens the diagnostics below the tabs. A first-visit hint in the settings card is dismissed once and remembered in
+`localStorage` (`alloybot-hint`); the page works without storage.
+
+Each quantity has one presentation: the four answers are not repeated as cards, and the cycle section shows only the
+curves. Cards show label, value with unit, range and the qualifier (`note`); source, model error, the sparkline against
+its input, the formula and what drives the range sit behind "Details".
+
+**Adding a result.** Add it to `OUTPUTS` in `web.py` (label, unit, scale, provenance, qualifier, formula text, TeX, group,
+sparkline input) and to `reduced` in both languages. It appears as a card in the tab that holds its group (`GROUPS` in
+`web.html`: Arc and Heat to the button in Arcs; Melt, Flow and mixing, Evaporation in Melt), in the exports, the explore
+menu and the diagnostics. A new group needs an entry in `GROUPS`; `test_page_structure` fails otherwise. Promoting a result
+to an answer means editing `ANS`, `QUESTION` and `renderAnswers`.
+
+**Design tokens** (`:root` in `web.html`). Type: `--fs-s` 13 px (labels, notes), `--fs-m` 15 px (body), `--fs-l` 20 px
+(section titles, card values), `--fs-num` 32 px (answers and the headline); tabular numerals for values. Spacing `--s1`..`--s6`
+= 4, 8, 12, 16, 24, 40 px. Radii `--r` 12 px (cards), `--r-s` 8 px (controls). One accent (`--accent`, orange) and one
+shadow. Light and dark palettes are separate sets (dark uses lifted panels, a lighter accent and no drop shadow); the
+furnace view is dark in both. Controls are at least 36 px high, 44 px on touch screens. Transitions are 160-200 ms and
+off under reduced motion.
+
+## UX audit (December 2026, before the restructuring)
+
+Full-page screenshots of the deployed page at 1280 and 390 px, read as a first-time visitor:
+
+- Within ten seconds a newcomer could not tell what the page answers. The first screen held a two-line tagline, three
+  numbered step cards, four buttons, then a 3-D scene with four result cards laid over it; at 390 px no result was
+  visible on the first screen (the page was 30 900 px tall, 14 100 px at 1280).
+- Competing for attention: the overlaid cards against the scene, a long input panel (presets, dial, every geometry and
+  contact input, an "unknown inputs" drawer), four bright current labels stacked on the button, and a sticky bar of
+  section links.
+- Redundant: the headline cards repeated four of the 30 result cards; the cycle section repeated ten cards again;
+  every card carried a range bar, a sparkline, a source chip, a qualifier chip, a model-error line and a "why" drawer at
+  once; "How accurate is it?", "Model and accuracy" and "Assumptions and limitations" overlapped.
+- The four questions an operator asks (does it melt through, how long, how hot, how many melts) were spread over three
+  sections and named differently in each.
+
 ## The public static site
 
 `python scripts/build_site.py` writes `site/` (about 1 MB plus the 3-D library), which needs no server and works on
@@ -198,7 +248,7 @@ whole prior (states where Python's Newton does not converge, the button boiling 
 rsync `lib/*/result.{json,npz}` back and run `library-pack`; only runs that completed are shipped and the page says how
 many of the planned ones exist.
 
-**Arc fields.** The public page shows the time-mean anode maps of `ARC_CASES` (section "3-D simulation results" and one
+**Arc fields.** The public page shows the time-mean anode maps of `ARC_CASES` (Arcs tab, section "3-D arc simulations", and one
 tour slide). Adding a case: put its map in `results/design/arc_maps/` and its summary in `results/arc/perlmutter/`, add
 it to `ARC_CASES`. The scene still draws schematic cones, not arc isosurfaces.
 
@@ -225,8 +275,7 @@ nominal Nu, qa and film to their medians (stated on the page).
 
 **Card display.** `DISP` in `web.html`: a skull below 0.01 mm shows as "< 0.01"; a melt fraction at or above
 `design.FULL` (0.965, at most the bottom cell of 32 solid) shows as "≥ 96.5" with the threshold in the card note (the 3-D runs
-stop near 0.95); ranges show the plain numbers. Exports keep the full values. Between 1101 and 1400 px the hero stat cards
-stack in a 190 px column at the right edge (260 px in presentation mode) so they do not cover electrodes E2 and E3.
+stop near 0.95); ranges show the plain numbers. Exports keep the full values.
 
 **Large buttons.** The current per electrode for a full melt of 25 cm3 (`design.current_for_full_melt`, `design_study.py
 sizes`) falls with arc time up to 20-30 s and is then constant, because the reduced model reaches its steady melt fraction
@@ -244,9 +293,10 @@ turns off camera tweens, headline easing and orbit damping. Wide tables sit in s
 in the solid contact conductance changes the melt fraction (a switching point of the two-state contact, present in
 `design.py` too), a note appears under the inputs; the port is not smoothed, so it stays equal to Python.
 
-**Presentation mode.** "Present" in the bar, "Guided tour" under the intro or the key P: full screen, arrow keys or
-space step through `TOUR` in `web.html` (each slide sets inputs, camera, headline cards and an optional plot: map,
-cycle curve, ranking, 3-D arc map, QR code), Esc leaves and restores the inputs.
+**Presentation mode.** "Present" in the bar or the key P: full screen, the furnace on the left and the slide on the right
+(nothing covers the scene); arrow keys or space step through the seven slides of `TOUR` in `web.html` (the furnace, set a
+melt, does it melt, what the arcs do, what stirs the melt, what to measure, model and accuracy with a QR code); each slide
+sets inputs, camera, four result tiles and an optional plot. Esc leaves and restores the inputs.
 
 **Checking a deploy by hand.** A headless Chromium script that opens the page with `#diag` at 390, 800, 1280 and 1920 px in
 both colour schemes (Playwright with `channel="chrome"` uses the installed Chrome when Playwright's own browser is

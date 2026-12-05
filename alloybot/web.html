@@ -3,224 +3,305 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="description" content="A physical model of the AlloyBot four-electrode argon arc furnace: set the currents and the button, read the predicted heating, melting and stirring with their ranges, and see what to measure.">
+<meta name="description" content="A physical model of the AlloyBot four-electrode argon arc furnace: set the button, the current and the arc time, and read whether it melts through, how long it takes, how hot the surface gets and how many melts it needs to mix.">
 <title>AlloyBot furnace model</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='9' r='6' fill='%23f98e09'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" crossorigin="anonymous">
 <script>const BUILD="__BUILD__"</script>
 <script src="web.js?v=__BUILD__"></script>
 <style>
-:root{--bg:#f6f5f2;--panel:#fff;--ink:#1b1c1e;--mute:#5d6166;--line:#dcdad5;--soft:#efeee9;--accent:#c2410c;--accent-ink:#fff;--warn:#8a5300;--warn-bg:#fff3d4;
---bad:#b42318;--good:#1b6b3a;--chip:#eceae4;--shadow:0 1px 2px rgba(0,0,0,.06),0 4px 16px rgba(0,0,0,.05);--scene:#f2f1ed;color-scheme:light}
-:root[data-theme=dark]{--bg:#111214;--panel:#1b1d20;--ink:#ecedee;--mute:#a3a8ad;--line:#2e3135;--soft:#24272b;--accent:#fb923c;--accent-ink:#111;--warn:#f6c26b;--warn-bg:#332811;
---bad:#ff8a80;--good:#7fd19b;--chip:#2a2d31;--shadow:none;--scene:#15171a;color-scheme:dark}
-@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#111214;--panel:#1b1d20;--ink:#ecedee;--mute:#a3a8ad;--line:#2e3135;--soft:#24272b;--accent:#fb923c;--accent-ink:#111;
---warn:#f6c26b;--warn-bg:#332811;--bad:#ff8a80;--good:#7fd19b;--chip:#2a2d31;--shadow:none;--scene:#15171a;color-scheme:dark}}
-*{box-sizing:border-box}html{scroll-behavior:smooth}@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}*{transition:none!important}}
-body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-font-smoothing:antialiased}
-a{color:var(--accent)}code{font:12.5px ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--chip);padding:1px 4px;border-radius:4px}
+/* design tokens: type (13 / 15 / 20 and 32 for numerals and the headline), spacing (4-8-12-16-24-40), radii, one accent */
+:root{--fs-s:13px;--fs-m:15px;--fs-l:20px;--fs-num:32px;--s1:4px;--s2:8px;--s3:12px;--s4:16px;--s5:24px;--s6:40px;--r:12px;--r-s:8px;--ease:160ms ease-out;
+--bg:#f7f6f3;--panel:#fff;--ink:#1a1b1e;--mute:#5f6368;--line:#e3e1dc;--soft:#f1f0ec;--accent:#c2410c;--accent-soft:#fbe9e0;--accent-ink:#fff;--warn:#8a5300;--warn-bg:#fff4d6;
+--bad:#b42318;--good:#1b6b3a;--chip:#eeece7;--shadow:0 1px 2px rgba(20,20,20,.05),0 2px 8px rgba(20,20,20,.04);--stage:#14161a;color-scheme:light}
+:root[data-theme=dark]{--bg:#0f1113;--panel:#171a1e;--ink:#e8eaed;--mute:#9aa0a6;--line:#2a2e34;--soft:#1f2329;--accent:#fb923c;--accent-soft:#3a2416;--accent-ink:#141414;--warn:#f6c26b;--warn-bg:#30260f;
+--bad:#ff8a80;--good:#7fd19b;--chip:#252a30;--shadow:0 0 0 1px rgba(255,255,255,.02);--stage:#0b0d10;color-scheme:dark}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#0f1113;--panel:#171a1e;--ink:#e8eaed;--mute:#9aa0a6;--line:#2a2e34;--soft:#1f2329;--accent:#fb923c;--accent-soft:#3a2416;--accent-ink:#141414;
+--warn:#f6c26b;--warn-bg:#30260f;--bad:#ff8a80;--good:#7fd19b;--chip:#252a30;--shadow:0 0 0 1px rgba(255,255,255,.02);--stage:#0b0d10;color-scheme:dark}}
+*{box-sizing:border-box}html{scroll-behavior:smooth}@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}*{transition:none!important;animation:none!important}}
+body{margin:0;background:var(--bg);color:var(--ink);font:var(--fs-m)/1.5 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-font-smoothing:antialiased}
+h1,h2,h3{margin:0;letter-spacing:-.01em}h2{font-size:var(--fs-l);line-height:1.3}h3{font-size:var(--fs-m)}
+a{color:var(--accent)}code{font:12px ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--chip);padding:1px 4px;border-radius:4px}
 button,select,input{font:inherit;color:inherit}
-button{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:5px 11px;cursor:pointer}button:hover{border-color:var(--mute)}
-button.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);font-weight:600}button[aria-pressed=true],.overlay button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
-:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-select{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:4px 8px;max-width:100%}
-.bar{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:12px;padding:10px 20px;background:color-mix(in srgb,var(--bg) 88%,transparent);backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
-.brand{display:flex;align-items:center;gap:10px;min-width:0}.brand b{font-size:17px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.brand span{color:var(--mute);font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.logo{width:26px;height:26px;border-radius:50%;background:radial-gradient(circle at 50% 60%,#fcffa4,#f98e09 45%,#bc3754 75%,#57106e);flex:none}
-nav.links{display:flex;gap:14px;margin-left:auto;font-size:14px}nav.links a{color:var(--mute);text-decoration:none}nav.links a:hover{color:var(--ink)}
-.tools{display:flex;gap:6px}
-#intro{padding:18px 20px 0;max-width:1500px}#intro .tagline{font-size:19px;line-height:1.4;margin:0 0 12px;max-width:52em;letter-spacing:-.005em}
-.steps{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}.steps a{display:flex;gap:10px;height:100%;padding:10px 14px;border:1px solid var(--line);border-radius:12px;background:var(--panel);color:var(--ink);text-decoration:none;box-shadow:var(--shadow)}.steps a:hover{border-color:var(--accent)}
-.steps .n{flex:none;width:26px;height:26px;border-radius:50%;background:var(--accent);color:var(--accent-ink);font-weight:700;display:grid;place-items:center;font-size:14px}.steps b{display:block;font-size:14.5px}.steps small{display:block;color:var(--mute);font-size:13px;line-height:1.35}
-.quick{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:12px}.quick a.btn{display:inline-block;text-decoration:none;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:5px 12px}.quick a.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);font-weight:600}.quick a.btn:hover{border-color:var(--mute)}
-.acc{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}.acc h3{margin:0 0 6px;font-size:15px}.acc ul{margin:0;padding-left:18px;font-size:13.5px}.acc li{margin:3px 0}.acc dl{margin:0;font-size:13.5px}.acc dt{font-weight:600;margin-top:8px}.acc dt:first-child{margin-top:0}.acc dd{margin:2px 0 0}.acc .tag{font-size:11px}
-.gallery{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px}.gallery figure{margin:0;border:1px solid var(--line);border-radius:10px;padding:8px}.gallery .plot{height:250px}.gallery figcaption{font-size:12.5px;color:var(--mute);line-height:1.4}.gallery figcaption b{color:var(--ink)}
-.three{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}.three .plot{height:280px}.three p{font-size:12.5px;color:var(--mute);margin:4px 0 0}
-@media (max-width:900px){.steps,.acc,.three{grid-template-columns:minmax(0,1fr)}#intro .tagline{font-size:17px}}
-#hero{display:grid;grid-template-columns:minmax(0,1fr) 380px;gap:16px;padding:16px 20px}
-.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow)}
-#stage{position:relative;min-height:560px;overflow:hidden;background:#15171b;color:#ecedee;color-scheme:dark;--bg:#15171b;--ink:#ecedee;--mute:#a3a8ad;--panel:#1b1d20;--line:#3a3d42}#scene{position:absolute;inset:0}#scene canvas{display:block;width:100%!important;height:100%!important;touch-action:none}
-#labels{position:absolute;inset:0;pointer-events:none;z-index:1}#labels .lbl{position:absolute;left:0;top:0;font-size:12px;padding:1px 6px;border-radius:6px;background:color-mix(in srgb,var(--panel) 80%,transparent);color:var(--ink);white-space:nowrap}#labels .lbl.arc{background:rgba(40,50,120,.55);color:#eef3ff}
-#scalewrap{position:absolute;left:14px;bottom:12px;z-index:2;font-size:11.5px;color:var(--mute);display:flex;flex-direction:column;gap:2px}#scalebar{height:4px;border:1px solid var(--mute);border-top:0;width:40px}
-.overlay{position:absolute;z-index:2;display:flex;gap:6px;flex-wrap:wrap}.overlay button{background:color-mix(in srgb,var(--panel) 85%,transparent);font-size:13px;padding:4px 10px}
-#camctl{left:12px;top:12px}#validity{left:12px;top:50px}.overlay[hidden]{display:none}.oc.na .big span{font-size:20px;color:var(--mute)}.merr{font-size:11.5px;color:var(--mute)}#playctl{right:12px;top:12px;align-items:center}#scenenote{right:12px;bottom:10px;font-size:12px;color:var(--mute);max-width:55%;text-align:right}
-#headline{position:absolute;right:12px;top:54px;z-index:2;display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;max-width:70%}
-.hl{background:color-mix(in srgb,var(--panel) 88%,transparent);border:1px solid var(--line);border-radius:10px;padding:6px 10px;min-width:110px}
-.hl small{display:block;color:var(--mute);font-size:11.5px;line-height:1.2}.hl b{font-size:20px;font-variant-numeric:tabular-nums}.hl i{font-style:normal;color:var(--mute);font-size:12px;margin-left:3px}
-#panel{padding:14px 16px;display:flex;flex-direction:column;gap:10px;max-height:calc(100vh - 120px);overflow:auto}
-#panel h3{margin:4px 0 0;font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--mute)}
-.chips{display:flex;gap:6px;flex-wrap:wrap}.chips button{border-radius:99px;font-size:13px;padding:3px 11px}
-#dial{width:100%;max-width:250px;aspect-ratio:1;flex:none;display:block;margin:0 auto}#dial .el{cursor:pointer}#dial .el:focus{outline:none}#dial .el:focus circle.knob{stroke:var(--accent);stroke-width:3}
-.row{display:grid;grid-template-columns:minmax(0,1fr) 92px;gap:2px 8px;align-items:center;padding:3px 0}
-.row label{font-size:13.5px;display:flex;gap:6px;align-items:baseline;min-width:0}.row label span.t{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.row .num{display:flex;align-items:center;gap:4px}.row input[type=number]{width:64px;padding:2px 4px;border:1px solid var(--line);border-radius:6px;background:var(--panel);text-align:right}
-.row .u{font-size:12px;color:var(--mute);min-width:20px}.row input[type=range]{grid-column:1/-1;width:100%;accent-color:var(--accent);margin:0}
-.row.out{background:var(--warn-bg);border-radius:6px;padding:3px 6px}.geo{font-size:12.5px;background:var(--warn-bg);border-radius:6px;padding:6px 8px;margin:4px 0}.row .noeff{grid-column:1/-1;font-size:11.5px;color:var(--mute);font-style:italic}.row .why{grid-column:1/-1;font-size:11.5px;color:var(--warn)}
-.tag{font-size:10.5px;padding:0 6px;border-radius:99px;background:var(--chip);color:var(--mute);white-space:nowrap;text-transform:lowercase}
+button,.btn{display:inline-flex;align-items:center;gap:6px;min-height:36px;background:var(--panel);border:1px solid var(--line);border-radius:var(--r-s);padding:0 12px;cursor:pointer;font-size:var(--fs-s);font-weight:500;transition:border-color var(--ease),background var(--ease)}
+button:hover,.btn:hover{border-color:var(--mute)}button:disabled{opacity:.5;cursor:default}
+button.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);font-weight:600}button.primary:hover{filter:brightness(1.06)}
+button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+button.link{border:0;background:none;padding:0 2px;min-height:28px;color:var(--accent);text-decoration:underline;text-underline-offset:3px}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:4px}
+select{min-height:36px;background:var(--panel);border:1px solid var(--line);border-radius:var(--r-s);padding:0 8px;max-width:100%}
+input[type=number]{min-height:32px}
+@media (pointer:coarse){button,.btn,select{min-height:44px}input[type=number]{min-height:40px}}
+.num,.big,.v,td.num,.tag{font-variant-numeric:tabular-nums}
+/* bar */
+.bar{position:sticky;top:0;z-index:30;display:flex;align-items:center;gap:var(--s3);height:56px;padding:0 var(--s5);background:color-mix(in srgb,var(--bg) 90%,transparent);backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
+.brand{display:flex;align-items:center;gap:10px;min-width:0;font-weight:650;font-size:var(--fs-m);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.logo{width:24px;height:24px;border-radius:50%;background:radial-gradient(circle at 50% 60%,#fcffa4,#f98e09 45%,#bc3754 75%,#57106e);flex:none}
+.tools{display:flex;gap:var(--s2);margin-left:auto;align-items:center}
+.menu{position:relative}.menu summary{list-style:none}.menu summary::-webkit-details-marker{display:none}
+.menupop{position:absolute;right:0;top:calc(100% + 6px);z-index:40;display:flex;flex-direction:column;gap:2px;min-width:220px;padding:6px;background:var(--panel);border:1px solid var(--line);border-radius:var(--r);box-shadow:0 8px 28px rgba(0,0,0,.14)}
+.menupop button{border:0;justify-content:flex-start;width:100%}.menupop button:hover{background:var(--soft)}
+/* hero */
+#hero{display:grid;gap:var(--s4);padding:var(--s4) var(--s5) var(--s5);grid-template-columns:300px minmax(0,1fr) 300px;grid-template-areas:"ask ask ask" "panel stage answers";max-width:1760px;margin:0 auto}
+#ask{grid-area:ask;display:flex;flex-wrap:wrap;align-items:baseline;gap:var(--s2) var(--s4)}
+#ask h1{font-size:var(--fs-num);line-height:1.15;font-weight:680}#ask p{margin:0;color:var(--mute);font-size:var(--fs-m);max-width:60ch}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--shadow)}
+.pad{padding:var(--s4)}
+#panel{grid-area:panel;padding:var(--s4);display:flex;flex-direction:column;gap:var(--s3);align-self:start}
+#answers{grid-area:answers;display:grid;grid-template-rows:repeat(4,auto);gap:var(--s3);align-content:start}
+#stage{grid-area:stage;display:flex;flex-direction:column;overflow:hidden;min-height:0}@media (min-width:1200px){#stage{height:max(520px,calc(100vh - 150px));max-height:960px}}
+.field>label,.flabel{display:block;font-size:var(--fs-s);font-weight:600;margin-bottom:var(--s1)}
+.field select{width:100%}
+.row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px var(--s2);align-items:center}
+.row label{font-size:var(--fs-s);font-weight:600;display:flex;gap:6px;align-items:center;min-width:0}.row label span.t{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.row .num{display:flex;align-items:center;gap:var(--s1)}.row input[type=number]{width:76px;padding:0 6px;border:1px solid var(--line);border-radius:6px;background:var(--panel);text-align:right}
+.row .u{font-size:var(--fs-s);color:var(--mute);min-width:22px}
+.row input[type=range]{grid-column:1/-1;width:100%;height:24px;accent-color:var(--accent);margin:0}
+.row .hintline{grid-column:1/-1;font-size:var(--fs-s);color:var(--mute)}
+.row.out{background:var(--warn-bg);border-radius:6px;padding:4px 6px}.row .noeff{grid-column:1/-1;font-size:var(--fs-s);color:var(--mute)}.row .why{grid-column:1/-1;font-size:var(--fs-s);color:var(--warn)}
+.tag{font-size:11px;line-height:18px;padding:0 7px;border-radius:99px;background:var(--chip);color:var(--mute);white-space:nowrap;font-weight:500}
 .tag.published,.tag.literature,.tag.inferred{color:var(--good)}.tag.assumed,.tag.estimated,.tag.not.published{color:var(--warn)}
-details.adv summary{cursor:pointer;font-size:13.5px;font-weight:600}
-.warns{font-size:12.5px;color:var(--warn)}.warns div{background:var(--warn-bg);border-radius:6px;padding:4px 8px;margin-top:4px}
-main{padding:0 20px 40px}section{margin-top:28px}
-h2{font-size:22px;margin:0 0 4px;letter-spacing:-.01em}.lead{color:var(--mute);margin:0 0 14px;max-width:70em}
-.grouph{display:flex;align-items:baseline;gap:10px;margin:18px 0 8px}.grouph h3{margin:0;font-size:15px}
-.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:12px}
-.oc{padding:12px 14px;display:flex;flex-direction:column;gap:6px;min-width:0}
-.oc .lab{font-size:13.5px;color:var(--mute);display:flex;justify-content:space-between;gap:6px}
-.oc .big{font-size:30px;font-weight:650;font-variant-numeric:tabular-nums;letter-spacing:-.02em;line-height:1.1}.oc .big i{font-size:14px;font-style:normal;font-weight:500;color:var(--mute);margin-left:4px}
-.oc .rng{font-size:12px;color:var(--mute);font-variant-numeric:tabular-nums}.oc .delta{font-size:12.5px;font-weight:600}.oc .delta.up{color:var(--accent)}.oc .delta.dn{color:#3b82c4}
-.ibar{position:relative;height:6px;border-radius:3px;background:var(--soft)}.ibar span{position:absolute;top:0;bottom:0;border-radius:3px;background:color-mix(in srgb,var(--accent) 45%,transparent)}.ibar b{position:absolute;top:-3px;width:3px;height:12px;border-radius:2px;background:var(--ink)}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:var(--r-s);overflow:hidden;flex:none}.seg button{border:0;border-radius:0;min-height:30px;padding:0 10px}.seg button+button{border-left:1px solid var(--line)}
+.curhead{display:flex;justify-content:space-between;align-items:center;gap:var(--s2);margin-bottom:var(--s1)}
+.chips{display:flex;gap:6px;flex-wrap:wrap}.chips button{border-radius:99px;min-height:30px}
+#dial{width:100%;max-width:200px;aspect-ratio:1;display:block;margin:var(--s2) auto 0}#dial .el{cursor:pointer}#dial .el:focus{outline:none}#dial .el:focus circle.knob{stroke:var(--accent);stroke-width:3}
+.sep{border:0;border-top:1px solid var(--line);margin:0}
+.warns{font-size:var(--fs-s);color:var(--warn)}.warns div{background:var(--warn-bg);border-radius:6px;padding:6px 10px;margin-top:6px}.warns:empty{display:none}
+.term{border-bottom:1px dotted currentColor;cursor:help;position:relative}
+.term:hover::after,.term:focus::after{content:attr(data-tip);position:absolute;left:0;top:calc(100% + 6px);z-index:50;width:max-content;max-width:min(280px,80vw);padding:8px 10px;border-radius:var(--r-s);background:var(--ink);color:var(--bg);font-size:var(--fs-s);font-weight:400;line-height:1.4;white-space:normal;box-shadow:0 6px 20px rgba(0,0,0,.2)}
+/* answers */
+.ans{position:relative;padding:var(--s3) var(--s4);display:flex;flex-direction:column;gap:2px;min-width:0}.ans details.more summary{position:absolute;top:8px;right:var(--s3)}.ans .q{padding-right:64px}
+.ans .q{font-size:var(--fs-s);font-weight:600;color:var(--mute)}
+.ans .big{font-size:var(--fs-num);font-weight:680;line-height:1.1;letter-spacing:-.02em;display:flex;align-items:baseline;gap:6px;flex-wrap:wrap}
+.ans .big i{font-size:var(--fs-m);font-style:normal;font-weight:500;color:var(--mute)}.ans .big small{font-size:var(--fs-m);font-weight:500;color:var(--ink);letter-spacing:0}
+.ans .mean{font-size:var(--fs-s);line-height:1.4}.ans .rng{font-size:var(--fs-s);color:var(--mute)}
+.ans.yes .big .v{color:var(--good)}.ans.no .big .v{color:var(--bad)}.ans.na .big .v{font-size:var(--fs-l);color:var(--mute)}
+details.more summary{cursor:pointer;font-size:var(--fs-s);color:var(--accent);list-style:none;display:inline-flex;align-items:center;min-height:28px}details.more summary::-webkit-details-marker{display:none}
+details.more summary::after{content:"";width:6px;height:6px;margin-left:6px;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:rotate(45deg) translateY(-2px);transition:transform var(--ease)}details.more[open] summary::after{transform:rotate(-135deg) translateY(-1px)}
+details.more .body{font-size:var(--fs-s);color:var(--mute);display:flex;flex-direction:column;gap:6px;padding-top:4px}details.more .tex{color:var(--ink);overflow-x:auto}
+/* stage */
+.stagebar{display:flex;align-items:center;gap:var(--s2);padding:var(--s2);border-bottom:1px solid var(--line);flex-wrap:wrap}.grow{flex:1}
+#view3d{position:relative;flex:1;min-height:420px;background:var(--stage);color:#ecedee;--panel:#1b1d20;--ink:#ecedee;--mute:#a3a8ad;--line:#3a3d42}
+#scene{position:absolute;inset:0}#scene canvas{display:block;width:100%!important;height:100%!important;touch-action:none}
+#labels{position:absolute;inset:0;pointer-events:none;z-index:1;overflow:hidden}#labels .lbl{position:absolute;left:0;top:0;font-size:12px;padding:1px 6px;border-radius:6px;background:rgba(27,29,32,.8);color:#ecedee;white-space:nowrap}
+#scenefb{position:absolute;inset:0;display:none}#scenefb.on{display:block}#scenefb svg{width:100%;height:100%;display:block}
+.legend{display:flex;align-items:center;gap:var(--s2) var(--s4);flex-wrap:wrap;padding:var(--s2) var(--s3);font-size:var(--fs-s);color:var(--mute)}
+.ramp{display:inline-block;width:90px;height:8px;border-radius:4px;background:linear-gradient(90deg,#000004,#4a0c6b,#a52c60,#ed6925,#fcffa4);vertical-align:middle;margin:0 6px}
+#scalewrap{display:inline-flex;align-items:center;gap:6px}#scalebar{height:6px;border:1.5px solid var(--mute);border-top:0;width:40px}
+#tour,#headline{display:none}
+/* hint and assumptions sheet */
+.hint{display:flex;align-items:center;gap:var(--s2);padding:var(--s2) var(--s3);border-radius:var(--r);background:var(--accent-soft);font-size:var(--fs-s)}.hint p{margin:0;flex:1}.hint[hidden]{display:none}
+#sheet{position:fixed;z-index:60;top:0;right:0;bottom:0;width:min(440px,100vw);background:var(--panel);border-left:1px solid var(--line);box-shadow:-12px 0 40px rgba(0,0,0,.18);display:flex;flex-direction:column;transform:translateX(100%);visibility:hidden;transition:transform 200ms ease-out,visibility 0s 200ms}
+#sheet.open{transform:none;visibility:visible;transition:transform 200ms ease-out}
+#sheet header{display:flex;align-items:center;gap:var(--s2);padding:var(--s3) var(--s4);border-bottom:1px solid var(--line)}#sheet header h2{flex:1}
+#sheet .scroll{flex:1;overflow:auto;padding:var(--s4);display:flex;flex-direction:column;gap:var(--s3)}
+#sheet h3{font-size:var(--fs-s);text-transform:uppercase;letter-spacing:.06em;color:var(--mute);margin-top:var(--s2)}
+#scrim{position:fixed;inset:0;z-index:55;background:rgba(0,0,0,.28)}#scrim[hidden]{display:none}
+.geo{font-size:var(--fs-s);background:var(--warn-bg);border-radius:var(--r-s);padding:var(--s2) var(--s3)}
+.count{display:inline-grid;place-items:center;min-width:20px;height:20px;padding:0 6px;border-radius:99px;background:var(--accent);color:var(--accent-ink);font-size:11px;font-weight:700}.count[hidden]{display:none}
+/* tabs and sections */
+#tabsw{position:sticky;top:56px;z-index:20;background:color-mix(in srgb,var(--bg) 92%,transparent);backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
+#tabs{display:flex;gap:var(--s1);padding:0 var(--s5);overflow-x:auto;scrollbar-width:none;max-width:1760px;margin:0 auto}
+#tabs button{border:0;border-radius:0;background:none;min-height:48px;padding:0 var(--s3);font-size:var(--fs-m);color:var(--mute);border-bottom:2px solid transparent;white-space:nowrap}
+#tabs button[aria-selected=true]{color:var(--ink);border-bottom-color:var(--accent);font-weight:600}#tabs button:hover{color:var(--ink)}
+main{padding:var(--s5) var(--s5) var(--s6);max-width:1760px;margin:0 auto}
+.tabpanel[hidden]{display:none}.tabpanel>.lead:first-child{font-size:var(--fs-l);color:var(--ink);margin:0 0 var(--s5);max-width:60ch;line-height:1.4}
+section{margin-top:var(--s6)}.tabpanel>section:first-of-type{margin-top:0}section>h2{margin-bottom:var(--s1)}
+.lead{color:var(--mute);margin:0 0 var(--s4);max-width:75ch;font-size:var(--fs-m)}
+.grouph{margin:var(--s5) 0 var(--s3)}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:var(--s3)}
+.oc{padding:var(--s3) var(--s4);display:flex;flex-direction:column;gap:2px;min-width:0}
+.oc .lab{font-size:var(--fs-s);color:var(--mute);font-weight:600}
+.oc .big{font-size:var(--fs-l);font-weight:650;line-height:1.3}.oc .big i{font-size:var(--fs-s);font-style:normal;font-weight:500;color:var(--mute);margin-left:4px}
+.oc .rng,.oc .qual{font-size:var(--fs-s);color:var(--mute)}.oc .qual:empty{display:none}.oc.na .big span{color:var(--mute)}
+.oc .delta{font-size:var(--fs-s);font-weight:600}.oc .delta.up{color:var(--accent)}.oc .delta.dn{color:#3b82c4}
+.oc.grey{opacity:.55}
 .spark{width:100%;height:50px;display:block}.spark path.l{fill:none;stroke:var(--accent);stroke-width:1.8}.spark path.b{fill:color-mix(in srgb,var(--accent) 14%,transparent);stroke:none}.spark circle{fill:var(--ink)}.spark text{font-size:9px;fill:var(--mute)}
-.chipline{display:flex;gap:5px;flex-wrap:wrap;align-items:center}.prov{font-size:11px;padding:0 7px;border-radius:99px;border:1px solid var(--line);color:var(--mute)}.alert{font-size:11px;padding:0 7px;border-radius:99px;background:var(--bad);color:var(--panel);font-weight:600}.note{font-size:11px;padding:0 7px;border-radius:99px;background:var(--chip);color:var(--ink)}
-.oc details summary{cursor:pointer;font-size:12.5px;color:var(--accent);list-style:none}.oc details summary::-webkit-details-marker{display:none}
-.oc details div{font-size:12.5px;color:var(--mute);margin-top:6px}.oc .tex{color:var(--ink);overflow-x:auto;padding:4px 0}
-.two{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:16px}.pad{padding:14px 16px}
-.ctl{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px;font-size:13.5px}.ctl label{color:var(--mute)}
-.plot{width:100%;height:440px}.plot.sm{height:230px}
-.notice{padding:30px;text-align:center;color:var(--mute)}.notice.scenenote{position:absolute;inset:60px 20px auto;color:#cfd3d8}
-.meas{display:flex;flex-direction:column;gap:8px}.meas .m{display:grid;grid-template-columns:minmax(0,190px) minmax(0,1fr);gap:10px;align-items:center;font-size:13.5px}
-.meas .m div.b{height:12px;border-radius:6px;background:var(--accent)}.meas small{color:var(--mute);grid-column:2}
-.lim li{margin:4px 0}.mgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:8px 14px}.mgrid label{font-size:13px;display:flex;flex-direction:column;gap:2px}.mgrid input{width:100%;padding:3px 6px;border:1px solid var(--line);border-radius:6px;background:var(--panel)}
-@media print{.bar,#intro,#hero,#panel,#overview,#accuracy,#results,#plan,#map,#explore,#runs,#mymeas,#diag,footer .two>div:last-child,.ctl button,details summary{display:none!important}body{background:#fff;color:#000}.card{box-shadow:none;break-inside:avoid}#printhead{display:block!important}}.oc.grey{opacity:.5;filter:grayscale(1)}table.tbl{border-collapse:collapse;font-size:12.5px;min-width:640px}table.tbl td,table.tbl th{padding:4px 6px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}table.tbl th{font-weight:600;color:var(--mute);font-size:12px}table.tbl td.num{text-align:right;white-space:nowrap}.scroll{overflow-x:auto}.md{overflow-wrap:break-word}.md td{min-width:72px}.md table{border-collapse:collapse;font-size:12.5px;display:block;overflow-x:auto;margin:8px 0}.md td,.md th{border-bottom:1px solid var(--line);padding:3px 6px;text-align:left;vertical-align:top}
-.md details{border-top:1px solid var(--line);padding:6px 0}.md summary{cursor:pointer;font-weight:600}
-#diagout,#diagout2,.tblwrap{overflow-x:auto;max-width:100%}table.diag{border-collapse:collapse;font-size:12.5px}table.diag td,table.diag th{padding:2px 8px;border-bottom:1px solid var(--line);text-align:right}
-footer{padding:20px;color:var(--mute);font-size:13px;border-top:1px solid var(--line)}footer h3{color:var(--ink);font-size:14px}
+.prov{font-size:11px;padding:0 7px;border-radius:99px;border:1px solid var(--line);color:var(--mute);align-self:flex-start}.note{font-size:11px;padding:0 7px;border-radius:99px;background:var(--chip);color:var(--ink)}.alert{font-size:11px;padding:0 7px;border-radius:99px;background:var(--bad);color:var(--panel);font-weight:600}
+.two{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:var(--s4)}
+.acc{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--s3)}.acc h3{margin:0 0 var(--s2)}.acc ul{margin:0;padding-left:18px;font-size:var(--fs-s)}.acc li{margin:4px 0}.acc dl{margin:0;font-size:var(--fs-s)}.acc dt{font-weight:600;margin-top:var(--s2)}.acc dt:first-child{margin-top:0}.acc dd{margin:2px 0 0}
+.gallery{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:var(--s3)}.gallery figure{margin:0;border:1px solid var(--line);border-radius:var(--r-s);padding:var(--s2)}.gallery .plot{height:250px}.gallery figcaption{font-size:var(--fs-s);color:var(--mute);line-height:1.4}.gallery figcaption b{color:var(--ink)}
+.three{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--s3)}.three .plot{height:280px}.three p{font-size:var(--fs-s);color:var(--mute);margin:var(--s1) 0 0}
+.ctl{display:flex;gap:var(--s2);flex-wrap:wrap;align-items:center;margin-bottom:var(--s2);font-size:var(--fs-s)}.ctl label{color:var(--mute)}
+.plot{width:100%;height:440px}.plot.sm{height:240px}
+.small{font-size:var(--fs-s);color:var(--mute);margin:var(--s2) 0 0}
+.notice{padding:30px;text-align:center;color:var(--mute)}
+.meas .m{display:grid;grid-template-columns:minmax(0,190px) minmax(0,1fr);gap:10px;align-items:center;font-size:var(--fs-s)}
+.lim{padding-left:20px}.lim li{margin:6px 0}.mgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:var(--s3) var(--s4)}.mgrid label{font-size:var(--fs-s);display:flex;flex-direction:column;gap:4px}.mgrid input{width:100%;padding:0 6px;border:1px solid var(--line);border-radius:6px;background:var(--panel)}
+table.tbl{border-collapse:collapse;font-size:var(--fs-s);min-width:600px}table.tbl td,table.tbl th{padding:6px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}table.tbl th{font-weight:600;color:var(--mute)}table.tbl td.num{text-align:right;white-space:nowrap}
+.scroll{overflow-x:auto}.md{overflow-wrap:break-word}.tblwrap,#diagout,#diagout2{overflow-x:auto;max-width:100%}
+table.diag{border-collapse:collapse;font-size:var(--fs-s)}table.diag td,table.diag th{padding:3px 8px;border-bottom:1px solid var(--line);text-align:right}
+footer{padding:var(--s5);color:var(--mute);font-size:var(--fs-s);border-top:1px solid var(--line);max-width:1760px;margin:0 auto}footer h3{color:var(--ink);margin-bottom:6px}footer p{margin:0 0 6px}
 #strip{width:100%;height:auto;display:block}#strip text{font-size:11px;fill:var(--mute)}
-.vs{display:grid;grid-template-columns:minmax(0,150px) minmax(0,1fr);gap:4px 10px;align-items:center;font-size:13px;margin:8px 0}.vs .b{height:16px;border-radius:4px;display:flex;align-items:center;padding-left:6px;color:#fff;font-size:12px;font-weight:600;white-space:nowrap}.vs small{grid-column:2;color:var(--mute)}
-#tour{display:none}
-#scenefb{position:absolute;inset:0;display:none}@media (max-width:1100px){#scenefb{position:relative;inset:auto;height:440px}}@media (max-width:600px){#scalewrap{top:340px}#scenefb{height:380px}}#scenefb.on{display:block}#scenefb svg{width:100%;height:100%;display:block}.vchips{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0}.vchips button{font-size:13px}.qlist li{margin:6px 0}.osc{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;margin:8px 0}.osc div{background:var(--soft);border-radius:8px;padding:6px 10px}.osc b{display:block;font-size:20px;font-variant-numeric:tabular-nums}.osc small{color:var(--mute)}
-/* presentation mode */
-body.present .bar,body.present #intro,body.present #panel,body.present main,body.present footer{display:none}
-body.present #hero{grid-template-columns:1fr;padding:0;height:100vh}body.present #stage{border-radius:0;border:0;height:100vh;min-height:0}
-body.present .hl{min-width:170px;padding:10px 16px}body.present .hl b{font-size:38px}body.present .hl small{font-size:15px}body.present .hl i{font-size:18px}
-body.present #headline{bottom:auto;top:16px;right:16px}body.present #camctl,body.present #scenenote{display:none}
-body.present #tour{display:block;position:absolute;left:110px;bottom:24px;z-index:3;max-width:min(760px,60vw);background:color-mix(in srgb,var(--panel) 90%,transparent);border:1px solid var(--line);border-radius:14px;padding:16px 22px}
-#tour h2{font-size:32px}#tour p{font-size:24px;margin:6px 0;line-height:1.35}#tour .nav{font-size:15px;color:var(--mute)}#tourplot{width:100%;height:46vh;display:none}#tourplot.on{display:block}body.present #tour:has(#tourplot.on){max-width:min(1150px,62vw)}#tourqr svg{width:170px;height:170px;background:#fff;padding:8px;border-radius:8px}.hl .tags{display:block;margin-top:2px}
-body.present #playctl{top:auto;bottom:24px;right:24px}
-@media (max-width:1400px){nav.links{display:none}}@media (min-width:1101px) and (max-width:1400px){body:not(.present) #headline{flex-direction:column;flex-wrap:nowrap;align-items:stretch;max-width:190px;gap:6px}body.present #headline{flex-direction:column;flex-wrap:nowrap;align-items:stretch;max-width:260px;gap:6px}body.present .hl{padding:6px 12px}body.present .hl b{font-size:26px}body.present .hl small{font-size:12.5px}body:not(.present) .hl{padding:4px 8px}body:not(.present) .hl b{font-size:18px}body:not(.present) .hl .tags{font-size:10.5px}}@media (max-width:1100px){#scenenote{position:static;max-width:none;text-align:left;padding:4px 12px 10px}#scalewrap{bottom:auto;top:400px}#hero{grid-template-columns:minmax(0,1fr)}#headline{position:static;max-width:none;padding:8px;justify-content:flex-start;background:#15171b}#stage{display:flex;flex-direction:column}#scene{position:relative;height:440px;inset:auto}#panel{max-height:none}#stage{min-height:460px}.two{grid-template-columns:minmax(0,1fr)}nav.links{display:none}}
-@media (max-width:600px){.bar{padding:8px 12px}.brand span{display:none}#hero,main{padding-left:12px;padding-right:12px}#stage{min-height:0}
-#headline{position:static;max-width:none;padding:8px;justify-content:flex-start;background:var(--panel)}#stage{display:flex;flex-direction:column}#scene{position:relative;height:380px;inset:auto}.hl{min-width:0;padding:4px 8px}.hl b{font-size:16px}#scenenote{display:none}#playctl{top:auto;bottom:auto;right:8px;top:340px}#present{display:none}.oc .big{font-size:26px}.plot{height:360px}}
+.vs{display:grid;grid-template-columns:minmax(0,150px) minmax(0,1fr);gap:4px 10px;align-items:center;font-size:var(--fs-s);margin:var(--s2) 0}.vs .b{height:18px;border-radius:4px;display:flex;align-items:center;padding-left:6px;color:#fff;font-size:12px;font-weight:600;white-space:nowrap}.vs small{grid-column:2;color:var(--mute)}
+.vchips{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0}.qlist li{margin:6px 0}
+.osc{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px;margin:var(--s2) 0}.osc div{background:var(--soft);border-radius:var(--r-s);padding:var(--s2) var(--s3)}.osc b{display:block;font-size:var(--fs-l);font-variant-numeric:tabular-nums}.osc small{color:var(--mute)}
+/* presentation mode: the furnace on the left, the slide on the right; nothing covers the scene */
+body.present .bar,body.present #ask,body.present #panel,body.present #answers,body.present #tabsw,body.present main,body.present footer,body.present .stagebar,body.present .legend,body.present .hint{display:none!important}
+body.present #hero{display:block;padding:0;max-width:none}body.present #stage{display:grid;grid-template-columns:minmax(0,1fr) min(620px,42vw);height:100vh;border:0;border-radius:0}
+body.present #view3d{min-height:0}body.present #tour{display:flex;flex-direction:column;gap:var(--s3);padding:var(--s6) var(--s5);overflow:auto;background:var(--panel);border-left:1px solid var(--line)}
+#tour h2{font-size:var(--fs-num);line-height:1.15}#tour p{font-size:var(--fs-l);margin:0;line-height:1.45}#tour .nav{font-size:var(--fs-s);color:var(--mute);display:flex;justify-content:space-between}
+body.present #headline{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--s2)}
+.hl{background:var(--soft);border-radius:var(--r-s);padding:var(--s2) var(--s3)}.hl small{display:block;color:var(--mute);font-size:var(--fs-s);line-height:1.3}.hl b{font-size:28px;font-variant-numeric:tabular-nums}.hl i{font-style:normal;color:var(--mute);margin-left:4px}
+#tourplot{width:100%;height:38vh;display:none}#tourplot.on{display:block}#tourqr svg{width:170px;height:170px;background:#fff;padding:8px;border-radius:8px}
+/* widths */
+@media (max-width:1199px){#hero{grid-template-columns:320px minmax(0,1fr);grid-template-areas:"ask ask" "panel answers" "stage stage"}#answers{grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:none}#view3d{min-height:460px}.acc,.three{grid-template-columns:minmax(0,1fr)}.two{grid-template-columns:minmax(0,1fr)}}
+@media (max-width:720px){.bar{padding:0 var(--s4)}#hero,main{padding-left:var(--s4);padding-right:var(--s4)}#tabs{padding:0 var(--s2)}#hero{grid-template-columns:minmax(0,1fr);grid-template-areas:"ask" "panel" "answers" "stage"}
+  #ask h1{font-size:26px}#ask p{font-size:var(--fs-s)}.ans{padding:var(--s2) var(--s3)}.ans .big{font-size:26px}#view3d{min-height:340px}.plot{height:340px}#present{display:none}
+  body.present #stage{grid-template-columns:minmax(0,1fr);grid-template-rows:45vh auto;height:auto;min-height:100vh}body.present #tour{padding:var(--s4)}#tour h2{font-size:26px}#tour p{font-size:var(--fs-m)}}
+@media (max-width:560px){#answers{grid-template-columns:minmax(0,1fr)}}
+@media (max-width:420px){.tools .btn,.tools button{padding:0 9px}}
+@media print{.bar,#hero,#tabsw,#tab-explore,#tab-measure,#tab-plan,#tab-model,#diag,#sheet,footer .two>div:last-child,details summary{display:none!important}.tabpanel[hidden]{display:block!important}body{background:#fff;color:#000}.card{box-shadow:none;break-inside:avoid}#printhead{display:block!important}}
 </style>
 </head>
 <body>
 <header class="bar">
-  <div class="brand"><div class="logo" aria-hidden="true"></div><b>AlloyBot furnace model</b><span>four-electrode argon arc melting of a Ti-6Al-4V button</span></div>
-  <nav class="links" aria-label="Sections"><a href="#overview">Overview</a><a href="#accuracy">Model and accuracy</a><a href="#plan">Plan a melt</a><a href="#map">Map</a><a href="#estimates">Predictions</a><a href="#results">3-D results</a><a href="#measure">What to measure</a><a href="#mymeas">My measurement</a></nav>
-  <div class="tools"><button id="present" title="Presentation mode with the guided tour (P)">Present</button><button id="theme" title="Switch light or dark theme" aria-label="Switch theme">◐</button><button id="share" title="Copy a link to this configuration">Share</button></div>
-</header>
-<section id="intro" aria-label="Start here"><p class="tagline">Set the four arc currents and the button of the AlloyBot furnace, and read how it heats, melts and stirs the metal, with the range that follows from what is not measured.</p>
-  <ol class="steps"><li><a href="#panel"><span class="n">1</span><span><b>Set the currents and the button</b><small>Pick a preset or drag an electrode on the dial; set the button volume and the arc time.</small></span></a></li><li><a href="#estimates"><span class="n">2</span><span><b>Read the predictions</b><small>Every number has a range and a source: formula, reduced model or 3-D simulation.</small></span></a></li><li><a href="#measure"><span class="n">3</span><span><b>See what to measure</b><small>The measurements that narrow the ranges most; enter yours to update them.</small></span></a></li></ol>
-  <div class="quick"><a class="btn primary" href="#plan">Plan a melt</a><a class="btn" href="#mymeas">Enter my measurement</a><button id="tourbtn" title="Step through the model in presentation mode (P)">Guided tour</button><a href="#accuracy">How accurate is it?</a></div></section>
-<div id="hero">
-  <div class="card" id="stage">
-    <div id="scenefb" role="img" aria-label="Static side view of the furnace: hearth, button and the four electrodes"></div><div id="scene" role="img" aria-label="3-D view of the furnace: hearth, button, four tilted electrodes and the arcs"></div><div id="labels" aria-hidden="true"></div><div id="scalewrap" aria-hidden="true"><div id="scalebar"></div><span>5 mm</span></div>
-    <div class="overlay" id="camctl"><button data-cam="iso">Iso</button><button data-cam="top">Top</button><button data-cam="side">Side</button><button data-cam="cut">Cut-away</button><button id="png" title="Save the 3-D view as PNG">PNG</button></div>
-    <div class="overlay" id="validity" hidden><span class="alert">surface reaches the boiling point: outside the validated range</span></div><div class="overlay" id="playctl"><button id="play" aria-pressed="false">▶ Step pattern</button><span id="clock" class="tag"></span></div>
-    <div id="headline" aria-live="polite"></div>
-    <div class="overlay" id="scenenote">Schematic: arc width from the column-radius estimate, colour from the plasma temperature; button coloured by the reduced-model temperature (hot = bright). Electrode geometry assumed.</div>
-    <div id="tour" aria-live="polite"><h2 id="tourh"></h2><p id="tourp"></p><div id="tourplot"></div><div id="tourqr"></div><div class="nav">← → step · Esc leaves · <span id="tourn"></span></div></div>
+  <div class="brand"><div class="logo" aria-hidden="true"></div><span>AlloyBot furnace model</span></div>
+  <div class="tools">
+    <details class="menu" id="exportmenu"><summary class="btn" title="Save the numbers, the melt log or the 3-D view">Export</summary><div class="menupop" role="menu">
+      <button id="pin" role="menuitem">Pin this configuration</button><button id="unpin" role="menuitem" hidden>Clear pin</button><button id="csv" role="menuitem">Numbers (CSV)</button><button id="json" role="menuitem">Numbers (JSON)</button><button id="log" role="menuitem">Melt log (CSV)</button><button id="print" role="menuitem">Print or PDF</button><button id="png" role="menuitem">3-D view (PNG)</button></div></details>
+    <button id="present" title="Presentation mode (P)">Present</button><button id="theme" title="Switch light or dark theme" aria-label="Switch light or dark theme">◐</button><button id="share" title="Copy a link to this configuration">Share</button>
   </div>
-  <aside class="card" id="panel" aria-label="Inputs">
-    <div class="chips" id="presets" role="group" aria-label="Current presets"></div>
-    <svg id="dial" viewBox="-125 -125 250 250" aria-label="Top view of the four electrodes; select one to set its current"></svg>
-    <div id="elrow"></div>
-    <div id="inputs"></div>
-    <details class="adv"><summary>Unknown inputs (advanced)</summary><p style="font-size:12.5px;color:var(--mute);margin:6px 0">Not measured on AlloyBot. Their low and high values set the intervals; move a nominal value to test a guess.</p><div id="unknowns"></div></details>
-    <div class="ctl" role="group" aria-label="Intervals from"><span style="font-size:12.5px;color:var(--mute)">Intervals from</span><button id="post" aria-pressed="true" title="Unknown inputs conditioned on AlloyBot's published observations">posterior</button><button id="prior" aria-pressed="false" title="Literature ranges of the unknown inputs">prior</button></div>
+</header>
+<div id="hero">
+  <div id="ask"><h1>What happens when you melt this button?</h1><p>AlloyBot melts an alloy button on a water-cooled copper hearth with four tungsten arcs in argon. Set the button, the current and the arc time.</p></div>
+  <form class="card" id="panel" aria-label="Melt settings" onsubmit="return false">
+    <div class="hint" id="hint" role="note" hidden><p>Move these three inputs; the four answers follow at once.</p><button type="button" id="hintx">Got it</button></div>
+    <div class="field"><label for="alloy">Alloy</label><select id="alloy"></select></div>
+    <div id="p-volume"></div>
+    <div><div class="curhead"><span class="flabel" style="margin:0">Current</span><div class="seg" role="group" aria-label="Current setting"><button type="button" id="cm-eq" aria-pressed="true">All equal</button><button type="button" id="cm-each" aria-pressed="false">Set each</button></div></div>
+      <div id="cur-eq"></div><div id="cur-each" hidden><div class="chips" id="presets" role="group" aria-label="Current presets"></div><svg id="dial" viewBox="-125 -125 250 250" aria-label="Top view of the four electrodes; select one to set its current"></svg><div id="elrow"></div></div></div>
+    <div id="p-time"></div>
+    <hr class="sep">
+    <div style="display:flex;align-items:center;gap:var(--s2);flex-wrap:wrap"><button type="button" id="assumebtn" aria-haspopup="dialog" aria-controls="sheet">Assumptions <span class="count" id="nchg" hidden></span></button><span class="tag" id="intsrc"></span><span id="pininfo" class="tag" hidden></span></div>
     <div class="warns" id="warns" aria-live="polite"></div><div class="warns" id="branchnote" hidden><div>Near a switching point of the two-state contact: a change of one part in 10⁹ of the solid contact conductance changes the melt fraction here, so neighbouring inputs can give a different result. The Python model behaves the same way.</div></div>
-  </aside>
+  </form>
+  <div id="answers" aria-live="polite" aria-label="Answers"></div>
+  <div class="card" id="stage">
+    <div class="stagebar"><div class="seg" id="camctl" role="group" aria-label="Camera"><button type="button" data-cam="iso">Iso</button><button type="button" data-cam="top">Top</button><button type="button" data-cam="side">Side</button><button type="button" data-cam="cut">Cut-away</button></div><span class="grow"></span><div id="playctl" style="display:flex;align-items:center;gap:6px"><span id="clock" class="tag"></span><button type="button" id="play" aria-pressed="false">▶ Step pattern</button></div></div>
+    <div id="view3d"><div id="scenefb" role="img" aria-label="Static side view of the furnace: hearth, button and the four electrodes"></div><div id="scene" role="img" aria-label="3-D view of the furnace: hearth, button, four tilted electrodes and the arcs"></div><div id="labels" aria-hidden="true"></div></div>
+    <div class="legend"><span>button temperature<span class="ramp" aria-hidden="true"></span><span id="rampmax"></span></span><span id="scalewrap" aria-hidden="true"><span id="scalebar"></span>5 mm</span><span id="scenenote">Schematic. Arc width from the column radius; electrode geometry assumed.</span></div>
+    <div id="tour" aria-live="polite"><div class="nav"><span id="tourn"></span><span>← → step · Esc leaves</span></div><h2 id="tourh"></h2><p id="tourp"></p><div id="headline"></div><div id="tourplot"></div><div id="tourqr"></div></div>
+  </div>
 </div>
+<aside id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheeth" tabindex="-1">
+  <header><h2 id="sheeth">Assumptions</h2><button type="button" id="resetas">Reset to defaults</button><button type="button" id="sheetx" aria-label="Close assumptions">✕</button></header>
+  <div class="scroll">
+    <p class="lead" style="margin:0">Inputs that are not measured on AlloyBot or that rarely change. Each shows where its default comes from: <b style="color:var(--good)">published</b> in the AlloyBot preprint, <b style="color:var(--good)">literature</b> material data, <b style="color:var(--warn)">estimated</b> from photographs, <b style="color:var(--warn)">assumed</b> (the model's baseline), or <b style="color:var(--good)">inferred</b> from the published observations. Values outside the validated range are computed and flagged.</p>
+    <div class="ctl" role="group" aria-label="Ranges from" style="margin:0"><span>Ranges from</span><div class="seg"><button type="button" id="post" aria-pressed="true" title="Unknown inputs conditioned on AlloyBot's published observations">posterior</button><button type="button" id="prior" aria-pressed="false" title="Literature ranges of the unknown inputs">prior</button></div></div>
+    <div id="inputs"></div>
+    <h3>Unknown inputs</h3><p class="small" style="margin:0">Not measured on AlloyBot. Their low and high values set the ranges on the answers; move a nominal value to test a guess.</p><div id="unknowns"></div>
+  </div>
+</aside><div id="scrim" hidden></div>
+<div id="tabsw"><nav id="tabs" role="tablist" aria-label="More detail">
+  <button role="tab" id="t-explore" aria-controls="tab-explore" aria-selected="true">Explore</button><button role="tab" id="t-arcs" aria-controls="tab-arcs" aria-selected="false" tabindex="-1">Arcs</button><button role="tab" id="t-melt" aria-controls="tab-melt" aria-selected="false" tabindex="-1">Melt</button><button role="tab" id="t-measure" aria-controls="tab-measure" aria-selected="false" tabindex="-1">Measure</button><button role="tab" id="t-model" aria-controls="tab-model" aria-selected="false" tabindex="-1">Model and accuracy</button><button role="tab" id="t-plan" aria-controls="tab-plan" aria-selected="false" tabindex="-1">Plan a melt</button></nav></div>
 <main><div id="printhead" style="display:none"></div>
-<section id="overview">
-  <h2>Overview</h2>
-  <p class="lead">A two-minute film of the model: the four arcs and their voltage cycle, the heat on the button, the melt pool and the cooling curve.</p>
-  <div class="card pad"><video id="film" controls preload="none" playsinline data-poster="media/alloybot_twin_poster.png?v=__BUILD__" data-src="media/alloybot_twin_720p.mp4?v=__BUILD__" style="width:100%;aspect-ratio:16/9;max-height:70vh;border-radius:8px;background:#000"></video>
-  <p style="font-size:12.5px;color:var(--mute);margin:6px 0 0">Arc panels: time-dependent 3-D arc simulation at 4 × 115 A; the flow does not reach a steady state, and the dominant period (1.5-2.2 ms across grids) is not grid-converged. Melt panels: 3-D melt-pool runs with the assumed electrode geometry (arc feet on a 2.5 mm ring) and assumed contact conductances.</p></div>
-</section>
-<section id="accuracy">
-  <h2>Model and accuracy</h2>
-  <p class="lead">What the model contains, what it assumes about the furnace, and how each part compares with independent references.</p>
-  <div class="acc"><div class="card pad"><h3>What is modelled</h3><ul><li><b>Four arcs in argon.</b> A time-dependent 3-D simulation of the plasma between the four tungsten electrodes and the button (local thermodynamic equilibrium, 0.1-0.2 mm grid).</li><li><b>The melting button.</b> A 3-D simulation of melting, of the flow driven by the arc current, surface tension and buoyancy, of evaporation and of mixing.</li><li><b>A fast reduced model.</b> The button as a column that melts and cools in time, with closed-form arc and flow estimates. It runs in your browser and gives every number on the cards; its arc heat is fitted to the 3-D arc runs.</li></ul></div>
-  <div class="card pad"><h3>What is assumed about the furnace</h3><dl><dt>Published <span class="tag published">published</span></dt><dd>Four electrodes in argon at 4 × 115 A; 1-5 cm³ buttons and a 25 cm³ crucible; Al in Ti-6Al-4V 6.5 → 6.4 wt.% after melting; 2-min cycles in the vapour test.</dd><dt>From photographs <span class="tag estimated">estimated</span></dt><dd>Rod tilt 35°, tips on a 6 mm circle.</dd><dt>Not published <span class="tag assumed">assumed</span></dt><dd>Tip height 5 mm; arc feet merging on a 2.5 mm ring; the melt history and mass of the Ti-6Al-4V button.</dd><dt>From the published observations <span class="tag inferred">inferred</span></dt><dd>The contact conductance between button and hearth, solid and liquid.</dd></dl></div>
-  <div class="card pad"><h3>How well each part performs</h3><dl><dt>Arc</dt><dd>Against a reference 200 A arc (Hsu et al.): peak temperature within 6 % and mass flow within 8 %; voltage 16 % low; jet speed and tip pressure about half. Anode heat-flux width 25-55 % narrower than measured (Tsai and Eagar).</dd><dt>Melt pool</dt><dd>Exact tests pass (melting front to 0.05 %, surface speed 0.481 against 0.48 m/s). Tin-melting benchmark matched (0.59-0.60 against 0.6). Matches the measured weld depths only with the effective transport (8-9 times molecular) that its authors fitted for that steel: 2.44-2.98 mm against 2.4 mm at 100 A and 4.06-4.49 mm against 4.4 mm at 150 A; with molecular transport the depth is 47-83 % too shallow (0.69-1.92 mm).</dd><dt>Reduced model</dt><dd id="acc-red">Final melt fraction within 26 % rms of 30 3-D runs.</dd></dl></div></div>
-  <p style="font-size:13px;color:var(--mute);margin:10px 0 0">Every card shows the median and the 16-84 % range of 96 members of the calibrated ensemble run at your inputs (with the prior toggle: the nominal value and the 16-84 % ranges of the unknown inputs moved one at a time); the range covers the unknown inputs. The reduced model's own error is printed on the cards it applies to. <a href="#validation">All assumptions and limitations</a>.</p>
-</section>
-<section id="calib">
-  <h2>What the model is calibrated on</h2>
-  <p class="lead">The unknown inputs are conditioned on observations from the AlloyBot preprint. Each fact below shows whether it is published or assumed, and how many of the 2048 ensemble members it removes. Choose which facts to use; the intervals on the page follow.</p>
-  <div class="two"><div class="card pad"><div class="tblwrap" id="facts"></div></div>
-  <div class="card pad"><h3 style="margin-top:0">Posterior used for the intervals</h3><div class="vchips" id="variants" role="group" aria-label="Posterior variant"></div><div id="variantinfo" style="font-size:13.5px"></div></div></div>
-</section>
-<section id="plan">
-  <h2>Plan a melt</h2>
-  <p class="lead">Give the button and the alloy; the model runs the calibrated ensemble at your currents and geometry and returns the arc time to melt it through, the probability of a melt-through at your arc time, and the melts needed to homogenise it.</p>
-  <div class="card pad"><div class="ctl"><label for="plan-mass">Button mass</label><input id="plan-mass" type="number" min="1" max="250" step="any" value="14" style="width:80px"><span>g</span>
-    <label for="plan-alloy">alloy</label><select id="plan-alloy"></select><button class="primary" id="plan-go">Plan</button><span id="plan-msg" class="tag"></span></div><div id="plan-out" style="font-size:14px"></div></div>
-</section>
+<div class="tabpanel" id="tab-explore" role="tabpanel" aria-labelledby="t-explore">
+<p class="lead">How the answers change when you change the button, the current or any other input.</p>
 <section id="map">
   <h2>Operating map</h2>
-  <p class="lead">Button volume against current per electrode (all four equal), computed in your browser with the same transient model as every other panel, at all your other inputs. Hover for values; click to load that configuration. White line: melt-through; dashed: the arc spots reach the boiling point.</p>
+  <p class="lead">Button volume against current per electrode (all four equal), at all your other inputs. Hover for values; click to load that setting. White line: melt-through; dashed: the arc spots reach the boiling point.</p>
   <div class="card pad"><div class="ctl"><label for="maplayer">Colour</label><select id="maplayer"><option value="melt_max">melt fraction at arc-off (1)</option><option value="t_full">time to full melt (s)</option><option value="T_spot">spot temperature over boiling point (1)</option><option value="al_mg">Al lost per melt (mg), lower bound</option></select>
-    <span id="maphv" class="tag"></span><button id="mappng">PNG</button></div><div id="opmap" class="plot"></div><p id="mapnote" style="font-size:12.5px;color:var(--mute);margin:4px 0 0"></p></div>
-  <div class="card pad" style="margin-top:12px" id="recommend"></div>
-  <div class="two" style="margin-top:12px">
-    <div class="card pad"><h3 style="margin-top:0">The dominant unknown: solid contact conductance</h3><p class="lead" style="font-size:13.5px;margin-bottom:6px">Melt fraction and hot-spot temperature against the solid contact conductance (skull on copper), at your other inputs. Shaded: <span id="winsrc"></span>.</p><svg id="strip" viewBox="0 0 520 190" role="img" aria-label="melt fraction against contact conductance"></svg></div>
-    <div class="card pad"><h3 style="margin-top:0">One electrode or four?</h3><p class="lead" style="font-size:13.5px;margin-bottom:6px">The same total current through one arc or split over the four. Where the channels are separate, N arcs deliver (1/N) cos(tilt) of the gas thrust of one arc (0.20 for four at 35°; an upper bound, a bound not yet tested in the 3-D simulations); in the melt the currents merge, so the Lorentz stirring falls much less. In the 3-D runs the ratio of the four arcs' axial momentum flux to that of one 460 A arc changes with height (0.06 / 0.16 / 2.11 at 25 / 50 / 75 % of the gap), so they do not test the 0.20.</p><div id="vs"></div></div>
-  </div>
-  <div class="card pad" style="margin-top:12px" id="osccard"><h3 style="margin-top:0">Arc voltage oscillation</h3><div id="osc"></div></div>
+    <span id="maphv" class="tag"></span><span class="grow"></span><button id="mappng">PNG</button></div><div id="opmap" class="plot"></div><p id="mapnote" class="small"></p></div>
+  <div class="card pad" style="margin-top:var(--s3)" id="recommend"></div>
 </section>
+<section id="explore">
+  <h2>Any output against any input</h2>
+  <p class="lead">With the range from the unknown inputs. Everything else stays at your settings.</p>
+  <div class="two">
+    <div class="card pad"><div class="ctl"><label for="ex-y">Output</label><select id="ex-y"></select><label for="ex-x">versus</label><select id="ex-x"></select><button id="expng">PNG</button></div><div id="explot" class="plot"></div></div>
+    <div class="card pad"><h3>The dominant unknown: <span class="term" tabindex="0" data-tip="How well heat flows from the button into the copper hearth, in W/m²K. It is not measured on AlloyBot; it decides most of the melt fraction.">contact conductance</span></h3><p class="small" style="margin:var(--s1) 0 var(--s2)">Melt fraction and hot-spot temperature against the solid contact conductance (<span class="term" tabindex="0" data-tip="The layer of the button that stays solid on the cold hearth.">skull</span> on copper), at your other inputs. Shaded: <span id="winsrc"></span>.</p><svg id="strip" viewBox="0 0 520 190" role="img" aria-label="melt fraction against contact conductance"></svg></div>
+  </div>
+</section>
+</div>
+<div class="tabpanel" id="tab-arcs" role="tabpanel" aria-labelledby="t-arcs" hidden>
+<p class="lead">What reaches the button from the four arcs: heat, current and voltage, and how the arcs move.</p>
+<section id="arcest"><h2>Arc and heat estimates</h2><p class="lead">Closed-form physics (formula) and the button's heat balance (reduced model), at your settings. Open “Details” on a card for its source, formula and what drives its range.</p><div id="groups-arcs"></div></section>
+<section id="split"><h2>One electrode or four?</h2>
+  <div class="card pad"><p class="small" style="margin:0 0 var(--s2)">The same total current through one arc or split over the four. Where the channels are separate, N arcs deliver (1/N) cos(tilt) of the gas thrust of one arc (0.20 for four at 35°; an upper bound, a bound not yet tested in the 3-D simulations); in the melt the currents merge, so the Lorentz stirring falls much less. In the 3-D runs the ratio of the four arcs' axial momentum flux to that of one 460 A arc changes with height (0.06 / 0.16 / 2.11 at 25 / 50 / 75 % of the gap), so they do not test the 0.20.</p><div id="vs"></div></div></section>
+<section id="osccard"><h2>Arc voltage oscillation</h2><div class="card pad" id="osc"></div></section>
+<section id="results">
+  <h2>3-D arc simulations</h2>
+  <p class="lead">Time means over the second half of each record, seen from above on the anode plane; electrodes E1-E4 clockwise from top left, as on the dial.</p>
+  <div class="card pad"><div class="ctl" role="group" aria-label="Map shown"><span>Show</span><div class="seg"><button id="ag-q" aria-pressed="true">heat flux</button><button id="ag-j" aria-pressed="false">current density</button></div></div><div class="gallery" id="arcgal"></div><p class="small">Voltages: mean ± rms of each electrode over the second half of the record. At 4 × 115 A one electrode runs at about half the voltage of the other three; which one depends on the initial state. The flow does not reach a steady state; the dominant period (1.5-2.2 ms across grids) is not grid-converged.</p></div>
+  <div class="card pad" style="margin-top:var(--s3)"><h3>Arc model against measurements</h3><p style="font-size:var(--fs-s);margin:var(--s1) 0">The time-dependent furnace runs set the design model's arc heat per ampere (4 × 115 A: 6.5 kW at the anode, 95 % of the current and 79 % of the heat within 9.5 mm). Against measured single arcs:</p><ul class="lim" style="font-size:var(--fs-s);margin:0"><li>Hsu et al., 200 A: peak temperature 6 % low, mass flow 8 % high, voltage 16 % low, jet speed and tip pressure 42-48 % low.</li><li>Haddad &amp; Farmer, 200 A, 5 mm: 3-4 kK below the measured isotherms on the axis near the tip; isotherm radii 2.5 mm below the tip agree to 0.1-0.3 mm.</li><li>Tsai &amp; Eagar: anode heat-flux width 0.9-2.7 mm against 1.7-3.6 mm measured (25-55 % narrow).</li><li>Lin &amp; Eagar, 5 mm: anode centre pressure 60-70 % low.</li></ul><p class="small">The design model therefore widens its priors on the arc heat (0.6-1.4) and the heat-flux width (0.9-1.7) instead of tuning.</p></div>
+</section>
+</div>
+<div class="tabpanel" id="tab-melt" role="tabpanel" aria-labelledby="t-melt" hidden>
+<p class="lead">What happens in the button: melting in time, the flow and the forces that stir it, the hot spot, evaporation and mixing.</p>
 <section id="cycle">
   <h2>One melting cycle</h2>
-  <p class="lead">The transient design model (a 1-D column of the button with melting, the arc on for the arc time, then cooling): melt fraction and surface temperature against time, and the cycle's outputs. Band: the 16-84 % range of the contact conductance inferred from the published observations. <span id="cyclenote"></span></p>
+  <p class="lead">The button as a 1-D column that melts while the arc is on and cools after it. Band: the range from the unknown inputs. <span id="cyclenote"></span></p>
   <div class="two"><div class="card pad"><div id="cyc1" class="plot sm"></div></div><div class="card pad"><div id="cyc2" class="plot sm"></div></div></div>
-  <div class="cards" id="cyclecards" style="margin-top:12px"></div>
 </section>
-<section id="estimates">
-  <h2>Instant estimates</h2>
-  <p class="lead">Closed-form physics (<b>formula</b>) and a steady heat balance of the button (<b>reduced model</b>), computed in your browser on every change. Bars show the range from the unknown inputs; the small curve shows how each number moves with the input named under it. Open “why” for the formula and what drives the uncertainty.</p>
-  <div class="ctl"><button id="pin">Pin this configuration</button><button id="unpin" hidden>Clear pin</button><span id="pininfo" class="tag" hidden></span><span style="flex:1"></span><button id="csv">CSV</button><button id="json">JSON</button><button id="log">Melt log</button><button id="print">Print / PDF</button></div>
-  <div id="groups"></div>
-</section>
-<section id="results">
-  <h2>3-D simulation results</h2>
-  <p class="lead">Precomputed 3-D runs behind the reduced model. Arc maps: time means over the second half of each record, seen from above on the anode plane; electrodes E1-E4 clockwise from top left, as on the dial.</p>
-  <div class="card pad"><div class="ctl" role="group" aria-label="Map shown"><span style="font-size:13px;color:var(--mute)">Show</span><button id="ag-q" aria-pressed="true">heat flux</button><button id="ag-j" aria-pressed="false">current density</button></div><div class="gallery" id="arcgal"></div><p style="font-size:12.5px;color:var(--mute);margin:8px 0 0">Voltages: mean ± rms of each electrode over the second half of the record. At 4 × 115 A one electrode runs at about half the voltage of the other three; which one depends on the initial state. The flow does not reach a steady state; the dominant period (1.5-2.2 ms across grids) is not grid-converged.</p></div>
-  <div class="three" style="margin-top:12px"><div class="card pad"><h3 style="margin-top:0">Arc foot ring and transport</h3><div id="pf-foot" class="plot"></div><p>3.4 cm³, 4 × 115 A. Hot spot and Al lost per 2-min melt for arc feet on 2.5 / 4 / 6 mm rings, with 3× and 9× the molecular heat and momentum transport, and with a doubled anode heat-flux width (2895 K, 13.3 % of the surface above 2650 K, 0.032 wt.% Al). The flux width matters as much as melt transport.</p></div><div class="card pad"><h3 style="margin-top:0">Melting a large button</h3><div id="pf-melt" class="plot"></div><p>Melt fraction during one melt at 4 × 115 A. 2.6 cm³ is molten within 10 s; 25 cm³ reaches 0.33 after 2 min, still rising, and does not melt through; the reduced model reaches a steady 0.62 within 20-30 s, so for large buttons it melts faster than the 3-D model.</p></div><div class="card pad"><h3 style="margin-top:0">Flip and remelt</h3><div id="pf-flip" class="plot"></div><p>Spread of composition in a Ti-Nb button with a Nb-rich bottom layer, after each melt and flip. One flip homogenises 3.4 cm³; 10 cm³ needs 3-4 melts of 60 s.</p></div></div>
-  <p style="font-size:12.5px;color:var(--mute);margin:8px 0 0">Melt-pool runs: four Gaussian arc spots of 4.0 kW in total, contact conductance 1e3 W/m²K solid and 3e4 W/m²K liquid, 32 cells across.</p>
-  <div class="card pad" style="margin-top:12px"><h3 style="margin-top:0">Arc model against measurements</h3><p style="font-size:13px;margin:4px 0">The time-dependent furnace runs set the design model's arc heat per ampere (4 × 115 A: 6.5 kW at the anode, 95 % of the current and 79 % of the heat within 9.5 mm). Against measured single arcs:</p><ul class="lim" style="font-size:13px;margin:0"><li><b>Hsu et al., 200 A:</b> peak temperature 6 % low, mass flow 8 % high, voltage 16 % low, jet speed and tip pressure 42-48 % low.</li><li><b>Haddad &amp; Farmer, 200 A, 5 mm:</b> 3-4 kK below the measured isotherms on the axis near the tip; isotherm radii 2.5 mm below the tip agree to 0.1-0.3 mm.</li><li><b>Tsai &amp; Eagar:</b> anode heat-flux width 0.9-2.7 mm against 1.7-3.6 mm measured (25-55 % narrow).</li><li><b>Lin &amp; Eagar, 5 mm:</b> anode centre pressure 60-70 % low.</li></ul><p style="font-size:13px;margin:6px 0 0;color:var(--mute)">The design model therefore widens its priors on the arc heat (0.6-1.4) and the heat-flux width (0.9-1.7) instead of tuning.</p></div>
+<section id="estimates"><h2>Melt, flow and evaporation estimates</h2><p class="lead">The melt fraction, time to melt, hot spot and melts to homogeneity are the four answers at the top of the page; the cards below are the rest. Grey cards are lower bounds for the assumed geometry, for orientation only.</p><div id="groups-melt"></div></section>
+<section id="results-melt">
+  <h2>3-D melt-pool simulations</h2>
+  <div class="three"><div class="card pad"><h3>Arc foot ring and transport</h3><div id="pf-foot" class="plot"></div><p>3.4 cm³, 4 × 115 A. Hot spot and Al lost per 2-min melt for arc feet on 2.5 / 4 / 6 mm rings, with 3× and 9× the molecular heat and momentum transport, and with a doubled anode heat-flux width (2895 K, 13.3 % of the surface above 2650 K, 0.032 wt.% Al). The flux width matters as much as melt transport.</p></div><div class="card pad"><h3>Melting a large button</h3><div id="pf-melt" class="plot"></div><p>Melt fraction during one melt at 4 × 115 A. 2.6 cm³ is molten within 10 s; 25 cm³ reaches 0.33 after 2 min, still rising, and does not melt through; the reduced model reaches a steady 0.62 within 20-30 s, so for large buttons it melts faster than the 3-D model.</p></div><div class="card pad"><h3>Flip and remelt</h3><div id="pf-flip" class="plot"></div><p>Spread of composition in a Ti-Nb button with a Nb-rich bottom layer, after each melt and flip. One flip homogenises 3.4 cm³; 10 cm³ needs 3-4 melts of 60 s.</p></div></div>
+  <p class="small">Melt-pool runs: four Gaussian arc spots of 4.0 kW in total, contact conductance 1e3 W/m²K solid and 3e4 W/m²K liquid, 32 cells across.</p>
 </section>
 <section id="runs" hidden>
   <h2>Coarse 3-D melt runs</h2>
   <p class="lead">Precomputed coarse 3-D runs (melting, flow driven by Lorentz, Marangoni and buoyancy forces, a tracer for mixing). The run closest to your inputs is shown, with the distance.</p>
   <div class="card pad">
-    <div class="ctl"><label for="run">Run</label><select id="run"></select><span id="dist" class="tag"></span><span id="runlive"></span></div><p id="libnote" style="font-size:12.5px;color:var(--mute);margin:0 0 6px"></p>
+    <div class="ctl"><label for="run">Run</label><select id="run"></select><span id="dist" class="tag"></span><span id="runlive"></span></div><p id="libnote" class="small" style="margin:0 0 6px"></p>
     <div class="ctl"><label for="view">View</label><select id="view"><option value="3d">3-D melt front and surface</option><option value="cut">Vertical cut</option><option value="top">Top surface</option><option value="flow">Flow</option></select>
       <label for="field">Field</label><select id="field"><option value="T">temperature (K)</option><option value="f">liquid fraction (1)</option><option value="u">flow speed (m/s)</option><option value="c">tracer (1)</option></select>
       <button id="rplay">▶ Play</button><input id="rtime" type="range" min="0" max="0" value="0" aria-label="Time" style="flex:1;min-width:120px"><span id="rt" class="tag"></span><button id="rpng">PNG</button></div>
-    <div id="rplot" class="plot"></div><div id="rhist" class="plot sm"></div><div id="rinfo" style="font-size:13px;color:var(--mute)"></div>
+    <div id="rplot" class="plot"></div><div id="rhist" class="plot sm"></div><div id="rinfo" class="small"></div>
   </div>
 </section>
-<section id="explore">
-  <h2>Explore</h2>
-  <p class="lead">Any output against any input, with the uncertainty band. Everything else stays at the values in the panel.</p>
-  <div class="two">
-    <div class="card pad"><div class="ctl"><label for="ex-y">Output</label><select id="ex-y"></select><label for="ex-x">versus</label><select id="ex-x"></select><button id="expng">PNG</button></div><div id="explot" class="plot"></div></div>
-    <div class="card pad" id="measure"><h3 style="margin-top:0">What should we measure?</h3><p style="font-size:13.5px;margin:0 0 4px">First, three questions for the AlloyBot group:</p><ol class="qlist" id="questions" style="font-size:13.5px;margin:0 0 10px;padding-left:20px"><li>The melt history (number and length of the melts, currents) and the mass of the Ti-6Al-4V button of Table 2.</li><li>The real electrode geometry: tip positions, tilt and tip height above the button, or a calibrated photograph.</li><li>Logged supply voltages during a melt, or a photodiode or high-speed record of the arcs.</li></ol><p class="lead" style="font-size:13.5px;margin-bottom:6px">Then the measurements of the design study, ranked by expected information about the unknown inputs (results/design/measurements.md). Order only.</p><div class="scroll" id="meas"></div><h3>Minimal four-run protocol</h3><div class="scroll" id="protocol"></div></div>
-  </div>
+</div>
+<div class="tabpanel" id="tab-measure" role="tabpanel" aria-labelledby="t-measure" hidden>
+<p class="lead">Which measurements would narrow the ranges most, and how to feed your own measurement back into the model.</p>
+<section id="measure"><h2>What to measure next</h2>
+  <div class="two"><div class="card pad"><h3>Three questions for the AlloyBot group</h3><ol class="qlist" id="questions" style="font-size:var(--fs-s);margin:var(--s2) 0 0;padding-left:20px"><li>The melt history (number and length of the melts, currents) and the mass of the Ti-6Al-4V button of Table 2.</li><li>The real electrode geometry: tip positions, tilt and tip height above the button, or a calibrated photograph.</li><li>Logged supply voltages during a melt, or a photodiode or high-speed record of the arcs.</li></ol><h3 style="margin-top:var(--s4)">Minimal four-run protocol</h3><div class="scroll" id="protocol"></div></div>
+  <div class="card pad"><h3>Measurements ranked</h3><p class="small" style="margin:var(--s1) 0 var(--s2)">By expected information about the unknown inputs (results/design/measurements.md). Order only.</p><div class="scroll" id="meas"></div></div></div>
 </section>
 <section id="mymeas">
   <h2>Enter my measurement</h2>
-  <p class="lead">Measured on AlloyBot at the configuration in the panel? Enter it with its uncertainty. The model reweights its ensemble members by how well each reproduces your numbers (with the reduced model's own error added) and updates every interval on the page.</p>
-  <div class="card pad"><div id="meas-fields" class="mgrid"></div><div class="ctl" style="margin-top:8px"><button class="primary" id="meas-go">Update the posterior</button><button id="meas-reset">Reset</button><span id="meas-msg" class="tag"></span></div><div id="meas-out" style="font-size:13.5px"></div></div>
+  <p class="lead">Measured on AlloyBot at your current settings? Enter it with its uncertainty. The model reweights its ensemble members by how well each reproduces your numbers (with the reduced model's own error added) and updates every range on the page.</p>
+  <div class="card pad"><div id="meas-fields" class="mgrid"></div><div class="ctl" style="margin-top:var(--s3)"><button class="primary" id="meas-go">Update the posterior</button><button id="meas-reset">Reset</button><span id="meas-msg" class="tag"></span></div><div id="meas-out" style="font-size:var(--fs-s)"></div></div>
+</section>
+</div>
+<div class="tabpanel" id="tab-model" role="tabpanel" aria-labelledby="t-model" hidden>
+<p class="lead">What the model contains, what it assumes about the furnace, and how each part compares with independent references.</p>
+<section id="accuracy">
+  <h2>Model and accuracy</h2>
+  <div class="acc" style="margin-top:var(--s3)"><div class="card pad"><h3>What is modelled</h3><ul><li>Four arcs in argon: a time-dependent 3-D simulation of the plasma between the four tungsten electrodes and the button (local thermodynamic equilibrium, 0.1-0.2 mm grid).</li><li>The melting button: a 3-D simulation of melting, of the flow driven by the arc current, surface tension and buoyancy, of evaporation and of mixing.</li><li>A fast reduced model: the button as a column that melts and cools in time, with closed-form arc and flow estimates. It runs in your browser and gives every number on the page; its arc heat is fitted to the 3-D arc runs.</li></ul></div>
+  <div class="card pad"><h3>What is assumed about the furnace</h3><dl><dt>Published <span class="tag published">published</span></dt><dd>Four electrodes in argon at 4 × 115 A; 1-5 cm³ buttons and a 25 cm³ crucible; Al in Ti-6Al-4V 6.5 → 6.4 wt.% after melting; 2-min cycles in the vapour test.</dd><dt>From photographs <span class="tag estimated">estimated</span></dt><dd>Rod tilt 35°, tips on a 6 mm circle.</dd><dt>Not published <span class="tag assumed">assumed</span></dt><dd>Tip height 5 mm; arc feet merging on a 2.5 mm ring; the melt history and mass of the Ti-6Al-4V button.</dd><dt>From the published observations <span class="tag inferred">inferred</span></dt><dd>The contact conductance between button and hearth, solid and liquid.</dd></dl></div>
+  <div class="card pad"><h3>How well each part performs</h3><dl><dt>Arc</dt><dd>Against a reference 200 A arc (Hsu et al.): peak temperature within 6 % and mass flow within 8 %; voltage 16 % low; jet speed and tip pressure about half. Anode heat-flux width 25-55 % narrower than measured (Tsai and Eagar).</dd><dt>Melt pool</dt><dd>Exact tests pass (melting front to 0.05 %, surface speed 0.481 against 0.48 m/s). Tin-melting benchmark matched (0.59-0.60 against 0.6). Matches the measured weld depths only with the effective transport (8-9 times molecular) that its authors fitted for that steel: 2.44-2.98 mm against 2.4 mm at 100 A and 4.06-4.49 mm against 4.4 mm at 150 A; with molecular transport the depth is 47-83 % too shallow (0.69-1.92 mm).</dd><dt>Reduced model</dt><dd id="acc-red">Final melt fraction within 26 % rms of 30 3-D runs.</dd></dl></div></div>
+  <p class="small">Every range shows the median and the 16-84 % range of 96 members of the calibrated ensemble run at your inputs (with the prior setting under Assumptions: the nominal value and the 16-84 % ranges of the unknown inputs moved one at a time); the range covers the unknown inputs. The reduced model's own error is printed under “Details” where it applies.</p>
+</section>
+<section id="calib">
+  <h2>What the model is calibrated on</h2>
+  <p class="lead">The unknown inputs are conditioned on observations from the AlloyBot preprint. Each fact shows whether it is published or assumed, and how many of the 2048 ensemble members it removes. Choose which facts to use; the ranges on the page follow.</p>
+  <div class="two"><div class="card pad"><div class="tblwrap" id="facts"></div></div>
+  <div class="card pad"><h3>Posterior used for the ranges</h3><div class="vchips" id="variants" role="group" aria-label="Posterior variant"></div><div id="variantinfo" style="font-size:var(--fs-s)"></div></div></div>
 </section>
 <section id="validation">
   <h2>Assumptions and limitations</h2>
   <p class="lead" id="built"></p>
-  <div class="card pad"><ul class="lim" id="limits"></ul><h3>What each input is</h3><p style="font-size:13.5px;color:var(--mute)"><b style="color:var(--good)">published</b>: stated in the AlloyBot preprint; <b style="color:var(--good)">literature</b>: a measured material value; <b style="color:var(--warn)">estimated</b>: read from photographs; <b style="color:var(--warn)">assumed</b>: not published, the model's baseline; <b style="color:var(--good)">inferred</b>: conditioned on the published observations. Values outside the validated range are computed but flagged.</p></div>
+  <div class="card pad"><ul class="lim" id="limits" style="font-size:var(--fs-s)"></ul></div>
 </section>
-<section id="diag" hidden><h2>Diagnostics</h2><p class="lead">This page's model against the Python reference cases shipped with the site.</p><div class="card pad" id="diagout"></div><h3>Consistency checks</h3><div class="card pad" id="diagout2"></div></section>
+<section id="overview">
+  <h2>The model in two minutes</h2>
+  <p class="lead">A film of the model: the four arcs and their voltage cycle, the heat on the button, the melt pool and the cooling curve.</p>
+  <div class="card pad"><video id="film" controls preload="none" playsinline data-poster="media/alloybot_twin_poster.png?v=__BUILD__" data-src="media/alloybot_twin_720p.mp4?v=__BUILD__" style="width:100%;aspect-ratio:16/9;max-height:70vh;border-radius:var(--r-s);background:#000"></video>
+  <p class="small">Arc panels: time-dependent 3-D arc simulation at 4 × 115 A; the flow does not reach a steady state, and the dominant period (1.5-2.2 ms across grids) is not grid-converged. Melt panels: 3-D melt-pool runs with the assumed electrode geometry (arc feet on a 2.5 mm ring) and assumed contact conductances.</p></div>
+</section>
+</div>
+<div class="tabpanel" id="tab-plan" role="tabpanel" aria-labelledby="t-plan" hidden>
+<p class="lead">Give the button's mass and alloy; the model returns the arc time to melt it through, the chance of a melt-through at your arc time, and the melts needed to homogenise it.</p>
+<section id="plan">
+  <div class="card pad"><div class="ctl"><label for="plan-mass">Button mass</label><input id="plan-mass" type="number" min="1" max="250" step="any" value="14" style="width:90px;padding:0 6px;border:1px solid var(--line);border-radius:6px;background:var(--panel)"><span>g</span>
+    <label for="plan-alloy">alloy</label><select id="plan-alloy"></select><button class="primary" id="plan-go">Plan</button><span id="plan-msg" class="tag"></span></div><p class="small" style="margin:0">Runs the calibrated ensemble at your currents and geometry.</p><div id="plan-out" style="font-size:var(--fs-m)"></div></div>
+</section>
+</div>
+<section id="diag" hidden><h2>Diagnostics</h2><p class="lead">This page's model against the Python reference cases shipped with the site.</p><div class="card pad" id="diagout"></div><h3 style="margin:var(--s4) 0 var(--s2)">Consistency checks</h3><div class="card pad" id="diagout2"></div></section>
 </main>
-<footer id="about"><div class="two"><div><h3 style="margin:0 0 6px">About</h3><p style="margin:0 0 6px">A physical model of an automated four-electrode argon arc furnace: 3-D simulations of the arcs and of the melt pool, and a fast reduced model of the button, with the uncertainty that follows from what is not measured. Material data carry their sources in the repository notes. Geometry not stated in the AlloyBot publication is labelled assumed or estimated.</p><p style="margin:0" id="selfcheck"></p></div>
-<div><h3 style="margin:0 0 6px">How to cite</h3><p style="margin:0 0 6px">Model and site: AlloyBot arc and melt-pool model, this page and its repository.</p><p style="margin:0 0 6px">Experiment: V. Selvaraj, P. Boonpetch, A. Dutta, M. E. Pek and S. A. Kube, “AlloyBot: on-demand synthesis of bulk alloys by automatic arc-melting”, Research Square preprint (2026), <a href="https://doi.org/10.21203/rs.3.rs-9761885/v1" rel="noopener">doi:10.21203/rs.3.rs-9761885/v1</a>.</p></div></div></footer>
+<footer id="about"><div class="two"><div><h3>About</h3><p>A physical model of an automated four-electrode argon arc furnace: 3-D simulations of the arcs and of the melt pool, and a fast reduced model of the button, with the uncertainty that follows from what is not measured. Material data carry their sources in the repository notes. Geometry not stated in the AlloyBot publication is labelled assumed or estimated.</p><p id="selfcheck"></p></div>
+<div><h3>How to cite</h3><p>Model and site: AlloyBot arc and melt-pool model, this page and its repository.</p><p>Experiment: V. Selvaraj, P. Boonpetch, A. Dutta, M. E. Pek and S. A. Kube, “AlloyBot: on-demand synthesis of bulk alloys by automatic arc-melting”, Research Square preprint (2026), <a href="https://doi.org/10.21203/rs.3.rs-9761885/v1" rel="noopener">doi:10.21203/rs.3.rs-9761885/v1</a>.</p></div></div></footer>
 <script>
 "use strict";
 const $=id=>document.getElementById(id),T=window.Twin;
@@ -244,19 +325,20 @@ const PLOTNOTE=()=>PLOTSTATE==="failed"?'<div class="notice">Charts need Plotly 
 function loadScript(src){return new Promise((ok,no)=>{const e=document.createElement("script");e.src=src;e.crossOrigin="anonymous";e.onload=ok;e.onerror=no;document.head.append(e)})}
 function loadPlotly(){loadScript("https://cdn.jsdelivr.net/npm/plotly.js-dist-min@2.35.2/plotly.min.js").then(()=>{PLOTSTATE="ok";document.querySelectorAll(".plot > .notice").forEach(n=>n.remove());compute();drawResults();if(VIEWRUN){drawRun();drawRunHist()}},()=>{PLOTSTATE="failed";compute()})}
 let KATEX=null;function withKatex(){return KATEX??=loadScript("https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js")}
-let RES=null,AGF="q",EXTRA=null,GEN=0,POST=true,M,STATUS,LIB=[],P={},U={},R=null,PIN=null,SEL=0,PLAY=null,STEP=0,SERVER=!!document.querySelector("meta[name=alloybot-server]");
-const GROUPS=["Arc","Heat to the button","Melt","Flow and mixing","Evaporation"];
-const INPUT_GROUPS=[["Cycle",["t_melt","period"]],["Geometry",["tilt","gap","r_tip","rod"]],["Button and hearth",["volume","h_contact","h_liquid","emissivity","emissivity_liquid","pressure"]],["3-D run (local server)",["n"]]];
+const TABS=["explore","arcs","melt","measure","model","plan"];let TAB="explore",CURMODE=null;let RES=null,AGF="q",EXTRA=null,GEN=0,POST=true,M,STATUS,LIB=[],P={},U={},R=null,PIN=null,SEL=0,PLAY=null,STEP=0,SERVER=!!document.querySelector("meta[name=alloybot-server]");
+const GROUPS=[["groups-arcs",["Arc","Heat to the button"]],["groups-melt",["Melt","Flow and mixing","Evaporation"]]];
+// the assumptions sheet; the button volume, the arc time and the four currents are the primary inputs on the page
+const INPUT_GROUPS=[["Geometry",["tilt","gap","r_tip","rod"]],["Hearth contact and surface",["h_contact","h_liquid","emissivity","emissivity_liquid"]],["Furnace",["pressure","period"]],["3-D run (local server)",["n"]]];
+const PRIMARY=["volume","t_melt","I1","I2","I3","I4","alloy"],ANS=["melt","t_full","T_spot","flips"];
 const LOG=new Set(["h_contact","h_liquid","volume"]);
 const RM=matchMedia("(prefers-reduced-motion: reduce)").matches,ANG=k=>(135-90*k)*Math.PI/180; // E1 top-left, then clockwise (AlloyBot figure)
-const HEAD=["landed","melt","T_spot","u_M"],GREY=new Set(["al_mg","d_al_wt"]);
+const HEAD=[...ANS],GREY=new Set(["al_mg","d_al_wt"]);
 // ------------------------------------------------------------ state, URL hash
-function readHash(){const h=new URLSearchParams(location.hash.slice(1));if(h.has("prior"))setPost(false,true);const vk=Object.keys(M.posterior?.variants||{})[+h.get("post")];if(h.has("post")&&vk&&vk!==VDEF())VARIANT=vk;for(const[k,v]of h){if(k.startsWith("u.")&&M.unknown[k.slice(2)])U[k.slice(2)]=+v;else if(k in M.params)P[k]=+v;else if(k==="alloy")P.alloy=v}}
-function setPost(on,quiet){const was=POST;POST=on;$("post").setAttribute("aria-pressed",on);$("prior").setAttribute("aria-pressed",!on);const po=M.posterior;
-  if(!quiet)changed()}
+function readHash(){const h=new URLSearchParams(location.hash.slice(1));if(h.has("tab")&&TABS.includes(h.get("tab")))TAB=h.get("tab");if(h.has("prior"))setPost(false,true);const vk=Object.keys(M.posterior?.variants||{})[+h.get("post")];if(h.has("post")&&vk&&vk!==VDEF())VARIANT=vk;for(const[k,v]of h){if(k.startsWith("u.")&&M.unknown[k.slice(2)])U[k.slice(2)]=+v;else if(k in M.params)P[k]=+v;else if(k==="alloy")P.alloy=v}}
+function setPost(on,quiet){POST=on;$("post").setAttribute("aria-pressed",on);$("prior").setAttribute("aria-pressed",!on);if(!quiet)changed()}
 function hDefault(){return M.params.h_contact.default}
 function writeHash(){const h=new URLSearchParams();for(const k in M.params)if(P[k]!==(k==="h_contact"?hDefault():M.params[k].default))h.set(k,+P[k].toPrecision(6));for(const k in U)if(U[k]!==M.unknown[k].nominal)h.set("u."+k,+U[k].toPrecision(6));
-  if(!POST)h.set("prior","1");if(VARIANT)h.set("post",Object.keys(M.posterior.variants).indexOf(VARIANT));if(!$("diag").hidden)h.set("diag","");history.replaceState(null,"",h.toString()?"#"+h.toString().replace("diag=","diag"):location.pathname+location.search)}
+  if(TAB!=="explore")h.set("tab",TAB);if(!POST)h.set("prior","1");if(VARIANT)h.set("post",Object.keys(M.posterior.variants).indexOf(VARIANT));if(!$("diag").hidden)h.set("diag","");history.replaceState(null,"",h.toString()?"#"+h.toString().replace("diag=","diag"):location.pathname+location.search)}
 function defaults(){for(const k in M.params)P[k]=M.params[k].default;P.alloy=Object.keys(M.alloys)[0];for(const k in M.unknown)U[k]=M.unknown[k].nominal}
 // ------------------------------------------------------------ inputs
 function rowFor(k,m,val,onset,isU){
@@ -276,10 +358,27 @@ const NOEFFECT={period:"No effect on the estimates in the present models (they s
   rod:"No effect on the estimates (it enters only the 3-D arc model); drawn in the scene.",n:"Only used by the 3-D run on the local server."};
 const ROWS={};
 function buildInputs(){
-  for(const[n,c]of Object.entries(M.presets))$("presets").append(el("button",{onclick:()=>{c.forEach((v,i)=>P["I"+(i+1)]=v);P.period=n.includes("stepped")?1:0;changed()},text:n}));
+  for(const[n,c]of Object.entries(M.presets))$("presets").append(el("button",{type:"button",onclick:()=>{c.forEach((v,i)=>P["I"+(i+1)]=v);P.period=n.includes("stepped")?1:0;changed()},text:n}));
+  for(const a of Object.keys(M.alloys))$("alloy").append(el("option",{value:a,text:a}));$("alloy").value=P.alloy;$("alloy").addEventListener("change",()=>{P.alloy=$("alloy").value;changed()});
   for(const[g,ks]of INPUT_GROUPS){if(ks.includes("n")&&!SERVER)continue;$("inputs").append(el("h3",{text:g}));if(g==="Geometry")$("inputs").append(el("div",{id:"footnote",class:"geo"}));for(const k of ks){ROWS[k]=rowFor(k,M.params[k],()=>P[k],v=>{P[k]=k==="n"?Math.round(v):v;changed()});$("inputs").append(ROWS[k])}}
   for(const k in M.unknown){ROWS["u."+k]=rowFor(k,M.unknown[k],()=>U[k],v=>{U[k]=v;changed()},true);$("unknowns").append(ROWS["u."+k])}
-  const k="I1";ROWS.cur=rowFor(k,{...M.params.I1,label:"Current"},()=>P["I"+(SEL+1)],v=>{P["I"+(SEL+1)]=v;changed()});$("elrow").append(ROWS.cur)}
+  ROWS.volume=rowFor("volume",{...M.params.volume,label:"Button size"},()=>P.volume,v=>{P.volume=v;changed()});ROWS.volume.append(el("div",{class:"hintline",id:"massline"}));$("p-volume").append(ROWS.volume);
+  ROWS.t_melt=rowFor("t_melt",{...M.params.t_melt,label:"Arc time"},()=>P.t_melt,v=>{P.t_melt=v;changed()});$("p-time").append(ROWS.t_melt);
+  const mean=()=>[1,2,3,4].reduce((a,k)=>a+P["I"+k],0)/4;
+  ROWS.eq=rowFor("I1",{...M.params.I1,label:"Per electrode"},mean,v=>{for(let k=1;k<=4;k++)P["I"+k]=v;P.period=0;changed()});ROWS.eq.querySelector("label .tag")?.remove();$("cur-eq").append(ROWS.eq);
+  ROWS.cur=rowFor("I1",{...M.params.I1,label:"Current"},()=>P["I"+(SEL+1)],v=>{P["I"+(SEL+1)]=v;changed()});$("elrow").append(ROWS.cur);
+  $("cm-eq").addEventListener("click",()=>curMode("eq",true));$("cm-each").addEventListener("click",()=>curMode("each"))}
+function curMode(m,apply){CURMODE=m;$("cm-eq").setAttribute("aria-pressed",m==="eq");$("cm-each").setAttribute("aria-pressed",m==="each");$("cur-eq").hidden=m!=="eq";$("cur-each").hidden=m!=="each";
+  if(m==="eq"&&apply&&!equalI()){const c=+([1,2,3,4].reduce((a,k)=>a+P["I"+k],0)/4).toPrecision(4);for(let k=1;k<=4;k++)P["I"+k]=c;P.period=0;changed()}if(m==="each")drawDial()}
+const equalI=()=>[2,3,4].every(k=>Math.abs(P["I"+k]-P.I1)<1e-9);
+// assumptions sheet: count of inputs that differ from their defaults, reset, open and close
+function nChanged(){let n=0;for(const k in M.params)if(!PRIMARY.includes(k)&&P[k]!==(k==="h_contact"?hDefault():M.params[k].default))n++;for(const k in U)if(U[k]!==M.unknown[k].nominal)n++;return n+(POST?0:1)}
+function updateAssume(){const n=nChanged(),c=$("nchg");c.hidden=!n;c.textContent=n;$("assumebtn").setAttribute("aria-label",`Assumptions, ${n} changed from default`);$("resetas").disabled=!n;
+  $("intsrc").textContent=ENS?"ranges: with your measurement":POST?"ranges: calibrated on published observations":"ranges: literature priors";
+  const rho=M.const?.V?.rho;$("massline").textContent=rho?`about ${fmt(P.volume*1e-6*rho*1e3,2)} g of ${P.alloy}`:""}
+function resetAssume(){for(const k in M.params)if(!PRIMARY.includes(k))P[k]=k==="h_contact"?hDefault():M.params[k].default;for(const k in M.unknown)U[k]=M.unknown[k].nominal;if(!POST)setPost(true,true);changed()}
+let SHEETFROM=null;
+function sheet(on){const s=$("sheet");s.classList.toggle("open",on);$("scrim").hidden=!on;$("assumebtn").setAttribute("aria-expanded",on);if(on){SHEETFROM=document.activeElement;s.focus()}else SHEETFROM?.focus?.()}
 function currents(){const I=[1,2,3,4].map(k=>P["I"+k]);if(!PLAY||!(P.period>0))return I;return I.map((_,k)=>I[(k+STEP)%4])}
 function drawDial(){const s=$("dial"),I=currents(),R0=95;s.replaceChildren();
   s.append(el("svg:circle",{r:115,fill:"none",stroke:css("--line"),"stroke-dasharray":"3 4"}),el("svg:circle",{r:44,fill:css("--soft"),stroke:css("--line")}),
@@ -295,18 +394,29 @@ function drawDial(){const s=$("dial"),I=currents(),R0=95;s.replaceChildren();
       if(e.key==="ArrowUp"||e.key==="ArrowDown"){e.preventDefault();SEL=k;P["I"+(k+1)]=Math.max(0,Math.min(600,P["I"+(k+1)]+(e.key==="ArrowUp"?5:-5)));changed();s.querySelectorAll(".el")[k].focus()}});
     s.append(g)})}
 // ------------------------------------------------------------ outputs: cards
-const CARDS={};
+const CARDS={},ANSEL={};
+// one "Details" block per result: source, model error, how it moves with one input, formula, what drives the range
+function detailsHTML(o){return`<details class="more"><summary>Details</summary><div class="body"><span class="prov">source: ${esc(o.provenance)}</span><div class="merr"></div><svg class="spark" viewBox="0 0 240 50" preserveAspectRatio="none" aria-hidden="true"></svg><div class="tex" data-tex="${esc(o.tex)}"></div><p style="margin:0">${esc(o.formula)}.</p><p class="drv" style="margin:0"></p></div></details>`}
+function wireTex(c,o){c.querySelector("details").addEventListener("toggle",e=>{const t=c.querySelector(".tex");if(e.target.open&&!t.dataset.done){t.dataset.done=1;t.innerHTML=`<code>${esc(o.tex)}</code>`;
+  withKatex().then(()=>katex.render(o.tex,t,{throwOnError:false,displayMode:true}),()=>{})}})}
+const QUESTION={melt:"Does it melt through?",t_full:"How long to melt?",T_spot:"How hot does the surface get?",flips:"How many flips to mix?"};
 function buildCards(){
-  for(const g of GROUPS){const box=el("div",{class:"cards"});$("groups").append(el("div",{class:"grouph"},el("h3",{text:g})),box);
-    for(const k in M.outputs){const o=M.outputs[k];if(o.group!==g)continue;
+  for(const[id,gs]of GROUPS)for(const g of gs){const box=el("div",{class:"cards"});$(id).append(el("h3",{class:"grouph",text:g}),box);
+    for(const k in M.outputs){const o=M.outputs[k];if(o.group!==g||ANS.includes(k))continue;
       const c=el("article",{class:"card oc"+(GREY.has(k)?" grey":""),"aria-label":o.label});
-      c.innerHTML=`<div class="lab"><span>${esc(o.label)}</span></div><div class="big"><span class="v"></span><i>${esc(UNIT(o.unit))}</i></div>
-        <div class="ibar" aria-hidden="true"><span></span><b></b></div><div class="rng"></div><div class="merr"></div><div class="delta" hidden></div><svg class="spark" viewBox="0 0 240 50" preserveAspectRatio="none" aria-hidden="true"></svg>
-        <div class="chipline"><span class="prov">${esc(o.provenance)}</span>${o.note?`<span class="note">${esc(o.note)}</span>`:""}</div>
-        <details><summary>why ▸</summary><div><div class="tex" data-tex="${esc(o.tex)}"></div><p style="margin:4px 0">${esc(o.formula)}.</p><p class="drv" style="margin:4px 0"></p></div></details>`;
-      c.querySelector("details").addEventListener("toggle",e=>{const t=c.querySelector(".tex");if(e.target.open&&!t.dataset.done){t.dataset.done=1;t.innerHTML=`<code>${esc(o.tex)}</code>`;
-        withKatex().then(()=>katex.render(o.tex,t,{throwOnError:false,displayMode:true}),()=>{})}});
-      CARDS[k]=c;box.append(c)}}}
+      c.innerHTML=`<div class="lab">${esc(o.label)}</div><div class="big"><span class="v"></span><i>${esc(UNIT(o.unit))}</i></div><div class="rng"></div><div class="qual">${esc(o.note||"")}</div><div class="delta" hidden></div>${detailsHTML(o)}`;
+      wireTex(c,o);CARDS[k]=c;box.append(c)}}
+  for(const k of ANS){const o=M.outputs[k],c=el("article",{class:"card ans","aria-label":QUESTION[k]});
+    c.innerHTML=`<div class="q">${QUESTION[k]}</div><div class="big"><span class="v"></span><i></i><small></small></div><div class="mean"></div><div class="rng"></div><div class="delta" hidden></div>${detailsHTML(o)}`;
+    wireTex(c,o);ANSEL[k]=c;$("answers").append(c)}}
+const TIP={skull:'<span class="term" tabindex="0" data-tip="The layer of the button that stays solid on the cold copper hearth.">skull</span>',spot:'<span class="term" tabindex="0" data-tip="The hottest point of the melt surface, under the arc feet. Evaporation is set by it.">hot spot</span>'};
+function renderAnswers(){const st=R.state,F=100*(M.dsn?.FULL??0.965),O=R.outputs,set=(k,cls,v,u,sub,mean,rng)=>{const c=ANSEL[k];c.className="card ans "+cls;c.querySelector(".v").textContent=v;c.querySelector(".big i").textContent=u;c.querySelector(".big small").textContent=sub;c.querySelector(".mean").innerHTML=mean;c.querySelector(".rng").textContent=rng};
+  const rg=(k,u)=>{const r=O[k];return r.hi>r.lo?`range ${DISP(k,r.lo,1)}–${DISP(k,r.hi,1)} ${u}`:"no spread from the unknown inputs"},m=O.melt;
+  if(!st.arc){set("melt","na","No","","","With no current the button stays solid.","");set("t_full","na","Never","","","With no current the button stays solid.","");set("T_spot","na","No arc","","","Set a current to heat the button.","");set("flips","na","No melt","","","Nothing melts, so nothing mixes.","")}
+  else{const thr=m.value>=F-1e-9;set("melt",thr?"yes":"no",thr?"Yes":"No","",`${DISP("melt",m.value)} % molten`,thr?`Molten down to the hearth at arc-off; no ${TIP.skull} left (≥ ${fmt(F)} % counts as through).`:`A solid ${TIP.skull} of ${fmt(O.skull.value)} mm stays on the hearth at arc-off.`,rg("melt","%"));
+    const tf=undefinedState("t_full");set("t_full",tf?"na":"",tf?"Not within the cycle":DISP("t_full",O.t_full.value),tf?"":"s","",tf?`It does not melt through: raise the current, lengthen the arc or flip the button.`:`Arc time until the button is molten through (you set ${fmt(P.t_melt)} s).`,tf?"":rg("t_full","s"));
+    const tb=T.tBoil(P.pressure*1e3);set("T_spot","",DISP("T_spot",O.T_spot.value),"K","",`The ${TIP.spot} at arc-off; the melt boils at ${fmt(tb)} K. A lower bound for the assumed electrode geometry.`,rg("T_spot","K"));
+    const fl=undefinedState("flips");set("flips",fl?"na":"",fl?`${M.dsn.FLIP_CAP} or more`:DISP("flips",O.flips.value),fl?"":"melts","",`Melts, with a flip between them, until the composition is uniform. A compartment estimate${fl?"; capped":""}.`,fl?"":rg("flips","melts"))}}
 function sparkInput(o){const u=x=>UNIT(x)?` (${UNIT(x)})`:"";return o.spark==="scale"?"total current (A)":o.spark in M.params?M.params[o.spark].label.toLowerCase()+u(M.params[o.spark].unit):M.unknown[o.spark].label+u(M.unknown[o.spark].unit)}
 function sweepSteps(key,n){ // thunks giving [x, nominal outputs] along one input, all through Twin.nominalOutputs
   const base={...P},tot=[1,2,3,4].reduce((a,k)=>a+P["I"+k],0);
@@ -317,25 +427,22 @@ function sparkCur(key){return key==="scale"?[1,2,3,4].reduce((a,k)=>a+P["I"+k],0
 function drawSparks(){const by={};for(const k in M.outputs)(by[M.outputs[k].spark]??=[]).push(k);const keys=Object.keys(by),steps=[];
   for(const key of keys)for(const st of sweepSteps(key,9))steps.push(()=>[key,...st()]);
   later(steps,res=>{for(const key of keys){const pts=res.filter(r=>r[0]===key),xs=pts.map(r=>r[1]),lg=xs[0]>0&&xs.at(-1)/xs[0]>20,cur=sparkCur(key);
-    for(const k of by[key]){const svg=CARDS[k].querySelector(".spark"),y=pts.map(r=>r[2][k]),ok=y.filter(isFinite);if(!ok.length)continue;
+    for(const k of by[key]){const svg=(CARDS[k]||ANSEL[k])?.querySelector(".spark");if(!svg)continue;const y=pts.map(r=>r[2][k]),ok=y.filter(isFinite);if(!ok.length)continue;
       const y0=Math.min(...ok),y1=Math.max(...ok),X=i=>4+232*i/(xs.length-1),Y=v=>36-32*(y1>y0?(v-y0)/(y1-y0):0.5),xc=lg?Math.log(cur/xs[0])/Math.log(xs.at(-1)/xs[0]):(cur-xs[0])/(xs.at(-1)-xs[0]),pts2=y.map((v,i)=>`${X(i).toFixed(1)},${Y(v).toFixed(1)}`);
       svg.innerHTML=`<path class="b" d="M4,36L${pts2.join("L")}L236,36Z"/><path class="l" d="M${pts2.join("L")}"/>`+(xc>=0&&xc<=1?`<circle cx="${(4+232*xc).toFixed(1)}" cy="${Y(R.outputs[k].value).toFixed(1)}" r="3"/>`:"")+`<text x="4" y="48">${esc(sparkInput(M.outputs[k]))}</text>`}}})}
 function renderCards(){
-  for(const k in M.outputs){const o=M.outputs[k],r=R.outputs[k],c=CARDS[k],na=undefinedState(k);c.querySelector(".v").textContent=na||DISP(k,r.value);c.classList.toggle("na",!!na);
+  for(const k in M.outputs){const o=M.outputs[k],r=R.outputs[k],c=CARDS[k]||ANSEL[k],na=undefinedState(k);if(!c)continue;if(CARDS[k]){c.querySelector(".v").textContent=na||DISP(k,r.value);c.classList.toggle("na",!!na)}
     const me=M.model_error?.[k];c.querySelector(".merr").textContent=me?`model error against the 3-D runs: ±${fmt(100*me[1],2)} % rms without the 4 mm button; ${fmt(100*me[0],2)} % with it`:"";
-    const a=Math.min(r.lo,r.value),b=Math.max(r.hi,r.value),span=(b-a)||Math.abs(r.value)||1,x0=a-0.15*span,w=1.3*span,pc=v=>(100*(v-x0)/w).toFixed(1)+"%";
-    const bar=c.querySelector(".ibar span");bar.style.left=pc(r.lo);bar.style.width=`calc(${pc(r.hi)} - ${pc(r.lo)})`;c.querySelector(".ibar b").style.left=pc(r.value);
-    c.querySelector(".rng").textContent=na?"":r.hi>r.lo?`range ${DISP(k,r.lo,1)} – ${DISP(k,r.hi,1)} ${UNIT(o.unit)}`:"no spread from the unknown inputs";
+    if(CARDS[k])c.querySelector(".rng").textContent=na?"":r.hi>r.lo?`range ${DISP(k,r.lo,1)}–${DISP(k,r.hi,1)} ${UNIT(o.unit)}`:"no spread from the unknown inputs";
     c.querySelector(".drv").textContent=r.joint?`Median and 16-84 % of ${r.joint} members drawn by weight from the joint posterior; the members vary the contact conductances and the unknown inputs together.`:r.drivers.length?"Uncertainty driven by: "+r.drivers.slice(0,3).map(([n,d])=>`${(M.unknown[n]||M.params[n]).label.toLowerCase()} (±${fmt(d,2)} ${UNIT(o.unit)})`).join(", ")+".":"None of the unknown inputs changes it.";
     const d=c.querySelector(".delta");if(PIN){const p=PIN.outputs[k],rel=p?(r.value-p)/(Math.abs(p)||1):0;d.hidden=false;d.className="delta "+(rel>1e-9?"up":rel<-1e-9?"dn":"");
       d.textContent=Math.abs(rel)<1e-9?"same as pinned":`${rel>0?"+":""}${fmt(100*rel,2)} % vs pinned (${fmt(p)})`}else d.hidden=true}
   $("headline").replaceChildren(...HEAD.map(k=>{const o=M.outputs[k],r=R.outputs[k],na=undefinedState(k);return el("div",{class:"hl","data-k":k},el("small",{text:o.label}),el("b",{text:na||DISP(k,SHOWN[k]??r.value)}),el("i",{text:na?"":UNIT(o.unit)}),
-    el("small",{class:"tags",text:`${na?"":`${DISP(k,r.lo,1)}–${DISP(k,r.hi,1)} · `}${o.provenance}${o.note?" · "+o.note:""}`}))}));if(!HEAD.some(undefinedState))tweenHead()}
+    el("small",{class:"tags",text:na?"":`range ${DISP(k,r.lo,1)}–${DISP(k,r.hi,1)}`}))}));renderAnswers();if(!HEAD.some(undefinedState))tweenHead()}
 const ARCK=new Set(["arc_period","E_col","a_col","p_pinch","u_jet","F_four","F_one","volts","P_anode","landed","q_peak","P_electrode","u_L","u_L_one","u_M"]);
 function undefinedState(k){const st=R.state;if(!st.arc&&ARCK.has(k))return"no arc";if(k==="t_full"&&!st.melted)return"does not fully melt";if(["superheat","t_mix"].includes(k)&&!st.liquid)return"no liquid pool";if(k==="arc_period"&&(P.gap<4||P.gap>6))return"no prediction at this gap";if(k==="flips"&&R.outputs.flips.value>=M.dsn.FLIP_CAP)return`${M.dsn.FLIP_CAP} or more (cap)`;return""}
 function renderWarns(w){const st=R.state,extra=[...(st.boiling?[{text:"Outside validity: the melt surface reaches the boiling point; 3-D runs with molecular transport also reach it, and enhanced transport lowers it."}]:[]),
-    ...(st.al_clamped?[{text:"The Al loss reached the Al in the button and is clamped."}]:[]),...(st.arc?[]:[{text:"No current: no arc, the button stays cold."}])];
-  $("validity").hidden=!st.boiling;
+    ...(st.al_clamped?[{text:"The Al loss reached the Al in the button and is clamped."}]:[]),...(st.arc?[]:[{text:"With no current there is no arc and the button stays solid."}])];
   $("warns").replaceChildren(...[...w,...extra].map(x=>el("div",{text:"⚠ "+x.text})))}
 // ------------------------------------------------------------ 3-D furnace scene (three.js module below)
 let CAMNOW="iso";
@@ -346,10 +453,10 @@ function heroState(){if(!R)return null;const s=T.si(P),dr=T.drop(s.volume),I=cur
   const temp=(x,y,z)=>{let T0=z<skull?300+(Tm-300)*(z/Math.max(skull,1e-6)):Tb;const up=Math.max(0,(z/Hb-0.55)/0.45)**2;for(const[fx,fy,c]of feet)T0+=up*dT*(c/Imax)*Math.exp(-((x-fx)**2+(y-fy)**2)/(2*sq*sq));return T0};
   const zAt=r=>{let best=prof[0][1],d=1e9;for(const[pr,pz]of prof)if(Math.abs(pr-r)<d){d=Math.abs(pr-r);best=pz}return best};
   return{Rb,Hb,prof,skull,Tb,dT,Tm,Tmax,I,tilt:s.tilt,gap:s.gap*1e3,rt:s.r_tip*1e3,rod:P.rod,sq,acol:R.outputs.a_col.value,Tjet:U.T_jet,Tcol:U.T_col,feet,temp,zAt,pal:x=>cmap(INFERNO,x),fmt}}
-function drawScene(){if(!window.Hero){if(STATIC)drawStatic();return}const st=heroState();if(st){Hero.setTheme("#15171b");Hero.update(st)}}
+function drawScene(){if(!window.Hero){if(STATIC)drawStatic();return}const st=heroState();if(st){$("rampmax").textContent=`300–${fmt(st.Tmax)} K`;Hero.setTheme(css("--stage")||"#14161a");Hero.update(st)}}
 let STATIC=false;
 function useStatic(){if(window.Hero||STATIC)return;STATIC=true;$("scene").hidden=true;$("scenefb").classList.add("on");$("camctl").hidden=true;$("scalewrap").hidden=true;$("scenenote").textContent="Static side view: the 3-D view needs WebGL and three.js, not available here. Same model values; geometry assumed.";drawStatic()}
-function drawStatic(){const st=heroState();if(!st)return;const{Rb,Hb,prof,skull,Tb,Tmax,I,tilt,gap,rt,feet,acol,rod}=st,W=Math.max(Rb*1.7,rt+16),top=Hb+gap+16,bot=-7,Y=z=>(top-z).toFixed(2),X=x=>x.toFixed(2),imax=Math.max(...I,1e-9);
+function drawStatic(){const st=heroState();if(!st)return;$("rampmax").textContent=`300–${fmt(st.Tmax)} K`;const{Rb,Hb,prof,skull,Tb,Tmax,I,tilt,gap,rt,feet,acol,rod}=st,W=Math.max(Rb*1.7,rt+16),top=Hb+gap+16,bot=-7,Y=z=>(top-z).toFixed(2),X=x=>x.toFixed(2),imax=Math.max(...I,1e-9);
   const col=t=>cmap(INFERNO,Math.min(1,Math.max(0,(t-300)/(Tmax-300)))),pts=[...prof.map(([r,z])=>[r,z]),...prof.slice().reverse().map(([r,z])=>[-r,z])].map(([x,z])=>`${X(x)},${Y(z)}`).join(" ");
   let h=`<defs><clipPath id="drop"><polygon points="${pts}"/></clipPath></defs><rect x="${-W}" y="${Y(0)}" width="${2*W}" height="6" fill="#b87333"/><rect x="${-W*0.6}" y="${Y(-3)}" width="${1.2*W}" height="2" fill="#2f7fd0"/>`;
   h+=`<polygon points="${pts}" fill="${col(Tb)}" stroke="#ecedee" stroke-width="0.12"/>`;if(skull>0.02)h+=`<rect clip-path="url(#drop)" x="${-W}" y="${Y(skull)}" width="${2*W}" height="${skull}" fill="#7d8590"/>`;
@@ -368,7 +475,7 @@ function togglePlay(){if(!(P.period>0)){$("clock").textContent="steady: set a st
 // ------------------------------------------------------------ recompute
 let timer=null,sparkTimer=null;
 function later(steps,done){const g=GEN,out=[];let i=0;const tick=()=>{if(g!==GEN)return;const t0=performance.now();while(i<steps.length&&performance.now()-t0<30)out.push(steps[i++]());if(i<steps.length)setTimeout(tick,0);else done(out)};setTimeout(tick,0)}
-function changed(){writeHash();for(const k in ROWS)ROWS[k].show?.();drawDial();clearTimeout(timer);timer=setTimeout(compute,40)}
+function changed(){writeHash();for(const k in ROWS)ROWS[k].show?.();if($("alloy").value!==P.alloy)$("alloy").value=P.alloy;if(CURMODE==="eq"&&!equalI())curMode("each");updateAssume();drawDial();clearTimeout(timer);timer=setTimeout(compute,40)}
 const PINS0={h_contact:[3e2,1e4],h_liquid:[1e4,1e5]}; // prior ranges of the two contact states (design.PRIOR)
 function postRanges(){const q=M.posterior?vparams():null;if(!q)return[{},PINS0];const rg={};for(const k in M.unknown)if(q[k])rg[k]=[q[k].p16,q[k].p84];return[rg,{h_contact:[q.h.p16,q.h.p84],h_liquid:[q.h_liquid.p16,q.h_liquid.p84]}]}
 function ranges(){if(POST&&M.posterior)return postRanges();const pr={};for(const k in M.unknown)pr[k]=[M.unknown[k].lo,M.unknown[k].hi];return[pr,PINS0]}
@@ -425,17 +532,12 @@ function drawRecommend(){if(!EXTRA)return;const r=EXTRA.recommend,pre='<span cla
   ${r.i25?`<li><b>25 cm³:</b> not melted through in one pass at 4 × 115 A; needs flips between melts or about ${fmt(r.i25[0])} A per electrode [${fmt(r.i25[1])}, ${fmt(r.i25[2])}] (anode-heat law extrapolated above 115 A). A longer arc does not lower this current: the reduced model reaches its steady melt fraction within 20-30 s (0.62 at 4 × 115 A), while the 3-D run of the same button is at 0.33 after 120 s and still rising, so for large buttons the reduced model melts faster than the 3-D model and this current is likely an underestimate. ${pre}</li>`:""}</ul>
   <p style="font-size:13px;margin:6px 0 0"><b>What the model does not resolve.</b> It does not distinguish stepped from steady currents. Homogenisation is limited by the unmelted skull, not by stirring. The effective Nusselt number absorbs model discrepancy: the 3-D runs fit 3, while the facts with an assumed melt history push it to a median of ${fmt(M.posterior?.params?.nu?.p50??18)}; it is not a measured stirring rate. Al and Ti mass-loss predictions are lower bounds for the assumed geometry and depend strongly on transport in the melt.</p>
   <p style="font-size:12px;color:var(--mute);margin:4px 0 0">Brackets: 16-84 % of the ensemble conditioned on the published observations; they cover the unknown inputs, not the reduced model's own error. Source: ${esc(EXTRA.source)}.</p>`}
-const CYC=[["t_full","Time to full melt","s",1],["melt","Melt fraction at arc-off","%",100],["skull","Skull at arc-off","mm",1e3],["superheat","Mean liquid superheat","K",1],["T_top","Melt surface temperature","K",1],
-  ["T_cool10","Surface 10 s after arc-off","K",1],["T_cool30","Surface 30 s after arc-off","K",1],["P_hearth","Hearth power at arc-off","W",1],["volts","Arc voltage per electrode","V",1],["al_mg","Al lost per melt","mg",1,true],["d_al_wt","Al change per melt","wt.%",1,true]];
 function drawCycle(){const g=R.geometry,H=g.hist,t=H.t,tc=P.t_melt,env=(k,f)=>{const all=R.runs.map(r=>r.hist[k]);return[t.map((_,i)=>f(Math.min(...all.map(a=>a[i])))),t.map((_,i)=>f(Math.max(...all.map(a=>a[i]))))]};
   const I=[P.I1,P.I2,P.I3,P.I4];$("cyclenote").textContent=(Math.max(...I)-Math.min(...I)>1?"Each electrode keeps its own current; the stepping period does not change the cycle (the model sees the time-mean current of each electrode). ":"")+`${fmt(P.t_melt)} s of arc, then cooling to 150 s. Same model evaluation as the cards and the scene.`;
-  $("cyclecards").replaceChildren(...["t_full","melt","skull","superheat","T_top","T_spot","T_cool10","T_cool30","P_hearth","al_mg"].map(k=>{const o=M.outputs[k],r=R.outputs[k],na=undefinedState(k);
-    return el("article",{class:"card oc"+(GREY.has(k)?" grey":"")+(na?" na":""),"aria-label":o.label},el("div",{class:"lab"},el("span",{text:o.label})),el("div",{class:"big"},el("span",{text:na||DISP(k,r.value)}),el("i",{text:na?"":UNIT(o.unit)})),
-      el("div",{class:"rng",text:na?"":r.hi>r.lo?`range ${DISP(k,r.lo,1)} – ${DISP(k,r.hi,1)} ${UNIT(o.unit)}`:"no spread from the unknown inputs"}),el("div",{class:"chipline"},el("span",{class:"prov",text:o.provenance}),o.note?el("span",{class:"note",text:o.note}):null))}));
   if(!hasPlotly()){for(const id of["cyc1","cyc2"])$(id).innerHTML=PLOTNOTE();return}const lay=(y,u)=>({...PL(),margin:{l:60,r:16,t:30,b:45},showlegend:false,xaxis:{title:{text:"time (s)"},gridcolor:css("--line")},yaxis:{title:{text:`${y} (${u})`},gridcolor:css("--line")},
     shapes:[{type:"line",x0:tc,x1:tc,yref:"paper",y0:0,y1:1,line:{color:css("--mute"),dash:"dot"}}],annotations:[{x:tc,yref:"paper",y:1.06,text:"arc off",showarrow:false,font:{size:11,color:css("--mute")}}]});
   const tr=(k,f)=>{const[lo,hi]=env(k,f);return[{x:t,y:lo,mode:"lines",line:{width:0},hoverinfo:"skip"},{x:t,y:hi,mode:"lines",line:{width:0},fill:"tonexty",fillcolor:"rgba(249,142,9,.22)",hoverinfo:"skip"},{x:t,y:H[k].map(f),mode:"lines",line:{color:css("--accent"),width:2.5},hovertemplate:"%{x:.1f} s: %{y:.4g}<extra></extra>"}]};
-  Plotly.react("cyc1",tr("melt",v=>100*v),{...lay("melt fraction","%"),title:{text:"melt fraction",font:{size:13}}},CFG);CYCPLOT=()=>[tr("melt",v=>100*v),{...lay("melt fraction","%"),font:{color:"#ecedee",size:18},title:{text:"melt fraction during the cycle",font:{size:20}}}];
+  Plotly.react("cyc1",tr("melt",v=>100*v),{...lay("melt fraction","%"),title:{text:"melt fraction",font:{size:13}}},CFG);CYCPLOT=()=>[tr("melt",v=>100*v),{...lay("melt fraction","%"),font:{color:css("--ink"),size:15},title:{text:"melt fraction during the cycle",font:{size:15}}}];
   Plotly.react("cyc2",[...tr("T_top",v=>v),{x:t,y:H.T_spot,mode:"lines",line:{color:css("--mute"),width:1.5,dash:"dot"},hovertemplate:"hot spot %{y:.4g} K<extra></extra>"}],{...lay("temperature","K"),title:{text:"melt surface (solid) and hot spot (dotted)",font:{size:13}}},CFG)}
 // headline numbers ease to their new values
 const SHOWN={};
@@ -454,8 +556,8 @@ function drawExplore(){if(!hasPlotly()){$("explot").innerHTML=PLOTNOTE();return}
     Plotly.react("explot",[{x:res.map(r=>r[0]),y:res.map(r=>r[2]),mode:"lines",line:{width:0},hoverinfo:"skip",showlegend:false},{x:res.map(r=>r[0]),y:res.map(r=>r[3]),mode:"lines",line:{width:0},fill:"tonexty",fillcolor:"rgba(249,142,9,.22)",name:"range from the unknown inputs",hoverinfo:"skip"},
       {x:res.map(r=>r[0]),y:res.map(r=>r[1]),mode:"lines+markers",line:{color:acc,width:3},marker:{size:5},name:o.label,hovertemplate:`%{y:.3g} ${UNIT(o.unit)}<extra></extra>`},
       {x:[cur],y:[R.outputs[yk].value],mode:"markers",marker:{size:11,color:css("--ink")},name:"your inputs",hovertemplate:`%{x:.3g}, %{y:.3g} ${UNIT(o.unit)}<extra>your inputs</extra>`}],
-      {...PL(),showlegend:true,legend:{orientation:"h",y:-0.22},xaxis:{title:{text:exploreInputs().find(e=>e[0]===xk)[1]},type:lg?"log":"linear",gridcolor:css("--line")},
-        yaxis:{title:{text:`${o.label} (${UNIT(o.unit)})`},gridcolor:css("--line"),rangemode:o.unit==="K"?"normal":"tozero"},margin:{l:70,r:20,t:20,b:90}},CFG)})}
+      {...PL(),showlegend:true,legend:{orientation:"h",x:0,y:1.02,yanchor:"bottom"},xaxis:{title:{text:exploreInputs().find(e=>e[0]===xk)[1]},type:lg?"log":"linear",gridcolor:css("--line")},
+        yaxis:{title:{text:`${o.label} (${UNIT(o.unit)})`},gridcolor:css("--line"),rangemode:o.unit==="K"?"normal":"tozero"},margin:{l:70,r:20,t:60,b:60}},CFG)})}
 // ------------------------------------------------------------ 3-D library
 const RUNS={};
 async function loadRun(e){if(RUNS[e.name])return RUNS[e.name];if(!("DecompressionStream"in window))throw new Error("this browser cannot decompress the run files");
@@ -530,30 +632,30 @@ function drawResults(){if(!RES||!hasPlotly()||$("results").hidden)return;const g
 // ------------------------------------------------------------ presentation tour
 const OV=k=>{const r=R.outputs[k],o=M.outputs[k],na=undefinedState(k);return na||`${DISP(k,r.value)} ${UNIT(o.unit)} [${DISP(k,r.lo,1)}, ${DISP(k,r.hi,1)}]`},IS=()=>[P.I1,P.I2,P.I3,P.I4].map(x=>fmt(x)).join(" / ")+" A";
 const TOUR=[
-  {h:"Geometry",p:()=>`Four tungsten rods (E1-E4 clockwise from top left), tilted ${fmt(P.tilt)}° and ${fmt(P.gap)} mm above a ${fmt(P.volume)} cm³ button on water-cooled copper; currents ${IS()}. Tilt and tip radius are estimated from photographs; the tip height above the button (5 mm) is assumed.`,cam:"iso",keys:["landed","melt","T_spot","u_M"]},
-  {h:"Arcs",p:()=>`The plasma core is near ${fmt(U.T_jet)} K. Column radius ${OV("a_col")}, cathode pinch ${OV("p_pinch")}, jet ${OV("u_jet")}: closed forms. The 3-D simulation puts 6.5 kW on the anode at 4 × 115 A.`,cam:"side",keys:["a_col","p_pinch","u_jet","F_four"]},
-  {h:"The arcs in 3-D",p:()=>`Time-mean heat flux on the button from the 3-D arc simulation at 4 × 115 A: 6.5 kW, 79 % of it within 9.5 mm. One electrode runs at about half the voltage of the other three.`,cam:"top",keys:["P_anode","landed","q_peak","arc_period"],plot:"arc"},
-  {h:"Heat to the button",p:()=>`The arcs deliver ${OV("P_anode")} to the anode; ${OV("landed")} lands on the button, and at arc-off ${OV("P_hearth")} leaves through the water-cooled hearth.`,cam:"iso",keys:["P_anode","landed","P_hearth","P_rad"]},
-  {h:"Melt",p:()=>{const sk=R.outputs.skull.value;return`Cut away: ${R.state.liquid?"the molten pool":"no pool yet"}${sk>0.05?` over a ${fmt(sk)} mm solid skull`:" with no solid skull left"} at arc-off. Melt fraction ${OV("melt")}; it hinges on the contact conductance to the hearth, inferred from the published observations.`},cam:"cut",keys:["melt","t_full","skull","superheat"]},
-  {h:"Melting in time",p:()=>`Melt fraction during the ${fmt(P.t_melt)} s arc and the cooling after it; band: the unknown inputs. Time to full melt ${OV("t_full")}.`,cam:"top",keys:["melt","t_full","T_cool10","T_cool30"],plot:"curve"},
-  {h:"Stirring",p:()=>`Marangoni speed ${OV("u_M")} against Lorentz ${OV("u_L")}. With merged spots the per-arc crossover current is 59-130 A (530-1180 A for an isolated spot), so at 115 A per arc the two drives are comparable in the bulk; the Marangoni share of the work varies from 51 to 94 % across the 3-D runs. Homogenisation is limited by the unmelted skull.`,cam:"top",keys:["u_M","u_L","t_mix","F_four"]},
-  {h:"Operating map",p:()=>`Melt fraction at arc-off against button volume and current per electrode, at all the other inputs; the ring marks the present setting.`,cam:"iso",keys:["melt","t_full","T_spot","landed"],plot:"map"},
-  {h:"Demo: 3.4 cm³ at 4 × 115 A",p:()=>`The published button: melt fraction ${OV("melt")}, time to full melt ${OV("t_full")}.`,cam:"cut",keys:["melt","t_full","skull","T_spot"],apply:{I1:115,I2:115,I3:115,I4:115,period:0,volume:3.4}},
-  {h:"Demo: 25 cm³ at 4 × 115 A",p:()=>`The large crucible: melt fraction ${OV("melt")} with a ${OV("skull")} skull. ${R.state.melted?"It melts through.":"It does not melt through in one pass: flip it, or raise the current."}`,cam:"cut",keys:["melt","t_full","skull","T_spot"],apply:{I1:115,I2:115,I3:115,I4:115,period:0,volume:25}},
-  {h:"Demo: four arcs or one",p:()=>`Four separate arcs deliver (1/N) cos(tilt) of the gas thrust of one arc of the same total current: 0.20 at 35°; merging downstream cannot add axial momentum (3-D test inconclusive). In the melt the currents merge: four spots stir at 0.63-0.80 of one spot in the 3-D runs. Here: thrust ${OV("F_four")} against ${OV("F_one")} for one arc.`,cam:"side",keys:["F_four","F_one","u_L","u_L_one"],apply:{I1:115,I2:115,I3:115,I4:115,period:0,volume:3.4}},
-  {h:"What we should measure",p:()=>`First three questions for the AlloyBot group: the melt history and mass of the Ti-6Al-4V button; the real electrode geometry; logged supply voltages or a photodiode or high-speed record. Then the design study's ranking, by order only:`,cam:"iso",keys:["melt","T_spot","t_full","landed"],plot:"rank"},
-  {h:"Model and accuracy",p:()=>`The electrode geometry is assumed: the model's arc feet merge on a 2.5 mm ring, the photographs show four separate arcs. Hot spot and Al loss are lower bounds for that geometry. The arc is within 6 % of a reference arc in peak temperature, with about half its jet momentum. Scan to open this configuration:`,cam:"iso",keys:["landed","melt","T_spot","T_cool10"],plot:"qr"}];
+  {h:"The furnace",p:()=>`Four tungsten rods (E1-E4 clockwise from top left), tilted ${fmt(P.tilt)}° and ${fmt(P.gap)} mm above an alloy button on a water-cooled copper hearth, in argon. Tilt and tip radius are estimated from photographs; the tip height is assumed.`,cam:"iso",keys:[...ANS]},
+  {h:"Set a melt",p:()=>`Three settings: button size, current per electrode, arc time. Here the published button, ${fmt(P.volume)} cm³ at ${IS()} for ${fmt(P.t_melt)} s.`,cam:"iso",keys:[...ANS],apply:{I1:115,I2:115,I3:115,I4:115,period:0,volume:3.4}},
+  {h:"Does it melt through?",p:()=>{const sk=R.outputs.skull.value;return`Melt fraction ${OV("melt")} at arc-off${sk>0.05?`, over a ${fmt(sk)} mm solid skull`:", with no solid skull left"}; time to full melt ${OV("t_full")}. It hinges on the contact conductance to the hearth, inferred from the published observations. A 25 cm³ button at the same current does not melt through in one pass.`},cam:"cut",keys:["melt","t_full","skull","superheat"],plot:"curve",apply:{I1:115,I2:115,I3:115,I4:115,period:0,volume:3.4}},
+  {h:"What the arcs do",p:()=>`Time-mean heat flux on the button from the 3-D arc simulation at 4 × 115 A: 6.5 kW at the anode, 79 % of it within 9.5 mm. ${OV("landed")} lands on the button. One electrode runs at about half the voltage of the other three.`,cam:"top",keys:["P_anode","landed","q_peak","volts"],plot:"arc"},
+  {h:"What stirs the melt",p:()=>`Marangoni speed ${OV("u_M")} against Lorentz ${OV("u_L")}. With merged spots the per-arc crossover current is 59-130 A, so at 115 A per arc the two drives are comparable; the Marangoni share of the work varies from 51 to 94 % across the 3-D runs. Homogenisation is limited by the unmelted skull.`,cam:"top",keys:["u_M","u_L","t_mix","flips"]},
+  {h:"What to measure",p:()=>`Three questions for the AlloyBot group: the melt history and mass of the Ti-6Al-4V button; the real electrode geometry; logged supply voltages or a photodiode record. Then the design study's ranking, by order only:`,cam:"iso",keys:[...ANS],plot:"rank"},
+  {h:"Model and accuracy",p:()=>`The electrode geometry is assumed: the model's arc feet merge on a 2.5 mm ring, the photographs show four separate arcs, so hot spot and Al loss are lower bounds. The arc is within 6 % of a reference arc in peak temperature, with about half its jet momentum. Scan to open this setting:`,cam:"iso",keys:[...ANS],plot:"qr"}];
 let TI=-1,PRES0=null;
 function tour(i){TI=(i+TOUR.length)%TOUR.length;const st=TOUR[TI];Object.assign(P,PRES0,st.apply||{});compute();
   $("tourh").textContent=st.h;$("tourp").textContent=st.p();$("tourn").textContent=`${TI+1} / ${TOUR.length}`;HEAD.splice(0,HEAD.length,...st.keys);renderCards();setCam(st.cam);
   const tp=$("tourplot");tp.className="";tp.replaceChildren();$("tourqr").replaceChildren();
-  if(st.plot==="map"&&hasPlotly()){tp.className="on";const go=()=>{mapDraw("tourplot");Plotly.relayout("tourplot",{font:{color:"#ecedee",size:16}})};if(MAPD)go();else setTimeout(go,4000)}
-  if(st.plot==="arc"&&hasPlotly()&&RES?.arc.length){tp.className="on";arcPlot("tourplot",RES.arc[0],"q",true)}
+    if(st.plot==="arc"&&hasPlotly()&&RES?.arc.length){tp.className="on";arcPlot("tourplot",RES.arc[0],"q",false)}
   if(st.plot==="curve"&&hasPlotly()&&CYCPLOT){tp.className="on";const[d,l]=CYCPLOT();Plotly.react("tourplot",d,l,CFG)}
   if(st.plot==="rank"){tp.className="on";tp.style.height="auto";tp.innerHTML=$("meas").innerHTML;tp.querySelector("p")?.remove()}else tp.style.height="";
   if(st.plot==="qr")loadScript("https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js").then(()=>{const q=qrcode(0,"M");q.addData(location.href.split("#")[0]+"#"+new URLSearchParams(location.hash.slice(1)).toString());q.make();$("tourqr").innerHTML=q.createSvgTag({scalable:true,margin:2})},()=>{$("tourqr").textContent=location.href})}
-function present(on){document.body.classList.toggle("present",on);$("present").setAttribute("aria-pressed",on);if(on){PRES0={...P};if(document.fullscreenEnabled&&!document.fullscreenElement)document.documentElement.requestFullscreen?.().catch(()=>{});tour(TI<0?0:TI)}
-  else{if(document.fullscreenElement)document.exitFullscreen?.();if(PRES0){Object.assign(P,PRES0);PRES0=null;changed()}HEAD.splice(0,HEAD.length,"landed","melt","T_spot","u_M");renderCards();setCam("iso")}}
+function present(on){if(on)sheet(false);document.body.classList.toggle("present",on);$("present").setAttribute("aria-pressed",on);if(on){PRES0={...P};if(document.fullscreenEnabled&&!document.fullscreenElement)document.documentElement.requestFullscreen?.().catch(()=>{});tour(TI<0?0:TI)}
+  else{if(document.fullscreenElement)document.exitFullscreen?.();if(PRES0){Object.assign(P,PRES0);PRES0=null;changed()}HEAD.splice(0,HEAD.length,...ANS);renderCards();setCam("iso")}}
+// ------------------------------------------------------------ tabs
+function showTab(t,focus){if(!TABS.includes(t))t="explore";TAB=t;for(const k of TABS){const b=$("t-"+k),on=k===t;b.setAttribute("aria-selected",on);b.tabIndex=on?0:-1;$("tab-"+k).hidden=!on}
+  if(focus)$("t-"+t).focus();if(hasPlotly())requestAnimationFrame(()=>document.querySelectorAll(`#tab-${t} .js-plotly-plot`).forEach(d=>Plotly.Plots.resize(d)));if(t==="arcs"||t==="melt")drawResults();writeHash()}
+function wireUI(){TABS.forEach((t,i)=>{const b=$("t-"+t);b.addEventListener("click",()=>showTab(t));b.addEventListener("keydown",e=>{const d={ArrowRight:1,ArrowLeft:-1}[e.key];if(e.key==="Home"||e.key==="End"){e.preventDefault();showTab(TABS[e.key==="Home"?0:TABS.length-1],true)}else if(d){e.preventDefault();showTab(TABS[(i+d+TABS.length)%TABS.length],true)}})});
+  $("assumebtn").addEventListener("click",()=>sheet(true));$("sheetx").addEventListener("click",()=>sheet(false));$("scrim").addEventListener("click",()=>sheet(false));$("resetas").addEventListener("click",resetAssume);
+  $("exportmenu").addEventListener("click",e=>{if(e.target.closest(".menupop button"))$("exportmenu").open=false});document.addEventListener("click",e=>{if(!e.target.closest("#exportmenu"))$("exportmenu").open=false});
+  let seen=false;try{seen=!!localStorage.getItem("alloybot-hint")}catch{}$("hint").hidden=seen;$("hintx").addEventListener("click",()=>{$("hint").hidden=true;try{localStorage.setItem("alloybot-hint","1")}catch{}})}
 // ------------------------------------------------------------ status, docs, diagnostics, export
 function md(t){const inl=s=>esc(s).replace(/\*\*(.+?)\*\*/g,"<b>$1</b>").replace(/`([^`]+)`/g,"<code>$1</code>").replace(/\[([^\]]+)\]\([^)]*\)/g,"$1");
   const out=[];let tbl=null,ul=null,para=[];const flush=()=>{if(para.length)out.push("<p>"+inl(para.join(" "))+"</p>");para=[];if(tbl){out.push("<table>"+tbl.join("")+"</table>");tbl=null}if(ul){out.push("<ul>"+ul.join("")+"</ul>");ul=null}};
@@ -653,9 +755,9 @@ async function init(){const DIAG=location.hash.includes("diag");
   try{const t=localStorage.getItem("theme");if(t)document.documentElement.dataset.theme=t}catch{}
   let LIBD;[M,STATUS,LIBD]=await Promise.all(["meta","status","library"].map(n=>fetch(`data/${n}.json?v=${BUILD}`).then(r=>{if(!r.ok)throw new Error(n+".json "+r.status);return r.json()})));
   EXTRA=await fetch(`data/design_extras.json?v=${BUILD}`).then(r=>r.ok?r.json():null).catch(()=>null);
-  RES=await fetch(`data/results.json?v=${BUILD}`).then(r=>r.ok?r.json():null).catch(()=>null);$("results").hidden=!RES;
+  RES=await fetch(`data/results.json?v=${BUILD}`).then(r=>r.ok?r.json():null).catch(()=>null);$("results").hidden=$("results-melt").hidden=!RES;
   if(M.build&&!BUILD.startsWith("__")&&M.build!==BUILD){let n=0;try{n=+sessionStorage.getItem("reloaded")||0;sessionStorage.setItem("reloaded",n+1)}catch{}if(n<1){location.replace(location.pathname+"?v="+M.build+location.hash);return}}
-  LIB=LIBD.runs||[];T.init(M);defaults();readHash();renderStatus();buildInputs();buildCards();
+  LIB=LIBD.runs||[];T.init(M);defaults();readHash();renderStatus();buildInputs();buildCards();wireUI();curMode(equalI()?"eq":"each");showTab(TAB);
   for(const[k,o]of Object.entries(M.outputs))$("ex-y").append(el("option",{value:k,text:`${o.label} (${UNIT(o.unit)})`}));$("ex-y").value="melt";
   for(const[k,t]of exploreInputs())$("ex-x").append(el("option",{value:k,text:t}));$("ex-x").value="h_contact";
   LIB.forEach((e,i)=>$("run").append(el("option",{value:i,text:runLabel(e)})));$("runs").hidden=!LIB.length&&!SERVER;
@@ -664,7 +766,7 @@ async function init(){const DIAG=location.hash.includes("diag");
   if(!window.GL_OK)useStatic();window.addEventListener("hero-failed",useStatic);setTimeout(useStatic,8000);
   loadPlotly();
   document.querySelectorAll("#camctl [data-cam]").forEach(b=>b.addEventListener("click",()=>setCam(b.dataset.cam)));setCam("iso");
-  $("play").addEventListener("click",togglePlay);$("tourbtn").addEventListener("click",()=>present(true));for(const[id,v]of[["ag-q","q"],["ag-j","j"]])$(id).addEventListener("click",()=>{AGF=v;$("ag-q").setAttribute("aria-pressed",v==="q");$("ag-j").setAttribute("aria-pressed",v==="j");drawResults()});$("present").addEventListener("click",()=>present(!document.body.classList.contains("present")));$("theme").addEventListener("click",theme);
+  $("play").addEventListener("click",togglePlay);for(const[id,v]of[["ag-q","q"],["ag-j","j"]])$(id).addEventListener("click",()=>{AGF=v;$("ag-q").setAttribute("aria-pressed",v==="q");$("ag-j").setAttribute("aria-pressed",v==="j");drawResults()});$("present").addEventListener("click",()=>present(!document.body.classList.contains("present")));$("theme").addEventListener("click",theme);
   $("share").addEventListener("click",e=>{navigator.clipboard?.writeText(location.href).then(()=>{e.target.textContent="Link copied";setTimeout(()=>e.target.textContent="Share",1500)},()=>prompt("Copy this link",location.href))});
   $("png").addEventListener("click",()=>{if(window.Hero){const a=el("a",{href:Hero.png(),download:"alloybot_furnace.png"});document.body.append(a);a.click();a.remove()}});
   $("rpng").addEventListener("click",()=>hasPlotly()&&Plotly.downloadImage("rplot",{format:"png",filename:"alloybot_3d_run",width:1400,height:900}));
@@ -679,9 +781,9 @@ async function init(){const DIAG=location.hash.includes("diag");
   $("rtime").addEventListener("input",()=>{RFI=+$("rtime").value;drawRun()});
   $("rplay").addEventListener("click",()=>{if(RPLAY){clearInterval(RPLAY);RPLAY=null;$("rplay").textContent="▶ Play";return}if(!VIEWRUN)return;$("rplay").textContent="❚❚ Pause";
     RPLAY=setInterval(()=>{RFI=(RFI+1)%VIEWRUN.frames.length;$("rtime").value=RFI;drawRun()},180)});
-  document.addEventListener("keydown",e=>{if(e.target.matches("input,select,textarea")||e.metaKey||e.ctrlKey||e.altKey)return;const pr=document.body.classList.contains("present");
+  document.addEventListener("keydown",e=>{if(e.key==="Escape"&&$("sheet").classList.contains("open")){sheet(false);return}if(e.target.matches("input,select,textarea")||e.metaKey||e.ctrlKey||e.altKey)return;const pr=document.body.classList.contains("present");
     if(e.key==="p"||e.key==="P")present(!pr);else if(pr&&(e.key==="ArrowRight"||e.key===" "||e.key==="PageDown")){e.preventDefault();tour(TI+1)}else if(pr&&(e.key==="ArrowLeft"||e.key==="PageUp")){e.preventDefault();tour(TI-1)}
-    else if(pr&&e.key==="Escape")present(false);else if(e.key==="D"){$("diag").hidden=false;selfCheck(true);runDiag();$("diag").scrollIntoView()}});
+    else if(pr&&e.key==="Escape")present(false);else if(e.key==="Escape"&&$("sheet").classList.contains("open"))sheet(false);else if(e.key==="D"&&!pr){$("diag").hidden=false;selfCheck(true);runDiag();$("diag").scrollIntoView()}});
   window.addEventListener("hashchange",()=>{if(location.hash.includes("diag")){$("diag").hidden=false;selfCheck(true)}readHash();changed()});
   drawMeasure();drawRecommend();buildMeas();renderCalib();lazyFilm();for(const a of Object.keys(M.alloys))$("plan-alloy").append(el("option",{value:a,text:a}));
   $("plan-go").addEventListener("click",planMelt);$("meas-go").addEventListener("click",measUpdate);$("meas-reset").addEventListener("click",()=>{ENS=null;$("meas-out").textContent="";$("meas-msg").textContent="";compute()});
@@ -793,7 +895,7 @@ function build() {
       root.add(arcMesh(along(0), foot, 0.22, r1 * 0.38, Math.min(1, tt(Tjet) + 0.25), tt(Tcol), Math.min(1, op + 0.35)));
       const fp = new THREE.Mesh(new THREE.CircleGeometry(2.2 * sq * Math.sqrt(w), 48), new THREE.MeshBasicMaterial({ map: footprintTexture(), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, opacity: 0.55 + 0.45 * w }));
       fp.position.copy(foot).add(new THREE.Vector3(0, 0, 0.06)); root.add(fp);
-      labels.push({ p: along(0).lerp(foot, 0.45), text: `${S.fmt(c)} A`, arc: true }); }
+    }
     labels.push({ p: along(cone + 19), text: `E${k + 1}` }); });
   glow.position.set(0, 0, Hb + gap * 0.5); glow.intensity = 25 * Math.sqrt(I.reduce((a, b) => a + b, 0) / 460);
   syncLabels(); dirty = true; }

@@ -215,3 +215,23 @@ def test_page_scripts_parse():
     js = r"""const h=require("fs").readFileSync(process.argv[1],"utf8"),re=/<script(?![^>]*src)(?![^>]*importmap)(?![^>]*type="module")[^>]*>([\s\S]*?)<\/script>/g;
 let m,n=0;while((m=re.exec(h))){new Function(m[1]);n++}console.log(n)"""
     assert int(subprocess.run(["node", "-e", js, str(W.HERE / "web.html")], capture_output=True, text=True, check=True).stdout) >= 2
+
+
+def test_page_structure():
+    """The page opens on one question with three inputs and four answers; everything else sits in six named tabs,
+    the unknown inputs in the assumptions sheet. Every output the model returns is either an answer or a card."""
+    import re
+    h = (W.HERE / "web.html").read_text()
+    assert "What happens when you melt this button?" in h
+    for i in ("p-volume", "cur-eq", "cur-each", "p-time", "alloy", "answers", "stage", "sheet", "unknowns", "nchg", "resetas", "diag"):
+        assert f'id="{i}"' in h, i
+    tabs = re.findall(r'role="tab" id="t-(\w+)"', h)
+    assert tabs == ["explore", "arcs", "melt", "measure", "model", "plan"]
+    for t in tabs:
+        assert f'id="tab-{t}" role="tabpanel"' in h
+    hero = h[h.index('<div id="hero">'):h.index('<aside id="sheet"')]
+    assert 'id="unknowns"' not in hero and 'class="cards"' not in hero  # no unknown inputs or result cards above the fold
+    ans = re.search(r'ANS=\[([^\]]*)\]', h).group(1)
+    assert [a.strip('"') for a in ans.split(",")] == ["melt", "t_full", "T_spot", "flips"]
+    groups = set(re.findall(r'"([A-Z][^"]+)"', re.search(r'const GROUPS=(\[.*?\]\]\]);', h).group(1)))
+    assert {o[7] for o in W.OUTPUTS.values()} <= groups  # every output group has a home in a tab
