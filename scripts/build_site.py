@@ -324,7 +324,7 @@ def build(heavy=True):
                 shutil.copy(media / f, SITE / "media" / f)
     if heavy or not (DATA / "meta.json").exists():
         (DATA / "meta.json").write_text(json.dumps(dict(site_meta(), build=build_id), separators=(",", ":")))
-        (DATA / "reference.json").write_text(json.dumps(reference_cases(), separators=(",", ":")))
+        (DATA / "reference.json").write_text(json.dumps(reference_cases(), separators=(",", ":"), allow_nan=False))  # browsers reject Infinity
     else:  # labels, ranges and formulas follow alloybot/web.py; the tables and reference cases need the full build
         old = json.loads((DATA / "meta.json").read_text())
         changed = subprocess.run(["git", "diff", "--quiet", str(old.get("data_commit")), "HEAD", "--", *MODEL_FILES], cwd=ROOT).returncode

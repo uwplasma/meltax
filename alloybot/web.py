@@ -227,7 +227,8 @@ def reduced(s, u):
     p_c = T.pinch_pressure_exponential(Imax, u["j_max"])
     F4, F1 = thrusts(Itot, Imax, nact, r_f, u["j_max"])
     d["t_full_raw"], d["t_full"] = d["t_full"], d["t_full_or_ton"]
-    d["t_mix"] = d["t_mix"] if math.isfinite(d["t_mix"]) else 0.0  # no arc, no stirring  # design.summarize: inf when the button never melts through
+    d["t_mix"] = d["t_mix"] if math.isfinite(d["t_mix"]) else 0.0  # no arc, no stirring
+    d["flips"] = min(d["flips"], 1e4) if math.isfinite(d["flips"]) else 1e4  # no mixing at all: shown as at least 10 000 melts  # design.summarize: inf when the button never melts through
     d["al_clamped"], d["boiling"] = bool(d["loss_capped"]), bool(d["boils"])
     if Itot < 1e-9:  # no arc
         return dict(d, E_col=0.0, a_col=0.0, p_pinch=0.0, u_jet=0.0, F_four=0.0, F_one=0.0, u_L=0.0, u_L_one=0.0, arc_period=0.0, boils=bool(d["boils"]))
