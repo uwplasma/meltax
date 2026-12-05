@@ -1067,14 +1067,17 @@ def two_state_report():
            "the source column (results/arc/earlier/: the pre-fix arc model). Both pre-fix: rerun with `run_pool.py furnace two_map_<v>drop`",
            "once corrected maps are in results/arc/ (latest_map picks them up). Steady: time after which the melt fraction stays within",
            "0.01 of its final value. Al: integral over the melt of the 1 mm argon-film Al flux (Ti-6Al-4V activities).", "",
-           "| case | source | melt fraction | steady after (s) | skull (mm) centre / 0.5R / rim | T surface max (K) | area > 2650 K end / mean (%) | Al lost per melt (mg) | Al lost (wt.%) |",
-           "|---|---|---|---|---|---|---|---|---|"]
-    for f in sorted(OUT.glob("furnace_two_*_n*.json")):
+           "| case | source | melt fraction | steady after (s) | skull (mm) centre / 0.5R / rim | T surface max (K) | area > 2650 K end / mean (%) | Al lost per melt (mg) | Al lost (wt.%) | melt fraction at 5 / 10 / 30 / 60 / 120 s |",
+           "|---|---|---|---|---|---|---|---|---|---|"]
+    files = sorted(OUT.glob("furnace_two_*_n*.json")) + sorted(OUT.glob("furnace_foot2.5_gauss_3.4drop_n*.json"))  # the 3.4 cm3 two-state case, 60 s
+    for f in files:
         d = json.loads(f.read_text())
+        th, mh = np.array([h[0] for h in d["melt_history"]]), np.array([h[1] for h in d["melt_history"]])
+        mt = " / ".join(f"{np.interp(t, th, mh):.2f}" if t <= th[-1] + 1e-6 else "-" for t in (5, 10, 30, 60, 120))
         sk, mass = d["skull_mm"], M.V["rho"] * np.pi * d["R"] ** 2 * d["H"]
         out.append(f"| {d['case'][8:]} | {Path(d['source']).stem if d['source'].endswith('npz') else 'gauss'}{' (pre-fix)' if 'earlier' in d['source'] or not d['source'].endswith('npz') else ''} | "
                    f"{d['melt_history'][-1][1]:.3f} | {d['t_steady_s']:.0f} | {sk['0-0.2R']:.2f} / {sk['0.4-0.6R']:.2f} / {sk['0.8-1R']:.2f} | {d['profile']['T_surface_max']:.0f} | "
-                   f"{100 * d['hot_fraction']['end']:.1f} / {100 * d['hot_fraction']['mean_last_half']:.1f} | {d['al_loss_mg']:.2f} | {d['al_loss_mg'] * 1e-6 / mass * 100:.4f} |")
+                   f"{100 * d['hot_fraction']['end']:.1f} / {100 * d['hot_fraction']['mean_last_half']:.1f} | {d['al_loss_mg']:.2f} | {d['al_loss_mg'] * 1e-6 / mass * 100:.4f} | {mt} |")
     (OUT / "two_state.md").write_text("\n".join(out) + "\n")
     print("\n".join(out))
 
@@ -1086,8 +1089,8 @@ def foot_report(bound_wt=0.7):
            "Gaussian spots (pre-fix heat source), 32 cells across, top cell 29 um. Al: 1 mm argon film at the end state; 'per melt' = that",
            f"rate x 120 s as wt.% of the button; 'time to bound' = arc-on time to lose {bound_wt} wt.% (0.1 measured drop + 0.6 EDX uncertainty)",
            "at that rate. The Ti-6Al-4V history is not published (alloybot_checks.md).", "",
-           "| case | t (s) | melt fraction | T surface max (K) | area > 2650 K (%) | u surface (m/s) | Al (mg/s) | Al per 2-min melt (wt.%) | time to bound (s) | shares L / M / B (%) |",
-           "|---|---|---|---|---|---|---|---|---|---|"]
+           "| case | t (s) | melt fraction | T surface max (K) | area > 2650 K (%) | u surface (m/s) | Al (mg/s) | Al per 2-min melt (wt.%) | time to bound (s) | shares L / M / B (%) | heat source | wall (h) |",
+           "|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for f in sorted(OUT.glob("furnace_foot*_n*.json")):
         d = json.loads(f.read_text())
         mass = M.V["rho"] * np.pi * d["R"] ** 2 * d["H"]
@@ -1095,7 +1098,8 @@ def foot_report(bound_wt=0.7):
         w = d["work_rate_W"]; tot = sum(abs(x) for x in w.values()) or 1.0
         out.append(f"| {d['case'][8:]} | {d['melt_history'][-1][0]:.0f} | {d['melt_history'][-1][1]:.3f} | {d['profile']['T_surface_max']:.0f} | {100 * d['hot_fraction']['end']:.1f} | {d['profile']['u_surface']:.3f} | "
                    f"{rate * 1e6:.3g} | {rate * 120 / mass * 100:.3g} | {bound_wt / 100 * mass / max(rate, 1e-30):.0f} | "
-                   + " / ".join("%.0f" % (100 * abs(w[k]) / tot) for k in ("lorentz", "marangoni", "buoyancy")) + " |")
+                   + " / ".join("%.0f" % (100 * abs(w[k]) / tot) for k in ("lorentz", "marangoni", "buoyancy"))
+                   + f" | {'gauss (pre-fix)' if not d['source'].endswith('npz') else Path(d['source']).stem} | {d['wall_s'] / 3600:.1f} |")
     (OUT / "foot_ring.md").write_text("\n".join(out) + "\n")
     print("\n".join(out))
 
