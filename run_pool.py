@@ -1100,6 +1100,23 @@ def foot_report(bound_wt=0.7):
     print("\n".join(out))
 
 
+def remelt_report():
+    """results/pool/remelt.md from remelt_*.json: standard deviation of the composition over the button and over the liquid
+    after each melt of a flip-and-remelt sequence."""
+    out = ["# Flip-and-remelt sequences (remelt_*.json)", "",
+           "Binary A-B button, B-rich layer in the bottom third; four Gaussian arcs, two-state contact; after each melt the arcs are",
+           "off for t_off s, the button is flipped (fields mirrored in z) and remelted. sd: volume-weighted standard deviation of",
+           "the B mass fraction; 'hot' at the end of the melt, 'solid' after cooling.", "",
+           "| case | alloy | n | melt | melt fraction | sd liquid | sd whole (hot) | sd whole (solid) | sd initial |", "|---|---|---|---|---|---|---|---|---|"]
+    for f in sorted(OUT.glob("remelt_*_n*.json")):
+        d = json.loads(f.read_text())
+        for m in d["melts"]:
+            out.append(f"| {d['case']} | {'-'.join(d['alloy'])} | {d['n']} | {m['melt']} | {m['melt_fraction']:.3f} | {m['c_sd_liquid']:.4f} | {m['c_sd_hot']:.4f} | "
+                       f"{m['c_sd_solid']:.4f} | {d['c_sd_initial']:.4f} |")
+    (OUT / "remelt.md").write_text("\n".join(out) + "\n")
+    print("\n".join(out))
+
+
 if __name__ == "__main__":
     OUT.mkdir(parents=True, exist_ok=True)
     cmd = sys.argv[1]
@@ -1147,4 +1164,4 @@ if __name__ == "__main__":
         print("\n".join(scaling()))
     else:
         {"balance": balance, "verify": verify, "balance_drop": balance_drop, "scaling_report": scaling_report, "balance_verdict": balance_verdict, "property_spread": property_spread, "furnace_report": furnace_report, "validation_report": validation_report, "alloybot_checks": alloybot_checks, "composition_verify": composition_verify,
-         "surface_report": surface_report, "two_state_report": two_state_report, "foot_report": foot_report}[cmd]()
+         "surface_report": surface_report, "two_state_report": two_state_report, "foot_report": foot_report, "remelt_report": remelt_report}[cmd]()
