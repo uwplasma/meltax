@@ -95,7 +95,7 @@ class Arc:
     r_init: float = 1.0e-3  # m, radius of the initial hot channel
     cfl: float = 0.4
     local_time: bool = True  # temperature marches with each cell's own stable step (False: capped by the flow step)
-    upwind: int = 2  # order of the convective fluxes (1: first-order upwind, for numerical-diffusion checks)
+    upwind: int = 2  # convective fluxes: 2 van Leer, 3 minmod (second order), 1 first-order upwind (numerical-diffusion checks)
     dT_max: float = 200.0  # K, largest temperature change per pseudo-time step
     em_every: int = 25  # flow steps between updates of the potential and the magnetic field
     rtol: float = 1e-6  # of the pressure and potential solves
@@ -174,12 +174,15 @@ def _diffusion(q, k, w, z_wall, gas=None, potential=None):
 
 
 def _upwind(q, flux, w, ax, lo=None, hi=None, order=2):
-    """Second-order (van Leer limited) upwind value of q on the n + 1 faces of axis ax; order=1: first-order upwind."""
+    """Second-order (van Leer limited) upwind value of q on the n + 1 faces of axis ax; order=1: first-order upwind;
+    order=3: second order with the minmod limiter."""
     qp, wp, n = _pad(q, ax, lo, hi, 2), _wpad(w[ax], ax, 2), q.shape[ax]
     grad = jnp.diff(qp, axis=ax) / (0.5 * (_cut(wp, ax, 0, -1) + _cut(wp, ax, 1, 0)))
     gm, g0, gp = (_cut(grad, ax, i, i + n + 1) for i in range(3))
 
-    def slope(a, b):
+    def slope(a, b):  # order 3: the minmod limiter (Roe 1986; Sweby, SIAM J. Numer. Anal. 21, 995, 1984), more diffusive
+        if order == 3:
+            return jnp.where(a * b > 0, jnp.sign(a) * jnp.minimum(jnp.abs(a), jnp.abs(b)), 0.0)
         return jnp.where(a * b > 0, 2 * a * b / jnp.where(a * b > 0, a + b, 1.0), 0.0) * (order > 1)
     left = _cut(qp, ax, 1, n + 2) + 0.5 * _cut(wp, ax, 1, n + 2) * slope(gm, g0)
     right = _cut(qp, ax, 2, n + 3) - 0.5 * _cut(wp, ax, 2, n + 3) * slope(gp, g0)
@@ -337,9 +340,17 @@ def setup(cfg: Arc):
         q = tip - axis[None, :] / axis[2] * (tip[2] - z[iz])[:, None]
         lines.append(np.ravel_multi_index((np.abs(x[None] - q[:, :1]).argmin(1), np.abs(y[None] - q[:, 1:2]).argmin(1), iz), n))
     lines = np.array([np.pad(v, (0, max(map(len, lines)) - len(v)), mode="edge") for v in lines])
+    # momentum-flux planes at 1/4, 1/2 and 3/4 of the lowest tip height; per electrode the cells of the plane nearest in
+    # azimuth to its tip (all cells for a tip on the z axis), to follow each jet wherever it leaves the rod axis
+    planes = [int(np.argmin(np.abs(z - f * min(t[2] for t in cfg.tips)))) for f in (0.25, 0.5, 0.75)]
+    az = np.arctan2(pts[..., 0, 1], pts[..., 0, 0])
+    gap = lambda t: np.abs(np.angle(np.exp(1j * (az - np.arctan2(t[1], t[0])))))
+    near = np.argmin([gap(t) if np.hypot(t[0], t[1]) > 0 else np.zeros_like(az) for t in cfg.tips], axis=0)
+    sectors = np.array([near == k for k in range(len(cfg.tips))], float)
     return dict(path=jnp.asarray(path), anode_T=jnp.asarray(anode), axis_cells=jnp.asarray(lines), sink_peak=int(np.argmax(np.abs(sink))), held=jnp.asarray(held, jnp.float64), off_axis=jnp.asarray(off_axis),
         dead=jnp.asarray(above & ~solid, jnp.float64),
         j_rod=jnp.asarray(np.moveaxis(j_rod, -1, 0)), boundary=_boundary_kernel(cfg, x, y, z),
+        planes=planes, sectors=jnp.asarray(sectors), area=jnp.asarray(np.outer(w[0], w[1])),
         x=x, y=y, z=z, gasmask=jnp.asarray(~solid, jnp.float64), sink=jnp.asarray(sink),
         b_ext=jnp.asarray(np.moveaxis(b_ext + np.asarray(cfg.b_uniform), -1, 0)),
         T0=jnp.asarray(t0), gas=load(cfg.gas),
@@ -534,6 +545,12 @@ def step(cfg: Arc, geo, s: State, em):
                src_joule=jnp.max(g * dt_T * jnp.maximum(stiff, 0.0)))
     for k, cells in enumerate(geo["axis_cells"]):  # per electrode: axis voltage and pressure under the tip, largest downward speed on its axis
         mon.update({f"volts_{k}": -em["phi"].ravel()[cells[0]], f"p_tip_{k}": p.ravel()[cells[0]], f"jet_{k}": jnp.max(-u[2].ravel()[cells])})
+    for f, iz in zip((25, 50, 75), geo["planes"]):  # downward axial momentum flux int rho w^2 (w < 0) dA, N
+        wz = u[2][:, :, iz]
+        mon[f"thrust_{f}"] = jnp.sum(pr1["rho"][:, :, iz] * wz**2 * (wz < 0) * geo["area"])
+    iz = geo["planes"][1]
+    for k, sec in enumerate(geo["sectors"]):  # largest downward speed at mid-height in each electrode's sector
+        mon[f"jet_sector_{k}"] = jnp.max(-u[2][:, :, iz] * sec)
     return State(T, u, F, p, em["phi"]), mon
 
 

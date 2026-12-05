@@ -74,6 +74,31 @@ def test_field_of_a_uniform_current_column_matches_ampere():
     assert np.max(np.abs(b_theta[outside] / (MU0 * current / (2 * np.pi * r[outside])) - 1)) < 0.05
 
 
+def test_projection_balances_a_bennett_pinch_in_a_hot_column():
+    # A static column with J_z = j0 exp(-r^2 / a^2), hot inside (density ratio ~40): the pressure the projection builds
+    # from rest must be the Bennett pinch p(0) - p_inf = ln(2) mu0 j0^2 a^2 / 4 (closed form of int J_z B_theta dr) and
+    # the cell velocities must stay a small fraction of the unbalanced acceleration dt f / rho.
+    from alloybot.arc import State, step
+    xy = graded(-0.012, 0.012, 1.0e-4, -3e-3, 3e-3, 5e-4)
+    cfg = Arc(edges=(xy, xy, uniform((1, 1, 48), (1, 1, 0.024))[2]), tips=((0.0, 0.0, 1.0),), currents=(0.0,), t_anode=1000.0, gravity=0.0)
+    geo, n = setup(cfg), cfg.shape
+    X, Y = np.meshgrid(geo["x"], geo["y"], indexing="ij")
+    r2, a, j0 = X**2 + Y**2, 1e-3, 6e7
+    b_over_r = MU0 * j0 * a**2 * (1 - np.exp(-r2 / a**2)) / (2 * np.maximum(r2, 1e-30))  # B_theta / r
+    f = -j0 * np.exp(-r2 / a**2) * b_over_r  # J x B = -J_z B_theta r_hat, divided by r
+    force = jnp.stack([jnp.asarray(f * X)[..., None] * jnp.ones(n), jnp.asarray(f * Y)[..., None] * jnp.ones(n), jnp.zeros(n)])
+    T = jnp.asarray(1000.0 + 14000.0 * np.exp(-r2 / (1.5 * a) ** 2))[..., None] * jnp.ones(n)
+    zeros = jnp.zeros(n)
+    em = dict(force=force, J=jnp.zeros((3,) + n), Jf=tuple(jnp.zeros(n[:k] + (n[k] + 1,) + n[k + 1:]) for k in range(3)), joule=zeros,
+              sigma=jnp.ones(n), phi=zeros, pcg=0, volts_axis=0.0, volts=0.0)
+    s, mon = step(cfg, geo, State(T, jnp.zeros((3,) + n), em["Jf"], zeros, zeros), em)
+    k = 2  # near the anode, far from the open top
+    p_axis = float(s.p[np.argmin(np.abs(geo["x"])), np.argmin(np.abs(geo["y"])), k])
+    assert p_axis == pytest.approx(np.log(2) * MU0 * j0**2 * a**2 / 4, rel=0.02)
+    unbalanced = float(mon["dt"]) * np.max(np.abs(np.asarray(force[:, :, :, k]) / np.asarray(load()(T[:, :, k])["rho"])))
+    assert float(jnp.max(jnp.abs(s.u[:, :, :, : n[2] // 2]))) < 0.02 * unbalanced
+
+
 @pytest.mark.parametrize("fine", [1.25e-4, 0.9e-4])
 def test_field_of_the_tip_plane_arc_is_the_enclosed_current_field_and_its_pinch_the_closed_form(fine):
     # One vertical 200 A arc, uniformly hot gas, Hsu's tip-plane current: B_phi = mu0 I_enc / (2 pi r) at mid-gap, and

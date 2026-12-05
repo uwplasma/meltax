@@ -150,6 +150,58 @@ def thrust_table(w):
     w(f"\nOne 460 A arc: {flux} mN at 25/50/75 %.")
 
 
+def period(t, v):
+    """Period from the first maximum of the autocorrelation after its first zero (uniform resampling of the record), its
+    half-width uncertainty (the lag spacing and the parabola through the peak), and the peak height (1: strictly periodic)."""
+    tt = np.linspace(t[0], t[-1], len(t))
+    x = np.interp(tt, t, v)
+    x = x - x.mean()
+    ac = np.correlate(x, x, "full")[len(x) - 1:] / np.maximum(np.arange(len(x), 0, -1), 1)
+    ac = ac / ac[0]
+    zero = np.argmax(ac < 0) if np.any(ac < 0) else len(ac)
+    half = ac[zero: len(ac) // 2]
+    if len(half) < 3:
+        return float("nan"), float("nan"), float("nan")
+    i = zero + int(np.argmax(half))
+    dt = tt[1] - tt[0]
+    a, b, c = ac[i - 1], ac[i], ac[min(i + 1, len(ac) - 1)]
+    shift = 0.5 * (a - c) / (a - 2 * b + c) if a - 2 * b + c != 0 else 0.0
+    return float((i + shift) * dt), float(dt), float(b)
+
+
+def cycle_table(stems, w, one="single460_200um_local_time0_min_time0.045"):
+    """Time-accurate records with the momentum-flux monitors: period per electrode from the voltage autocorrelation, the
+    voltage swing, the time-mean sector jet speeds and the time-mean downward momentum flux against one arc of the total current."""
+    w("\n## Cycle statistics and split-arc thrust (time means over the second half of each record)\n")
+    w("Period: first autocorrelation maximum of each electrode voltage (± lag spacing; r = autocorrelation at that lag; "
+      "r near 1 means a regular cycle). Thrust ratio: time-mean downward momentum flux int rho w^2 dA (w < 0) through the "
+      "plane at 25/50/75 % of the tip height, divided by that of one arc of the total current; bound (1/N) cos(tilt) = 0.20.\n")
+    w("| run | updates | record (ms) | cycles | period per electrode (ms) | r | V rms per electrode (V) | sector jet speed, mid-height (m/s) | thrust ratio 25/50/75 % |")
+    w("|---|---|---|---|---|---|---|---|---|")
+    ref = RES / f"{one}.json"
+    m1 = json.loads(ref.read_text())["scalars"]["statistics"]["monitors"] if ref.exists() else None
+    for stem in stems:
+        f = RES / f"{stem}.json"
+        if not f.exists():
+            continue
+        j = json.loads(f.read_text())
+        s, h = j["scalars"], j["history"]
+        if "thrust_50" not in h[0] or "statistics" not in s:
+            continue
+        cfg, mon = s["config"], s["statistics"]["monitors"]
+        n, win = len(cfg["currents"]), slice(len(h) // 2, len(h))
+        t = np.cumsum([r["dt"] for r in h])[win] * 10 * cfg["em_every"]
+        per = [period(t, np.array([r[f"volts_{k}"] for r in h[win]])) for k in range(n)]
+        span = t[-1] - t[0]
+        mean_p = np.nanmean([p[0] for p in per])
+        vr = " / ".join("%.2f" % mon["volts_%d" % k]["rms"] for k in range(n))
+        js = " / ".join("%.0f" % mon["jet_sector_%d" % k]["mean"] for k in range(n))
+        ratio = " / ".join("%.2f" % (mon["thrust_%d" % x]["mean"] / m1["thrust_%d" % x]["mean"]) for x in (25, 50, 75)) if m1 else "-"
+        w(f"| {stem} | {len(h) * 10} | {1e3 * span:.1f} | {span / mean_p:.1f} | {' / '.join(f'{1e3 * p[0]:.2f} ± {1e3 * p[1]:.2f}' for p in per)} | "
+          f"{' / '.join(f'{p[2]:.2f}' for p in per)} | {vr} | "
+          f"{js} | {ratio} |")
+
+
 if __name__ == "__main__":
     out = []
     w = out.append
@@ -158,6 +210,7 @@ if __name__ == "__main__":
     table([s for s in stems if s.startswith("alloybot")], "Furnace cases (time-accurate)", w)
     grid_table(w, Path(os.environ.get("ARC_STAB", RES / "stab")))
     thrust_table(w)
+    cycle_table(stems + ["single460_200um_local_time0_min_time0.045"], w)
     text = "\n".join(out) + "\n"
     (RES / "furnace.md").write_text(text)
     print(text)

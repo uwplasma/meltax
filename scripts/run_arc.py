@@ -86,6 +86,7 @@ CASES = {
     "single460": lambda **k: single(460.0, **{"gap": 5e-3, **k}), "single140": lambda **k: single(140.0, **{"gap": 5e-3, **k}),
     "pair": lambda **k: pair(**k), "pair4": lambda **k: pair(4e-3, **k), "pair6": lambda **k: pair(6e-3, **k), "pair9": lambda **k: pair(9e-3, **k),
     "alloybot_4x115": lambda **k: alloybot((115.0,) * 4, **k),
+    "alloybot_4x80": lambda **k: alloybot((80.0,) * 4, **k), "alloybot_4x150": lambda **k: alloybot((150.0,) * 4, **k),
     "alloybot_stir": lambda **k: alloybot((20.0, 50.0, 40.0, 30.0), **k),  # 50 A top left, then 20, 30, 40 clockwise, seen from above
     "alloybot_3x115": lambda **k: alloybot((115.0, 115.0, 115.0, 0.0), **k),  # one electrode without current
 }
@@ -98,6 +99,7 @@ if __name__ == "__main__":
     start = extra.pop("start", None)  # full-field file of an earlier run to start from
     tag = "".join(f"_{v.replace('argon_lte_1atm_', '')}" if k in ("cathode", "gas") else f"_{k}{Path(v).stem}" if isinstance(v, str)
                   else f"_{k}{v:g}" for k, v in extra.items())
+    min_time = extra.pop("min_time", 4e-3)  # s of (pseudo-)time before the stop test applies; longer records for statistics
     cfg = CASES[case](fine=um * 1e-6, **extra)
     out = Path("results/arc")
     out.mkdir(parents=True, exist_ok=True)
@@ -105,7 +107,7 @@ if __name__ == "__main__":
     t0 = time.perf_counter()
     # With a thermionic cathode one cell at the emission limit keeps switching, so only the drift of the monitors is tested.
     # time-accurate runs sample every 10 field updates (about 0.1 ms), so the 1.5-3 ms furnace cycle is resolved
-    rule = dict(tol=np.inf if cfg.cathode == "thermionic" else 1e6, drift=5.0, min_time=4e-3, chunk=50 if cfg.local_time else 10)
+    rule = dict(tol=np.inf if cfg.cathode == "thermionic" else 1e6, drift=5.0, min_time=min_time, chunk=50 if cfg.local_time else 10)
     commit = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
     dirty = bool(subprocess.run(["git", "status", "--porcelain", "alloybot"], capture_output=True, text=True).stdout.strip())
     meta = dict(case=case, cells=cfg.shape, fine_spacing_um=um, commit=commit + "+modified" * dirty, device=str(jax.devices()[0]),
