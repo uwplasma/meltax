@@ -75,7 +75,7 @@ input[type=number]{min-height:32px}
 .ans .big{font-size:var(--fs-num);font-weight:680;line-height:1.1;letter-spacing:-.02em;display:flex;align-items:baseline;gap:6px;flex-wrap:wrap}
 .ans .big i{font-size:var(--fs-m);font-style:normal;font-weight:500;color:var(--mute)}.ans .big small{font-size:var(--fs-m);font-weight:500;color:var(--ink);letter-spacing:0}
 .ans .mean{font-size:var(--fs-s);line-height:1.4}.ans .rng{font-size:var(--fs-s);color:var(--mute)}
-.ans.yes .big .v{color:var(--good)}.ans.no .big .v{color:var(--bad)}.ans.na .big .v{font-size:var(--fs-l);color:var(--mute)}
+.ans.short .mean{color:var(--warn);font-weight:600}.ans.yes .big .v{color:var(--good)}.ans.no .big .v{color:var(--bad)}.ans.na .big .v{font-size:var(--fs-l);color:var(--mute)}
 details.more summary{cursor:pointer;font-size:var(--fs-s);color:var(--accent);list-style:none;display:inline-flex;align-items:center;min-height:28px}details.more summary::-webkit-details-marker{display:none}
 details.more summary::after{content:"";width:6px;height:6px;margin-left:6px;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:rotate(45deg) translateY(-2px);transition:transform var(--ease)}details.more[open] summary::after{transform:rotate(-135deg) translateY(-1px)}
 details.more .body{font-size:var(--fs-s);color:var(--mute);display:flex;flex-direction:column;gap:6px;padding-top:4px}details.more .tex{color:var(--ink);overflow-x:auto}
@@ -90,7 +90,7 @@ details.more .body{font-size:var(--fs-s);color:var(--mute);display:flex;flex-dir
 #scalewrap{display:inline-flex;align-items:center;gap:6px}#scalebar{height:6px;border:1.5px solid var(--mute);border-top:0;width:40px}
 #tour,#headline{display:none}
 /* hint and assumptions sheet */
-.hint{display:flex;align-items:center;gap:var(--s2);padding:var(--s2) var(--s3);border-radius:var(--r);background:var(--accent-soft);font-size:var(--fs-s)}.hint p{margin:0;flex:1}.hint[hidden]{display:none}
+.hint{position:fixed;left:var(--s5);bottom:var(--s5);z-index:45;max-width:300px;box-shadow:0 8px 28px rgba(0,0,0,.18);border:1px solid var(--line);display:flex;align-items:center;gap:var(--s2);padding:var(--s2) var(--s3);border-radius:var(--r);background:var(--accent-soft);font-size:var(--fs-s)}.hint p{margin:0;flex:1}.hint[hidden]{display:none}
 #sheet{position:fixed;z-index:60;top:0;right:0;bottom:0;width:min(440px,100vw);background:var(--panel);border-left:1px solid var(--line);box-shadow:-12px 0 40px rgba(0,0,0,.18);display:flex;flex-direction:column;transform:translateX(100%);visibility:hidden;transition:transform 200ms ease-out,visibility 0s 200ms}
 #sheet.open{transform:none;visibility:visible;transition:transform 200ms ease-out}
 #sheet header{display:flex;align-items:center;gap:var(--s2);padding:var(--s3) var(--s4);border-bottom:1px solid var(--line)}#sheet header h2{flex:1}
@@ -166,7 +166,7 @@ body.present #headline{display:grid;grid-template-columns:repeat(2,minmax(0,1fr)
 <div id="hero">
   <div id="ask"><h1>What happens when you melt this button?</h1><p>AlloyBot melts an alloy button on a water-cooled copper hearth with four tungsten arcs in argon. Set the button, the current and the arc time.</p></div>
   <form class="card" id="panel" aria-label="Melt settings" onsubmit="return false">
-    <div class="hint" id="hint" role="note" hidden><p>Move these three inputs; the four answers follow at once.</p><button type="button" id="hintx">Got it</button></div>
+    <div class="hint" id="hint" role="note" hidden><p>Move the three inputs on the left (button size, current, arc time); the four answers on the right follow at once.</p><button type="button" id="hintx">Got it</button></div>
     <div class="field"><label for="alloy">Alloy</label><select id="alloy"></select></div>
     <div id="p-volume"></div>
     <div><div class="curhead"><span class="flabel" style="margin:0">Current</span><div class="seg" role="group" aria-label="Current setting"><button type="button" id="cm-eq" aria-pressed="true">All equal</button><button type="button" id="cm-each" aria-pressed="false">Set each</button></div></div>
@@ -407,16 +407,21 @@ function buildCards(){
       c.innerHTML=`<div class="lab">${esc(o.label)}</div><div class="big"><span class="v"></span><i>${esc(UNIT(o.unit))}</i></div><div class="rng"></div><div class="qual">${esc(o.note||"")}</div><div class="delta" hidden></div>${detailsHTML(o)}`;
       wireTex(c,o);CARDS[k]=c;box.append(c)}}
   for(const k of ANS){const o=M.outputs[k],c=el("article",{class:"card ans","aria-label":QUESTION[k]});
-    c.innerHTML=`<div class="q">${QUESTION[k]}</div><div class="big"><span class="v"></span><i></i><small></small></div><div class="mean"></div><div class="rng"></div><div class="delta" hidden></div>${detailsHTML(o)}`;
+    c.innerHTML=`<div class="q">${QUESTION[k]}</div><div class="big"><span class="v"></span><i></i><small></small></div><div class="mean"></div><div class="rng"></div><div class="delta" hidden></div>${detailsHTML(o)}`;if(k==="melt")c.querySelector(".body").prepend(el("p",{class:"thr",style:"margin:0"}));
     wireTex(c,o);ANSEL[k]=c;$("answers").append(c)}}
 const TIP={skull:'<span class="term" tabindex="0" data-tip="The layer of the button that stays solid on the cold copper hearth.">skull</span>',spot:'<span class="term" tabindex="0" data-tip="The hottest point of the melt surface, under the arc feet. Evaporation is set by it.">hot spot</span>'};
 function renderAnswers(){const st=R.state,F=100*(M.dsn?.FULL??0.965),O=R.outputs,set=(k,cls,v,u,sub,mean,rng)=>{const c=ANSEL[k];c.className="card ans "+cls;c.querySelector(".v").textContent=v;c.querySelector(".big i").textContent=u;c.querySelector(".big small").textContent=sub;c.querySelector(".mean").innerHTML=mean;c.querySelector(".rng").textContent=rng};
   const rg=(k,u)=>{const r=O[k];return r.hi>r.lo?`range ${DISP(k,r.lo,1)}–${DISP(k,r.hi,1)} ${u}`:"no spread from the unknown inputs"},m=O.melt;
   if(!st.arc){set("melt","na","No","","","With no current the button stays solid.","");set("t_full","na","Never","","","With no current the button stays solid.","");set("T_spot","na","No arc","","","Set a current to heat the button.","");set("flips","na","No melt","","","Nothing melts, so nothing mixes.","")}
-  else{const thr=m.value>=F-1e-9;set("melt",thr?"yes":"no",thr?"Yes":"No","",`${DISP("melt",m.value)} % molten`,thr?`Molten down to the hearth at arc-off; no ${TIP.skull} left (≥ ${fmt(F)} % counts as through).`:`A solid ${TIP.skull} of ${fmt(O.skull.value)} mm stays on the hearth at arc-off.`,rg("melt","%"));
-    const tf=undefinedState("t_full");set("t_full",tf?"na":"",tf?"Not within the cycle":DISP("t_full",O.t_full.value),tf?"":"s","",tf?`It does not melt through: raise the current, lengthen the arc or flip the button.`:`Arc time until the button is molten through (you set ${fmt(P.t_melt)} s).`,tf?"":rg("t_full","s"));
+  else{const sh=R.share,frac=`${DISP("melt",m.value)} % molten`,TH="Yes: at least 90 % of the calibrated members melt through at arc-off (melt fraction ≥ "+fmt(F)+" %); likely: 60-90 %; uncertain: 40-60 %; unlikely: below 40 %.";
+    if(sh!=null){const pc=Math.round(100*sh),[cls,word]=pc>=90?["yes","Yes"]:pc>=60?["yes","Likely"]:pc>=40?["","Uncertain"]:["no","Unlikely"];
+      set("melt",cls,word,"",frac,`${pc} % of the calibrated cases melt through to the hearth; the rest keep a ${TIP.skull}.`,rg("melt","%"))}
+    else{const thr=m.value>=F-1e-9;set("melt",thr?"yes":"no",thr?"Yes":"No","",frac,thr?`At the central inputs: no ${TIP.skull} left. The share of cases follows in a moment.`:`At the central inputs a ${fmt(O.skull.value)} mm ${TIP.skull} stays. The share of cases follows in a moment.`,rg("melt","%"))}
+    ANSEL.melt.querySelector(".thr").textContent=sh!=null?TH:"With prior ranges the answer uses the central inputs; the share of cases needs the calibrated ensemble (Assumptions, posterior).";
+    const tf=undefinedState("t_full"),tv=O.t_full.value,short=!tf&&tv>P.t_melt+1e-9;set("t_full",tf?"na":short?"short":"",tf?"Not within the cycle":DISP("t_full",tv),tf?"":"s","",tf?`It does not melt through: raise the current, lengthen the arc or flip the button.`:short?`Needs about ${DISP("t_full",tv)} s of arc; you set ${fmt(P.t_melt)} s.`:`Arc time until the button is molten through (you set ${fmt(P.t_melt)} s).`,tf?"":rg("t_full","s"));
     const tb=T.tBoil(P.pressure*1e3);set("T_spot","",DISP("T_spot",O.T_spot.value),"K","",`The ${TIP.spot} at arc-off; the melt boils at ${fmt(tb)} K. A lower bound for the assumed electrode geometry.`,rg("T_spot","K"));
-    const fl=undefinedState("flips");set("flips",fl?"na":"",fl?`${M.dsn.FLIP_CAP} or more`:DISP("flips",O.flips.value),fl?"":"melts","",`Melts, with a flip between them, until the composition is uniform. A compartment estimate${fl?"; capped":""}.`,fl?"":rg("flips","melts"))}}
+    const cap=M.dsn.FLIP_CAP,nm=v=>Math.max(1,Math.ceil(v-1e-9)),say=n=>n>=cap?`more than ${cap-1}`:n===1?"1 melt":`${n} melts`,fl=undefinedState("flips"),n=nm(O.flips.value),r=O.flips;
+    set("flips",fl?"na":"",fl?`More than ${cap-1}`:say(n).replace(/ melts?$/,""),fl?"melts":(n===1?"melt":"melts"),fl?"":n===1?"no flip needed":`${n-1} flip${n>2?"s":""} between them`,`A compartment estimate; the 3-D runs give one flip for 3.4 cm³.`,r.hi>r.lo?`range ${say(nm(r.lo))} to ${say(nm(r.hi))}`:"")}}
 function sparkInput(o){const u=x=>UNIT(x)?` (${UNIT(x)})`:"";return o.spark==="scale"?"total current (A)":o.spark in M.params?M.params[o.spark].label.toLowerCase()+u(M.params[o.spark].unit):M.unknown[o.spark].label+u(M.unknown[o.spark].unit)}
 function sweepSteps(key,n){ // thunks giving [x, nominal outputs] along one input, all through Twin.nominalOutputs
   const base={...P},tot=[1,2,3,4].reduce((a,k)=>a+P["I"+k],0);
@@ -490,13 +495,13 @@ function drawStrip(){const n=13,lo=100,hi=1e5;later(Array.from({length:n},(_,i)=
 function stripDraw(pts,lo,hi){const svg=$("strip"),X=h=>50+420*Math.log(h/lo)/Math.log(hi/lo),Tb=T.tBoil(P.pressure*1e3);
   const Tmax=Math.max(Tb*1.05,...pts.map(p=>p[2])),Tmin=1500,Y1=f=>150-130*f/100,Y2=t=>150-130*(t-Tmin)/(Tmax-Tmin),w=postRanges()[1].h_contact,acc=css("--accent"),ink=css("--ink"),mute=css("--mute"),line=css("--line");
   let h=`<rect x="50" y="20" width="420" height="130" fill="none" stroke="${line}"/>`;
-  if(w)h+=`<rect x="${X(w[0])}" y="20" width="${X(w[1])-X(w[0])}" height="130" fill="${acc}" opacity=".14"/><text x="${(X(w[0])+X(w[1]))/2}" y="16" text-anchor="middle">window</text>`;
+  if(w)h+=`<rect x="${X(w[0])}" y="20" width="${X(w[1])-X(w[0])}" height="130" fill="${acc}" opacity=".14"/><text x="${(X(w[0])+X(w[1]))/2}" y="16" text-anchor="middle" dy="-4">window</text>`;
   h+=`<line x1="50" x2="470" y1="${Y2(Tb)}" y2="${Y2(Tb)}" stroke="${css("--bad")}" stroke-dasharray="4 3"/><text x="472" y="${Y2(Tb)+4}" fill="${css("--bad")}">boils</text>`;
   h+=`<path d="M${pts.map(p=>X(p[0]).toFixed(1)+","+Y1(p[1]).toFixed(1)).join("L")}" fill="none" stroke="${acc}" stroke-width="2.5"/>`;
   h+=`<path d="M${pts.map(p=>X(p[0]).toFixed(1)+","+Y2(Math.min(Tmax,p[2])).toFixed(1)).join("L")}" fill="none" stroke="${mute}" stroke-width="1.6"/>`;
   for(const t of[100,1e3,1e4,1e5])h+=`<text x="${X(t)}" y="164" text-anchor="middle">${t>=1e3?fmt(t/1e3)+"k":t}</text>`;
   h+=`<text x="46" y="${Y1(100)+4}" text-anchor="end">100 %</text><text x="46" y="${Y1(0)+4}" text-anchor="end">0</text><text x="474" y="${Y2(Tmin)+4}">${Tmin} K</text>`;
-  h+=`<circle cx="${X(P.h_contact)}" cy="${Y1(R.outputs.melt.value)}" r="5" fill="${ink}"/><text x="${X(P.h_contact)}" y="${Y1(R.outputs.melt.value)+18}" text-anchor="middle" fill="${ink}">you</text>`;
+  h+=`<circle cx="${X(P.h_contact)}" cy="${Y1(R.outputs.melt.value)}" r="5" fill="${ink}"/><text x="${X(P.h_contact)+9}" y="${Y1(R.outputs.melt.value)+4}" text-anchor="start" fill="${ink}">you</text>`;
   h+=`<line x1="50" x2="70" y1="181" y2="181" stroke="${acc}" stroke-width="2.5"/><text x="74" y="185">melt fraction (left)</text><line x1="200" x2="220" y1="181" y2="181" stroke="${mute}" stroke-width="1.6"/><text x="224" y="185">hot spot (right)</text><text x="470" y="185" text-anchor="end">conductance (W/m²K)</text>`;
   svg.innerHTML=h;$("winsrc").textContent=M.posterior?`${fmt(w[0])}–${fmt(w[1])} W/m²K, 16-84 % of the posterior from AlloyBot’s published observations (results/design/posterior.json); the liquid contact stays at ${fmt(P.h_liquid)} W/m²K`:`the prior range ${fmt(w[0])}–${fmt(w[1])} W/m²K`;
   svg.setAttribute("aria-label",`melt fraction from ${fmt(pts[0][1])} % to ${fmt(pts.at(-1)[1])} % as the conductance rises from 100 to 100000 W/m2K`)}
@@ -738,7 +743,7 @@ function measUpdate(){const obs=MFIELDS.map(([k,,,])=>[k,parseFloat($("mv-"+k).v
       `<p>Updated posterior (median [16, 84 %]): solid contact ${q("h")} W/m²K, liquid contact ${q("h_liquid")} W/m²K, arc heat per ampere ${q("qa")}, Nusselt number ${q("nu")}. All ${N} joint members were run at the panel configuration and weighted by the published-observation posterior times your measurement, with the reduced model's error against the 3-D runs (including the 4 mm button) added to your uncertainty. Every interval on the page now comes from members drawn by these weights; Reset returns to the published-observation posterior.</p>`;
     compute()};setTimeout(tick,0)}
 function ensembleIntervals(){if(!(ENS||JOINT()))return;const g=GEN,n=96,S=samples(n);if(!S.length)return;
-  later(S.map(m=>()=>{const[p,u]=memberInputs(m);return T.reduced(T.si(T.validate(p)[0]),u)}),res=>{if(g!==GEN)return;const Wt=res.map(()=>1/n);for(const k in M.outputs){const sc=M.outputs[k].scale,xs=res.map(r=>r[k]*sc),o=R.outputs[k];
+  later(S.map(m=>()=>{const[p,u]=memberInputs(m);return T.reduced(T.si(T.validate(p)[0]),u)}),res=>{if(g!==GEN)return;const Wt=res.map(()=>1/n);R.share=res.filter(r=>r.melt>=(M.dsn?.FULL??0.965)-1e-12).length/n;for(const k in M.outputs){const sc=M.outputs[k].scale,xs=res.map(r=>r[k]*sc),o=R.outputs[k];
       if(o.nominal==null)o.nominal=o.value;const med=wq(xs,Wt,0.5);if(isFinite(med))o.value=med;o.lo=Math.min(wq(xs,Wt,0.16),o.value);o.hi=Math.max(wq(xs,Wt,0.84),o.value);o.drivers=[];o.joint=n}renderCards();drawCycle();drawOsc()})}
 function meltLog(){const L=[],q=v=>/[",\n]/.test(String(v))?`"${String(v).replace(/"/g,'""')}"`:v;
   L.push(["# AlloyBot furnace model melt log"],["# link",location.href],["# page code commit",STATUS.commit],["# model tables commit",M.data_commit],["# exported",new Date().toISOString()],
