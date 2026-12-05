@@ -244,6 +244,9 @@ ARC_CASES = {"alloybot_4x115_200um_t_anode2500": "4 × 115 A, 0.2 mm grid", "all
              "alloybot_3x115_200um": "3 × 115 A, fourth electrode off", "alloybot_stir_200um": "20 / 50 / 40 / 30 A"}
 
 
+FOOT_CASES = ("foot2.5_gauss_3.4drop", "foot4_gauss_3.4drop", "foot6_gauss_3.4drop", "foot2.5_mix3_3.4drop", "foot2.5_mix9_3.4drop")
+
+
 def results_extras():
     """Precomputed 3-D results for the gallery: time-mean anode maps and per-electrode voltages of the furnace arc runs
     (results/design/arc_maps, results/arc/perlmutter), and the melt-pool figures (results/pool)."""
@@ -262,7 +265,9 @@ def results_extras():
                         heat=sig(tot[name]["heat"] / 1e3), current=sig(tot[name]["current"]), currents=sc["config"]["currents"], spacing=sc.get("fine_spacing_um"),
                         volts=[[round(mon[f"volts_{k}"]["mean"], 1), round(mon[f"volts_{k}"]["rms"], 1)] for k in range(4)], peak_hz=round(mon["volts_0"]["peak_hz"])))
     rows = lambda md: [[c.strip() for c in l.split("|")[1:-1]] for l in md.splitlines() if l.startswith("| ") and not l.startswith(("| case", "|---"))]
-    foot = [dict(case=r[0], T=float(r[3]), al=float(r[7])) for r in rows((pl / "foot_ring.md").read_text())]
+    num = lambda x: x.replace(".", "", 1).isdigit()
+    foot = [dict(case=r[0], T=float(r[3]), al=float(r[7])) for r in rows((pl / "foot_ring.md").read_text())
+            if r[0] in FOOT_CASES and num(r[3]) and num(r[7])]
     hist = lambda f: [[round(h[0], 2), round(h[1], 4)] for h in json.loads((pl / f).read_text())["melt_history"]][:: 1]
     thin = lambda h: h[:: max(1, len(h) // 150)] + [h[-1]]
     melt = dict(v25=thin(hist("furnace_two_gauss_25drop_n32.json")), v26=thin(hist("furnace_two_gauss_2.6drop_n32.json")))
