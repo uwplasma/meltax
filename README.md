@@ -225,22 +225,26 @@ The reduced model, conditioned on the published observations, maps how melting d
 
 The figure shows melt-through fraction, peak surface temperature over boiling and Al lost per melt for four equal
 electrodes and 120 s of arc, at the posterior median of the solid-contact conductance. The published facts constrain
-the unknowns only weakly. Every parameter set melts the 3.4 cm^3 button at 4 x 115 A, so that observation constrains
-nothing. The Al retention of the Ti-6Al-4V button removes weakly stirred members, but only through an assumed melt
-history and mass. The 25 cm^3 limit is not used as a constraint; read as a one-pass full melt it would leave 7 of
-2048 members. The posterior gives a solid contact of 360 / 1600 / 7600 W/(m^2 K) (5 / 50 / 95 %), leaves the liquid
-contact at its prior, and infers Nu = 8.5-29, which no independent measurement checks
+the unknowns only weakly. The 3.4 cm^3 button melting through at 4 x 115 A (2-min melt assumed) removes 188 of 2048
+members. The Al retention of the Ti-6Al-4V button removes weakly stirred members, but only through an assumed melt
+history and mass. The 25 cm^3 limit is not used as a constraint; read as a one-pass full melt it would leave 8 of
+2048 members. The posterior (1309 effective samples) gives a solid contact of 350 / 1400 / 6500 W/(m^2 K) (5 / 50 / 95 %), leaves the liquid
+contact, the anode-heat multiplier (prior 0.6-1.4) and the flux-width multiplier (prior 0.9-1.7) at their priors, and infers Nu = 4.8 / 14 / 28, which no independent measurement checks
 ([posterior.json](results/design/posterior.json), [results/design/README.md](results/design/README.md)).
 
-- Against 18 3-D runs the reduced model has an rms error of 22 % in final melt fraction, 2300 % in skull thickness and
-  28 % in hearth power. Most of it comes from the 4 mm button, which the 3-D model melted at 4400 K under the old
-  evaporation law; without it the errors are 11 %, 19 % and 15 % ([model_error.json](results/design/model_error.json)).
-- A 3.4 cm^3 button at 4 x 115 A melts through in 6.1 s (16-84 %: 5.1-7.2 s)
+- Against 30 3-D runs the reduced model has an rms error of 26 % in final melt fraction, 2190 % in skull thickness and
+  102 % in hearth power; without the 4 mm button, which the 3-D model melted at 4400 K under the old evaporation law,
+  19 %, 74 % and 102 % ([model_error.json](results/design/model_error.json)). In the two-state-contact runs the 1-D
+  column stays on the solid contact and its hearth power is 80-90 % too low, and it melts 0.63 of a 25 cm^3 button
+  where the 3-D run melts 0.34 ([validation.md](results/design/validation.md)).
+- The anode heat per ampere is fitted to five time-accurate arc runs: q(I) = 12.75 V (I/115 A)^0.26 (gap/5 mm)^0.08,
+  rms misfit 9 % ([arc_fit.md](results/design/arc_fit.md)).
+- A 3.4 cm^3 button at 4 x 115 A melts through in 7.5 s (16-84 %: 5.4-10.2 s)
   ([predictions.md](results/design/predictions.md)).
-- The largest button that melts through in 120 s at 4 x 115 A is 8.4 cm^3 (5.1-11.7 cm^3). A one-pass melt of
-  25 cm^3 needs 284 A (211-468 A) per electrode ([optimise.md](results/design/optimise.md)).
-- The recommended setting is 4 x 105-115 A for at least 20 s, twice the time to full melt. In the model the Al loss
-  is 0-2 mg per melt from 20 to 120 s, so energy, electrode wear and throughput set the arc time, and the model does
+- The largest button that melts through in 120 s at 4 x 115 A is 9.3 cm^3 (5.6-14.2 cm^3). A one-pass melt of
+  25 cm^3 needs 223 A (167-279 A) per electrode, with the anode-heat law extrapolated above 115 A ([optimise.md](results/design/optimise.md)).
+- The recommended setting is 4 x 105-115 A for at least 20 s, twice the time to full melt. In the model the median mass loss
+  is 0.3-3 mg per melt from 20 to 120 s, so energy, electrode wear and throughput set the arc time, and the model does
   not price them.
 - Equal, unequal and three-electrode patterns at the same total current give the same mixed fraction for 10 cm^3
   (0.80-0.82); the unmelted fraction limits homogenisation per melt.
