@@ -132,7 +132,7 @@ total current, within 3-17 % of the merged-column estimate a/sqrt(a^2 + r_f^2/2)
 ([lorentz_ring_note.md](results/pool/lorentz_ring_note.md)). The hot spot of a 3.4 cm^3 button sits near the 3585 K
 boiling point (3581 K); moving the feet to 4 and 6 mm rings lowers it to 3232 and 2997 K but leaves the Al loss at
 0.15-0.21 wt.% per 2-min melt, while 3 and 9 times molecular transport bring it to 0.03 and 0.004 wt.%
-([foot_ring.md](results/pool/foot_ring.md)). One flip homogenises a 3.4 cm^3 Ti-Nb button (composition sd 0.053 to
+([foot_ring.md](results/pool/foot_ring.md)), as does doubling the heat-spot width (0.032 wt.%). One flip homogenises a 3.4 cm^3 Ti-Nb button (composition sd 0.053 to
 0.001), 10 cm^3 needs four 60 s melts ([remelt.md](results/pool/remelt.md)), and a 25 cm^3 button is 0.33 molten after
 120 s with the hearth taking 3.0 of 4.0 kW ([two_state.md](results/pool/two_state.md)).
 
@@ -159,15 +159,21 @@ button where the 3-D run melts 0.33 ([model_error.json](results/design/model_err
   far neighbouring arcs bend fails for simulated pairs ([scaling.md](results/arc/scaling.md)).
 - The four-arc flow is unsteady in the simulations; its period (1.5-2.2 ms) is not converged with grid, the 4 x 80 A
   run does not follow an inverse-current law, and the cycle disappears with first-order upwinding.
-- Melt benchmarks: spot-weld diameters within 1-36 %, depths 2-6 times too shallow in every variant run
-  ([validation.md](results/pool/validation.md)). Melt transport is molecular; its enhancement is treated as a sensitivity
-  and is not calibrated, and welds with enhanced transport were not run.
+- Melt benchmarks: spot welds on 304 steel pass (diameter and depth within 25 %, a criterion we chose) only with the
+  effective transport of the original authors, k 155 W/(m K) and mu 0.05 Pa s, about 8-9 times molecular: depth 2.44
+  and 2.98 mm against 2.4 mm at 100 A, 4.06 and 4.49 mm against 4.4 mm at 150 A. All 17 molecular variants are
+  0.69-1.92 mm deep, 47-83 % too shallow ([validation.md](results/pool/validation.md)). This supports the view that
+  molecular transport under-mixes such pools; the factor was fitted for a different alloy, so for Ti-6Al-4V the
+  enhancement remains a sensitivity.
+- The hot spot is as sensitive to the anode heat-flux width as to transport: doubling the Gaussian width at molecular
+  transport gives 2895 K, 13 % of the top above 2650 K and 0.032 wt.% Al per 2-min melt instead of 0.21
+  ([foot_ring.md](results/pool/foot_ring.md)), and the arc model's width is 25-55 % narrower than measured.
 - Assumed inputs: electrode tilt, tip height and tip circle (from photographs), 1 atm, rod size and cathode current
   density, and the melt history and mass of the Ti-6Al-4V button. Whether the computed Al loss conflicts with the
   device depends on that history.
 - Not modelled: metal vapour in the arc, the return current through the hearth, electrode layers outside LTE, surface
-  deformation, and back-coupling of the melt to the arc. Dense-piece dissolution, a doubled heat-flux width, a lower
-  arc power and a 10 cm^3 two-state button were not simulated.
+  deformation, and back-coupling of the melt to the arc. Dense-piece dissolution, a lower arc power and a 10 cm^3
+  two-state button were not simulated.
 - The reduced model's Nusselt number absorbs model discrepancy and is not independently measured; its spot
   temperature and Al loss assume four separate spots and are lower bounds for the assumed geometry.
 
