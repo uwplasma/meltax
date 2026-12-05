@@ -1,4 +1,4 @@
-"""Static public site of AlloyBot furnace model: python scripts/build_site.py [site|emulator|library-run DIR|library-pack DIR ...].
+"""Static public site of the AlloyBot furnace model: python scripts/build_site.py [site|emulator|library-run DIR|library-pack DIR ...].
 
 site          (default, light) copy alloybot/web.html to site/index.html and write site/data/{meta,status,reference}.json; privacy check
 emulator      (heavy) tabulate the reduced heat balance over a design grid into site/data/emulator.json
@@ -59,7 +59,7 @@ def site_meta(old=None):
         tables = dict(gas=old["gas"], drop=old["drop"], dsn=old["dsn"], data_commit=old.get("data_commit"), data_built=old.get("data_built"))
     return dict(params={k: dict(label=l, unit=u, default=d, hard=h, valid=v, status=st, source=src, si=f) for k, (l, u, d, h, v, st, src, f) in W.PARAMS.items()},
                 unknown={k: dict(nominal=n, lo=lo, hi=hi, label=l, unit=u, source=src) for k, (n, lo, hi, l, u, src) in W.UNKNOWN.items()},
-                outputs={k: dict(label=l, unit=u, scale=sc, provenance=pv, preliminary=pr, formula=f, tex=tex, group=gr, spark=sp)
+                outputs={k: dict(label=l, unit=u, scale=sc, provenance=pv, note=pr, formula=f, tex=tex, group=gr, spark=sp)
                          for k, (l, u, sc, pv, pr, f, tex, gr, sp) in W.OUTPUTS.items()},
                 presets=W.PRESETS, alloys=W.ALLOYS, posterior=W.posterior(), posterior_samples=posterior_samples(), model_error=model_error(),
                 const=dict(V=M.V, VAPOUR={k: list(v) for k, v in M.VAPOUR.items()}, R_GAS=M.R_GAS, SB=M.SB, MU0=M.MU0, T_BOIL=M.T_BOIL, X_Al=M.X["Al"]), **tables)
@@ -217,31 +217,62 @@ def public_markdown(text):
 
 
 def status():
-    rd = lambda f: (W.RESULTS / f).read_text() if (W.RESULTS / f).exists() else ""
+    """Build id and the detailed assumptions list shown in the "Model and accuracy" section."""
     commit = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=ROOT, capture_output=True, text=True).stdout.strip()
-    arc = re.search(r"(?s)## Status.*?\n\n(.*?)\n\n", rd("arc/README.md"))
-    pool = re.search(r"(?s)Not resolved:.*?(?=\n\n)", rd("pool/HANDOFF.md"))
-    banner = [("Arc model", "arc fields are being recomputed: " + " ".join(arc.group(1).split()) if arc else "arc fields are being recomputed."),
-              ("Melt-pool model", " ".join(pool.group(0).split()) if pool else "see the validation notes.")]
-    st = rd("STATUS.md")
-    summary = re.search(r"(?m)^summary:\s*(.+)$", st) or re.search(r"(?m)^Main open question:\s*(.+)$", st)
-    if summary:  # results/STATUS.md is the source of the banner when it exists
-        banner = [("Status " + (re.search(r"(?m)^updated:\s*(.+)$", st) or [None, ""])[1], summary.group(1).strip())]
-    docs = [dict(name=f"results/{f}", text=public_markdown(rd(f))) for f in ("STATUS.md", "design/README.md", "design/validation.md", "arc/README.md", "pool/README.md", "pool/validation.md") if rd(f)]
-    limits = ["Geometry is the main unknown. The model puts the rod axes on a ring 2.5 mm from the button centre, where the four arc feet merge into one hot region; the AlloyBot photographs show four separate arcs. The electrode positions are estimated, not published.",
-              "Hot spot and Al loss: the reduced model's spot temperature and Al loss are lower bounds for the assumed geometry (the resolved 3-D runs stay near boiling, 3502-3547 K). A conflict with the measured Al retention of the Ti-6Al-4V button is not established, because its melt history and mass are not published: the '5 cycles x 2 min at 4 x 115 A' of the AlloyBot preprint is the Ti80Al20 vapour-lid test.",
-              "The effective Nusselt number of the reduced model absorbs model discrepancy: the 3-D runs fit 3, the assumed-history facts push it to a median near 14. It is not a measured stirring rate.",
-              "Gas thrust: the split law (1/N) cos(tilt) holds where the channels are separate; its 3-D test (momentum flux at the melt, 4 x 115 A against one 460 A arc) is inconclusive: the ratio is 0.06 / 0.16 / 2.11 at 25 / 50 / 75 % of the gap, last-instant values of an oscillating run.",
-              "The time-accurate arc production runs are in (4 x 115 A: anode heat 6.5 kW, 95 % of the current and 79 % of the heat inside 9.5 mm); the design study's arc heat per ampere is fitted to them. No arc field is shown yet. The arc oscillation is provisional: period between about 1.5 and 2.2 ms across grids, not converged, frequency not established.",
-              "Arc model against measurements (results/arc/README.md): Hsu 200 A peak temperature 6 % low, voltage 16 % low, jet speed about 40 % low; Haddad-Farmer 200 A isotherms 3-4 kK low on the axis near the tip, radii 2.5 mm below the tip within 0.1-0.3 mm; Tsai-Eagar anode heat-flux width 25-55 % narrow; Lin-Eagar anode centre pressure 60-70 % low. These benchmarks are not met; the design study widens its priors on the arc heat and flux width for that reason.",
-              "Melt-pool sensitivity (3-D, Gaussian spots): hot spot 3581 / 3232 / 2997 K for arc feet on a 2.5 / 4 / 6 mm ring; 3062 / 2584 K with 3x / 9x molecular transport. A 25 cm3 button reaches melt fraction 0.33 after 2 min at 4 x 115 A and does not melt through. Flip-and-remelt: one flip homogenises 3.4 cm3; 10 cm3 needs 3-4 melts of 60 s; with 30 s melts its composition spread is still 0.043 after five.",
-              "Al loss per melt has two definitions in the pool notes: the end-state rate x 120 s (foot_ring.md, 0.21 wt.% for feet at 2.5 mm) and the integral over the simulated melt (two_state.md, 0.095 wt.% over 60 s). The site's Al numbers come from the reduced model's integral over the arc time.",
-              "The arc heat per ampere (from the arc model), the anode share of the power and the hot-spot excess are not measured on AlloyBot; with the contact conductances they set most of the uncertainty.",
-              "The 3-D library uses coarse grids (24 cells): surface speeds and mixing times are not grid-converged. The mixing time is a lower bound; homogenisation is limited by the unmelted skull. Melts to homogeneity: 3-D flip runs exist for 3.4 and 10 cm3 only; the other sizes are a compartment estimate capped at 20.",
-              "The stepping period and the rod diameter do not enter the reduced models. The liquid emissivity (0.25-0.36) is read from a figure of one study.",
-              "The reduced model's own error against the 3-D runs is shown on the cards with and without the 4 mm button; the intervals cover the unknown inputs only."]
-    return dict(banner=banner, docs=docs, limitations=limits, built=time.strftime("%Y-%m-%d"), commit=commit or "unknown",
-                )
+    limits = ["Electrode geometry is assumed. The model puts the arc feet on a ring 2.5 mm from the button centre, where they merge into one hot region; the AlloyBot photographs show four separate arcs. Tilt and tip circle are estimated from photographs; the tip height is assumed.",
+              "Hot spot and Al loss from the fast model are lower bounds for the assumed geometry; the resolved 3-D runs stay near boiling (3502-3547 K). The melt history and mass of the Ti-6Al-4V button are not published, so its measured Al retention is not used as a pass or fail test. The '5 cycles x 2 min at 4 x 115 A' of the AlloyBot preprint is the Ti80Al20 vapour-lid test.",
+              "The effective Nusselt number of the fast model absorbs model discrepancy: the 3-D runs fit 3, the published observations push its median near 14. It is not a measured stirring rate.",
+              "Gas thrust: the split law (1/N) cos(tilt) holds where the four channels are separate. In the 3-D runs the ratio of axial momentum fluxes (4 x 115 A against one 460 A arc) is 0.06 / 0.16 / 2.11 at 25 / 50 / 75 % of the gap, so the runs do not test it.",
+              "Four-arc furnace, 4 x 115 A, 0.2 mm grid: anode heat 6.5 kW, 95 % of the current and 79 % of the heat within 9.5 mm. The fast model's arc heat per ampere is fitted to five such runs (9 % rms). The voltage cycle has a period of 1.5-2.2 ms depending on the grid; the 4 x 80 A run shows no cycle within its 14.4 ms record.",
+              "Arc model against single-arc measurements: Hsu 200 A peak temperature 6 % low, mass flow 8 % high, voltage 16 % low, jet speed and tip pressure 42-48 % low; Haddad-Farmer 200 A isotherms 3-4 kK low on the axis near the tip, radii 2.5 mm below the tip within 0.1-0.3 mm; Tsai-Eagar anode heat-flux width 25-55 % narrower; Lin-Eagar anode centre pressure 60-70 % lower. The fast model widens its ranges of arc heat (0.6-1.4) and flux width (0.9-1.7) for that reason instead of tuning.",
+              "Melt-pool sensitivity (3-D, Gaussian arc spots of 4.0 kW): hot spot 3581 / 3232 / 2997 K for arc feet on a 2.5 / 4 / 6 mm ring; 3062 / 2584 K with 3x / 9x molecular transport. A 25 cm3 button reaches melt fraction 0.33 after 2 min at 4 x 115 A. Flip-and-remelt: one flip homogenises 3.4 cm3; 10 cm3 needs 3-4 melts of 60 s.",
+              "Al loss per melt is defined two ways in the melt-pool results: the end-state rate x 120 s (0.21 wt.% for feet at 2.5 mm) and the integral over the simulated melt (0.095 wt.% over 60 s). The Al numbers on the cards are the fast model's integral over the arc time.",
+              "The arc heat per ampere, the anode share of the arc power and the hot-spot excess are not measured on AlloyBot; with the contact conductances they set most of the width of the intervals.",
+              "The stepping period and the rod diameter do not enter the fast model. The liquid emissivity (0.25-0.36) is read from a figure of one study. Melts to homogeneity is a compartment estimate capped at 20.",
+              "Intervals are the 5-95 % range of 96 posterior members run at your inputs; they cover the unknown inputs. The fast model's own error against the 3-D runs is printed on each card it applies to."]
+    return dict(limitations=limits, built=time.strftime("%Y-%m-%d"), commit=commit or "unknown")
+
+
+def _grid(a, x, n=64):
+    """Resample a square map a(x, y) onto n x n points over the same extent (separable linear interpolation)."""
+    g = np.linspace(x[0], x[-1], n)
+    b = np.array([np.interp(g, x, r) for r in a])
+    return np.array([np.interp(g, x, c) for c in b.T]).T, g
+
+
+ARC_CASES = {"alloybot_4x115_200um_t_anode2500": "4 × 115 A, 0.2 mm grid", "alloybot_4x115_100um": "4 × 115 A, 0.1 mm grid",
+             "alloybot_3x115_200um": "3 × 115 A, fourth electrode off", "alloybot_stir_200um": "20 / 50 / 40 / 30 A"}
+
+
+def results_extras():
+    """Precomputed 3-D results for the gallery: time-mean anode maps and per-electrode voltages of the furnace arc runs
+    (results/design/arc_maps, results/arc/perlmutter), and the melt-pool figures (results/pool)."""
+    am, ap, pl = W.RESULTS / "design" / "arc_maps", W.RESULTS / "arc" / "perlmutter", W.RESULTS / "pool"
+    tot = json.loads((am / "totals.json").read_text())
+    sig = lambda v, d=3: float(f"{v:.{d}g}")
+    arc = []
+    for name, label in ARC_CASES.items():
+        if not (am / f"{name}.npz").exists() or not (ap / f"{name}.json").exists():
+            continue
+        a, sc = np.load(am / f"{name}.npz"), json.loads((ap / f"{name}.json").read_text())["scalars"]
+        q, g = _grid(a["anode_q_mean"], a["x"])
+        j, _ = _grid(a["anode_jz_mean"], a["x"])
+        mon = sc["statistics"]["monitors"]
+        arc.append(dict(name=name, label=label, x=np.round(g * 1e3, 3).tolist(), q=[[sig(v) for v in r] for r in np.clip(q, 0, None) / 1e6], j=[[sig(v) for v in r] for r in np.clip(j, 0, None) / 1e6],
+                        heat=sig(tot[name]["heat"] / 1e3), current=sig(tot[name]["current"]), currents=sc["config"]["currents"], spacing=sc.get("fine_spacing_um"),
+                        volts=[[round(mon[f"volts_{k}"]["mean"], 1), round(mon[f"volts_{k}"]["rms"], 1)] for k in range(4)], peak_hz=round(mon["volts_0"]["peak_hz"])))
+    rows = lambda md: [[c.strip() for c in l.split("|")[1:-1]] for l in md.splitlines() if l.startswith("| ") and not l.startswith(("| case", "|---"))]
+    foot = [dict(case=r[0], T=float(r[3]), al=float(r[7])) for r in rows((pl / "foot_ring.md").read_text())]
+    hist = lambda f: [[round(h[0], 2), round(h[1], 4)] for h in json.loads((pl / f).read_text())["melt_history"]][:: 1]
+    thin = lambda h: h[:: max(1, len(h) // 150)] + [h[-1]]
+    melt = dict(v25=thin(hist("furnace_two_gauss_25drop_n32.json")), v26=thin(hist("furnace_two_gauss_2.6drop_n32.json")))
+    remelt = {}
+    for f, lab in (("remelt_3.4drop_steady_t30_n32.json", "3.4 cm³, 30 s melts"), ("remelt_10drop_steady_t30_n32.json", "10 cm³, 30 s melts"), ("remelt_10drop_steady_t60_n32.json", "10 cm³, 60 s melts")):
+        d = json.loads((pl / f).read_text())
+        remelt[lab] = [round(d["c_sd_initial"], 4)] + [round(m["c_sd_solid"], 4) for m in d["melts"]]
+    e = json.loads((W.RESULTS / "design" / "model_error.json").read_text())
+    err = {k: dict(rms=round(e[v]["rms"], 3), rms_wo=round(e[v]["rms_without_4mm_button"], 3), runs=e[v]["runs"]) for k, v in (("melt", "melt at end"), ("T_spot", "T surface max K"))}
+    return dict(arc=arc, foot=foot, melt=melt, remelt=remelt, model_error=err)
 
 
 def smoke(root=SITE, port=8765):
@@ -298,7 +329,7 @@ def build(heavy=True):
     shutil.copy(ROOT / "alloybot" / "web.js", SITE / "web.js")
     (SITE / ".nojekyll").write_text("")
     media = ROOT / "docs" / "media"
-    for f in ("alloybot_twin_720p.mp4", "alloybot_twin_poster.png"):  # the film (first cut) for the Overview section
+    for f in ("alloybot_twin_720p.mp4", "alloybot_twin_poster.png"):  # the film for the Overview section
         if (media / f).exists():
             (SITE / "media").mkdir(exist_ok=True)
             if not (SITE / "media" / f).exists() or (SITE / "media" / f).stat().st_size != (media / f).stat().st_size:
@@ -313,6 +344,7 @@ def build(heavy=True):
             raise SystemExit(f"site tables were computed at {old.get('data_commit')} and the model changed since: run the full build")
         (DATA / "meta.json").write_text(json.dumps(dict(site_meta(old), build=build_id), separators=(",", ":")))
     (DATA / "status.json").write_text(json.dumps(status(), separators=(",", ":")))
+    (DATA / "results.json").write_text(json.dumps(results_extras(), separators=(",", ":"), allow_nan=False))
     if (W.RESULTS / "design" / "measurements.json").exists():
         (DATA / "design_extras.json").write_text(json.dumps(design_extras(), separators=(",", ":")))
     if not (DATA / "library.json").exists():

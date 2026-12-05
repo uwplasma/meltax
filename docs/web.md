@@ -38,10 +38,13 @@ one place to swap.
 
 Every input shows whether its default is published, estimated from photographs, taken from the literature or
 assumed, and its validated range; a value outside that range is computed but flagged in orange with a warning.
-Every output carries its unit, its provenance (formula, reduced model, 3-D run, precomputed) and, where the
-models are being corrected, a "preliminary" tag. The status banner is `results/STATUS.md` when that file exists,
-otherwise the state paragraphs of `results/arc/HANDOFF.md` and `results/pool/HANDOFF.md`; the "What was
-validated" tab shows the results READMEs. Both are read at request time, so they never go stale.
+Every output carries its unit, its source chip (formula, reduced model, 3-D simulation) and, where relevant, a short
+qualifier in plain words (the fifth field of `OUTPUTS` in `web.py`, shipped as `note`; for example "lower bound for
+the assumed geometry"). The page carries no status banner or status tags: what the model assumes and how accurate it is
+is stated as facts in the "Model and accuracy" section (static text in `web.html`, the reduced-model error filled in
+from `results/design/model_error.json`) and in the "Assumptions and limitations" list (`status()` in
+`build_site.py`). Wording rule for the public page: no work-in-progress language ("preliminary", "pending", "not
+yet", ...); every limitation stays, written as a fact with its number.
 
 Tier-2 results are cached in `~/.cache/alloybot-web/<hash>/` (set `ALLOYBOT_WEB_CACHE` to move it); the hash covers
 the inputs and the source of `pool.py` and `metal.py`, so a model change invalidates old runs.
@@ -86,7 +89,8 @@ GitHub Pages or any static host:
 | `index.html`, `web.js` | the page (copied from `alloybot/web.html`) and the browser port of tier 1 (`alloybot/web.js`) |
 | `data/meta.json` | inputs, unknown inputs, outputs with formulas, constants, the argon table and the sessile-drop table |
 | `data/reference.json` | Python results of `web.instant` on 24 inputs; the page checks itself against them (footer; full table with `#diag`) |
-| `data/status.json` | status banner, limitations and validation notes from the results READMEs, build date and commit |
+| `data/status.json` | the assumptions and limitations list, build date and commit |
+| `data/results.json` | the 3-D results gallery: time-mean anode heat-flux and current maps of four furnace arc runs (resampled to 64 x 64) with per-electrode voltage mean and rms, the foot-ring and transport runs, melt fraction against time for 2.6 and 25 cm3, the flip-and-remelt spreads, the reduced model's error (`results_extras()`) |
 | `data/library.json`, `data/library/*.bin` | the 3-D library: gzip of uint16 temperature, uint8 liquid fraction and tracer, int8 velocity per frame |
 
 Commands: `build_site.py` (all tables, a few minutes), `build_site.py light` (page, status and privacy check only;
@@ -106,7 +110,7 @@ The 3-D library (`LIBRARY` in `scripts/build_site.py`): 3 current patterns (4 x 
 1 s, one electrode at 460 A) x 2 button volumes (3.4, 25 cm3) x 2 contact conductances (3e3, 1e4 W/m2K), 24 cells,
 20 s, 40 frames, Gaussian arc spots. About 45 min per run on one shared workstation core pair. The page shows the run
 nearest to the inputs (distance in log total current, current split, log volume, half log conductance and stepping)
-and says when it is far. Runs are coarse and tagged preliminary.
+and says when it is far. The section is hidden while `library.json` lists no run (and the local server is not used).
 
 Every asset URL carries the build id (`web.js?v=<commit>`, `data/*.json?v=<commit>`), and `meta.json` repeats it: a
 browser holding a cached page from an older build reloads once with the new id. The Pages workflow runs the full build
@@ -145,11 +149,10 @@ The operating map, the measurement ranking and four-run protocol, and the recomm
 `results/design/` at build time. Intervals default to the joint posterior of the design study (below), with a toggle
 back to the prior and a choice of posterior variant in the Calibration section.
 
-The banner is the summary line of `results/STATUS.md`, and the shaded conductance window is read from its heat-balance
-row. The 3-D library ships only runs that completed (`library.json` lists them with the number planned).
+The 3-D library ships only runs that completed; with none, its section stays hidden.
 
 The hero scene is three.js 0.160.0 (orbit controls, bloom), driven by the same browser model: arc width from the
-column-radius estimate and colour from the estimated plasma temperature until the arc fields are recomputed, the button
+column-radius estimate and colour from the estimated plasma temperature, the button
 coloured by the reduced-model temperature, the cut-away showing liquid and skull. The page loads three.js, Plotly
 2.35.2 and KaTeX 0.16.11 from cdn.jsdelivr.net; without them the numbers still work and the
 plots show a notice. The local server (`python -m alloybot.web`) serves the same page and adds a "Run these inputs here"
@@ -171,12 +174,14 @@ server and the API), `scripts/build_site.py` (build, library, smoke test), `test
 | `library-run DIR` | the coarse 3-D runs of `LIBRARY`, one at a time, retrying runs that stop early at half the step | the pool model, hours per run |
 | `library-pack DIR...` | quantises the runs that completed into `site/data/library/` | numpy |
 
-**Data sources, read at build time.** `results/STATUS.md` (banner), `results/design/posterior.json` (posterior
+**Data sources, read at build time.** `results/design/posterior.json` (posterior
 percentiles: nominal unknowns, interval ranges, the members for "Enter my measurement" and "Plan a melt"),
 `results/design/posterior_samples.json` (the joint members with their F1 x F3 weights), `results/design/model_error.json`
 (the model's own error on the cards, with and without the 4 mm button), `results/design/{measurements,optimise,
 predictions}.md` (ranking and recommendations, parsed by `design_extras`; adjust the regular expressions there if the
-wording changes), `results/{arc,pool,design}/README.md` and `validation.md` (validation tab, private lines filtered),
+wording changes), `results/design/arc_maps/*.npz` and `totals.json`, `results/arc/perlmutter/<case>.json`
+(`statistics.monitors.volts_<k>`), `results/pool/foot_ring.md`, `furnace_two_gauss_{2.6,25}drop_n32.json`,
+`remelt_*_n32.json` (gallery, `results_extras`; the cases are `ARC_CASES`),
 `docs/media/alloybot_twin_{720p.mp4,poster.png}` (Overview film, copied to `site/media`, not committed there).
 
 **When `alloybot/design.py` changes.** The browser port must follow line by line: `column` (residual, losses, contact
@@ -192,9 +197,9 @@ whole prior (states where Python's Newton does not converge, the button boiling 
 rsync `lib/*/result.{json,npz}` back and run `library-pack`; only runs that completed are shipped and the page says how
 many of the planned ones exist.
 
-**Arc fields.** Not shown yet. When the production arc runs are in `results/arc/` (not `superseded/`), `web.cases()`
-lists them for the local server; the public page needs a packer like `library_pack` for the anode maps and an
-isosurface view in the scene in place of the schematic cones.
+**Arc fields.** The public page shows the time-mean anode maps of `ARC_CASES` (section "3-D simulation results" and one
+tour slide). Adding a case: put its map in `results/design/arc_maps/` and its summary in `results/arc/perlmutter/`, add
+it to `ARC_CASES`. The scene still draws schematic cones, not arc isosurfaces.
 
 **Deploy.** Push to main: `.github/workflows/pages.yml` runs the full build, the smoke test and the Pages upload; a
 failing smoke test stops the deploy. Asset URLs carry the build id, so visitors never mix an old page with new data.
@@ -225,6 +230,10 @@ turns off camera tweens, headline easing and orbit damping. Wide tables sit in s
 in the solid contact conductance changes the melt fraction (a switching point of the two-state contact, present in
 `design.py` too), a note appears under the inputs; the port is not smoothed, so it stays equal to Python.
 
+**Presentation mode.** "Present" in the bar, "Guided tour" under the intro or the key P: full screen, arrow keys or
+space step through `TOUR` in `web.html` (each slide sets inputs, camera, headline cards and an optional plot: map,
+cycle curve, ranking, 3-D arc map, QR code), Esc leaves and restores the inputs.
+
 **Checking a deploy by hand.** A headless Chromium script that opens the page with `#diag` at 390, 800, 1280 and 1920 px in
 both colour schemes (Playwright with `channel="chrome"` uses the installed Chrome when Playwright's own browser is
 missing), reads the diagnostics and the self-check, records console errors and takes screenshots is enough;
@@ -234,7 +243,5 @@ jax 0.12.1 for `build_site.py` and the tests; the smoke step needs `playwright` 
 **Known gaps.** "Plan a melt" uses the panel's currents and geometry and only Ti-6Al-4V; the stepping period and rod
 diameter do not enter the reduced models; Al and Ti losses are shown greyed; melts to homogeneity is a compartment estimate
 capped at 20 (`design.FLIP_CAP`, which the port reads from `dsn.FLIP_CAP`), with the 3-D flip results for 3.4 and
-10 cm3 quoted beside it; the non-default posterior variants have no joint members. The precomputed tier still holds
-melt-pool runs only: it was not re-pointed at the production arc cases (2026-12-05). The small time-mean anode maps
-in `results/design/arc_maps/` (five runs, float32 heat and current) are the starting point; downsample them and add
-them to `library.json` in `build_site.py`.
+10 cm3 quoted beside it; the non-default posterior variants have no joint members. The coarse 3-D melt library has no
+completed run on the current model, so its section is hidden.

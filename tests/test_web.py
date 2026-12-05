@@ -70,7 +70,7 @@ def test_instant_equals_theory_and_design():
         assert out[k]["value"] == pytest.approx(float(d[kd]) * W.OUTPUTS[k][2], rel=1e-9), k
     for o in out.values():
         assert o["lo"] <= o["value"] * (1 + 1e-12) + 1e-12 and o["value"] <= o["hi"] * (1 + 1e-12) + 1e-12 and o["unit"], o["key"]
-    assert 0 <= out["melt"]["value"] <= 100 and out["T_spot"]["preliminary"] and out["al_mg"]["preliminary"]
+    assert 0 <= out["melt"]["value"] <= 100 and "lower bound" in out["T_spot"]["note"] and "lower bound" in out["al_mg"]["note"]
 
 
 def test_http_api(server):
