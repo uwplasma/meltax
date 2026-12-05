@@ -207,3 +207,11 @@ def test_static_files(server):
     assert call(server, "GET", "/web.js")[0] == 200
     for path in ("/data/../web.py", "/data/x.py", "/data/library/../../a.json"):
         assert call(server, "GET", path)[0] == 404
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+def test_page_scripts_parse():
+    """Every inline classic script of web.html compiles (a syntax error leaves the page blank without a console error)."""
+    js = r"""const h=require("fs").readFileSync(process.argv[1],"utf8"),re=/<script(?![^>]*src)(?![^>]*importmap)(?![^>]*type="module")[^>]*>([\s\S]*?)<\/script>/g;
+let m,n=0;while((m=re.exec(h))){new Function(m[1]);n++}console.log(n)"""
+    assert int(subprocess.run(["node", "-e", js, str(W.HERE / "web.html")], capture_output=True, text=True, check=True).stdout) >= 2
