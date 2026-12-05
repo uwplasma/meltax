@@ -3,11 +3,14 @@
 This repository is a physical model of AlloyBot, the four-electrode argon arc furnace for alloy buttons built by the
 Kube group ([Selvaraj, Boonpetch, Dutta, Pek and Kube, Research Square 2026](https://doi.org/10.21203/rs.3.rs-9761885/v1)).
 It couples a 3-D model of the four arcs to a 3-D model of the melting button, checks both against closed-form
-estimates, and carries the uncertain inputs through a fast reduced model calibrated on the published observations.
-It finds that splitting the current among four arcs cuts the gas thrust on the melt to at most 0.20 of one arc of
-the same total current, while the stirring of the liquid falls only to 0.63-0.80, because the four currents merge in
-the melt. The computed melt surface approaches boiling, the solid skull limits homogenisation and button size more
-than stirring does, and the hearth contact and anode heat are the inputs that a few device measurements would fix.
+estimates, and carries the uncertain inputs through a fast reduced model calibrated on published observations
+together with an assumed melting history. It finds that splitting the current among four arcs cuts the gas thrust on
+the melt to at most 0.20 of one arc of the same total current, a bound not yet tested in the 3-D simulations, while
+the stirring of the liquid falls only to 0.63-0.80, because the four currents merge in the melt. With molecular
+transport, the computed melt surface approaches boiling, and the solid skull limits homogenisation and button size
+more than stirring does. The hearth contact and the anode heat are the inputs that a few device measurements would
+fix. The four-arc flow does not reach a steady state in the simulations, and its dominant period (1.5-2.2 ms across
+grids) is not grid-converged.
 Each number below links to the results file it comes from; the state of every component is in
 [results/STATUS.md](results/STATUS.md), and the paper is [preprint/alloybot_arc_mhd_preprint.pdf](preprint/alloybot_arc_mhd_preprint.pdf).
 
@@ -29,8 +32,8 @@ rebuilt from this repository on every push to `main`. To run it locally, with co
 
 ## The device
 
-The AlloyBot preprint describes the furnace and its operation but gives few dimensions, so most of the geometry is
-estimated from its photographs or assumed. The assumed values and the ranges run are in
+The AlloyBot preprint describes the furnace and its operation but gives few dimensions, so the electrode tilt and
+tip circle are estimated from its photographs and the other dimensions are assumed. The assumed values and the ranges run are in
 [results/arc/ASSUMPTIONS.md](results/arc/ASSUMPTIONS.md) and [results/pool/ASSUMPTIONS.md](results/pool/ASSUMPTIONS.md).
 
 | Quantity | Value | Basis | Source |
@@ -103,10 +106,11 @@ flowchart LR
 
 The single arc gets temperatures and mass flow right and the jet momentum about half
 ([benchmark.md](results/arc/benchmark.md), [arc README](results/arc/README.md)). The four furnace arcs at 4 x 115 A
-reach no steady state: three electrodes run at 22.1-22.6 V with an rms swing of 8.2-8.6 V and the fourth at
+do not reach a steady state in the simulations: three electrodes run at 22.1-22.6 V with an rms swing of 8.2-8.6 V and the fourth at
 10.5 +- 1.3 V, and the dominant period, 1.68 ms on the 0.2 mm grid, ranges from 1.5 to 2.2 ms across grids from 0.4
-to 0.1 mm ([furnace.md](results/arc/furnace.md)). Where the channels are separate, four arcs at 35 deg deliver at
-most 0.20 of the vertical gas thrust of one arc of the same total current.
+to 0.1 mm and is not grid-converged ([furnace.md](results/arc/furnace.md)). Where the channels are separate, four
+arcs at 35 deg deliver at most 0.20 of the vertical gas thrust of one arc of the same total current; this bound has
+no test in the 3-D simulations, whose fluxes were recorded only at the last instant of an unsteady run.
 
 ### 2. What reaches the melt
 
@@ -128,9 +132,9 @@ The pool model reproduces its exact solutions (Stefan front to 0.05 %, thermocap
 energy to 0.5 %) and the tin-melting benchmark (0.588-0.599 against 0.6), and the surface speed converges to the
 closed form 0.48 m/s as the top cell is refined (figure; [surface_layer.md](results/pool/surface_layer.md),
 [validation.md](results/pool/validation.md)). Four arcs drive the liquid at 0.63-0.80 of the speed of one of the same
-total current, within 3-17 % of the merged-column estimate a/sqrt(a^2 + r_f^2/2)
-([lorentz_ring_note.md](results/pool/lorentz_ring_note.md)). The hot spot of a 3.4 cm^3 button sits near the 3585 K
-boiling point (3581 K); moving the feet to 4 and 6 mm rings lowers it to 3232 and 2997 K but leaves the Al loss at
+total current, within 3-17 % of the merged-column estimate a/sqrt(a^2 + r_f^2/2), which gives 0.65-0.89 for a = 1.5-3.5 mm
+([lorentz_ring_note.md](results/pool/lorentz_ring_note.md)). With molecular transport, the hot spot of a 3.4 cm^3 button
+sits near the 3585 K boiling point (3581 K); moving the feet to 4 and 6 mm rings lowers it to 3232 and 2997 K but leaves the Al loss at
 0.15-0.21 wt.% per 2-min melt, while 3 and 9 times molecular transport bring it to 0.03 and 0.004 wt.%
 ([foot_ring.md](results/pool/foot_ring.md)), as does doubling the heat-spot width (0.032 wt.%). One flip homogenises a 3.4 cm^3 Ti-Nb button (composition sd 0.053 to
 0.001), 10 cm^3 needs four 60 s melts ([remelt.md](results/pool/remelt.md)), and a 25 cm^3 button is 0.33 molten after
@@ -143,8 +147,9 @@ boiling point (3581 K); moving the feet to 4 and 6 mm rings lowers it to 3232 an
 The reduced model, conditioned on the published observations, gives the melt-through fraction, the peak surface
 temperature and the Al loss over button size and current (figure; [results/design/README.md](results/design/README.md)).
 The observations constrain only the solid contact conductance (350 / 1400 / 6500 W/(m^2 K) at 5 / 50 / 95 %) and infer
-Nu = 4.8 / 14 / 28; a 3.4 cm^3 button at 4 x 115 A melts through in 7.5 s (5.4-10.2 s), and the largest button that
-melts through in 120 s is 9.3 cm^3 (5.6-14.2 cm^3) ([predictions.md](results/design/predictions.md),
+Nu = 4.8 / 14 / 28; a 3.4 cm^3 button at 4 x 115 A melts through in 7.5 s (5.4-10.2 s, 16-84 %), and the largest button
+that melts through in 120 s is 9.3 cm^3 (5.6-14.2 cm^3, 16-84 %); a 25 cm^3 button does not melt through in 2 min at
+4 x 115 A (3-D: melt fraction 0.33 at 120 s) ([predictions.md](results/design/predictions.md),
 [optimise.md](results/design/optimise.md)). Against 30 3-D runs it has an rms error of 26 % in final melt fraction;
 with the two-state contact its 1-D column underestimates the hearth power by 80-90 % and melts 0.63 of a 25 cm^3
 button where the 3-D run melts 0.33 ([model_error.json](results/design/model_error.json),
@@ -155,20 +160,17 @@ button where the 3-D run melts 0.33 ([model_error.json](results/design/model_err
 - Arc benchmarks: peak temperature, outer isotherm radii and mass flow are reproduced; jet momentum is about half the
   computed reference, the anode heat-flux width 25-55 % narrower and the arc pressure 60-70 % lower than measured, and
   the axis is 3-4 kK too cold near the tip. Anode maps and gas thrust are therefore the least reliable outputs.
-- The gas-thrust bound (1/N) cos(tilt) was not tested against the 3-D simulations, and the closed-form estimate of how
+- The gas-thrust bound (1/N) cos(tilt) has no test in the 3-D simulations, and the closed-form estimate of how
   far neighbouring arcs bend fails for simulated pairs ([scaling.md](results/arc/scaling.md)).
-- The four-arc flow is unsteady in the simulations; its period (1.5-2.2 ms) is not converged with grid, the 4 x 80 A
-  run does not follow an inverse-current law, and the cycle disappears with first-order upwinding.
-- Melt benchmarks: spot welds on 304 steel pass (diameter and depth within 25 %, a criterion we chose) only with the
-  effective transport of the original authors, k 155 W/(m K) and mu 0.05 Pa s, about 8-9 times molecular: depth 2.44
-  and 2.98 mm against 2.4 mm at 100 A, 4.06 and 4.49 mm against 4.4 mm at 150 A. All 17 molecular variants are
-  0.69-1.92 mm deep, 47-83 % too shallow ([validation.md](results/pool/validation.md)). This supports the view that
-  molecular transport under-mixes such pools; the factor was fitted for a different alloy, so for Ti-6Al-4V the
-  enhancement remains a sensitivity.
+- The four-arc flow does not reach a steady state in the simulations; its dominant period (1.5-2.2 ms across grids)
+  is not grid-converged, the 4 x 80 A run shows no cycle within its 14.3 ms record, and the cycle disappears with first-order upwinding.
+- Melt benchmark, spot welds on 304 steel: the melt model matches the measured weld depths only with the effective transport (8-9 times molecular) that its authors fitted for that steel; with molecular transport the depth is 47-83 % too shallow (k 155 W/(m K), mu 0.05 Pa s; depth 2.44 and 2.98 mm against
+  2.4 mm at 100 A, 4.06 and 4.49 mm against 4.4 mm at 150 A; molecular variants 0.69-1.92 mm deep;
+  [validation.md](results/pool/validation.md)). For Ti-6Al-4V the enhancement is a sensitivity.
 - The hot spot is as sensitive to the anode heat-flux width as to transport: doubling the Gaussian width at molecular
   transport gives 2895 K, 13 % of the top above 2650 K and 0.032 wt.% Al per 2-min melt instead of 0.21
   ([foot_ring.md](results/pool/foot_ring.md)), and the arc model's width is 25-55 % narrower than measured.
-- Assumed inputs: electrode tilt, tip height and tip circle (from photographs), 1 atm, rod size and cathode current
+- Assumed inputs: electrode tilt, tip circle (from photographs), tip height (assumed), 1 atm, rod size and cathode current
   density, and the melt history and mass of the Ti-6Al-4V button. Whether the computed Al loss conflicts with the
   device depends on that history.
 - Not modelled: metal vapour in the arc, the return current through the hearth, electrode layers outside LTE, surface
