@@ -1,12 +1,13 @@
-"""README film of the AlloyBot twin: geometry, arcs, gas, anode loads, sheath estimate, melt, stepped currents, freezing.
+"""README film of the AlloyBot twin: furnace, arcs, anode loads, melt, flip and remelt, stepped currents, cooling.
 
-    python scripts/make_movie.py --arc ARC.npz --arc-stir ARC_STIR.npz --pool POOL.npz --pool-stir POOL_STIR.npz \
-        [--preliminary arc,pool] [--frames DIR] [--workers 3] [--out docs/media] [--only SEGMENT] [--every N]
+    python scripts/make_movie.py --arc ARC.npz --arc-snap FULL.npz --arc-stir ARC_STIR.npz --pool POOL.npz --pool-stir POOL_STIR.npz \
+        --remelt REMELT.json [--frames DIR] [--workers 3] [--out docs/media] [--only SEGMENT] [--every N]
 
-Inputs are written by scripts/run_movie_case.py (arc: T and u snapshots of the relaxation plus the steady fields and anode
-maps; pool: snapshots of the button). --preliminary lists the inputs that still wait for a pending model fix: their panels
-carry "preliminary". Writes alloybot_twin_1080p.mp4 (< 8 MB), alloybot_twin_720p.mp4 (< 4 MB) and alloybot_twin_poster.png.
-Needs pyvista (off-screen VTK), matplotlib, scipy and an ffmpeg with libx264 (or the imageio-ffmpeg binary).
+Inputs: time-accurate arc records (run_movie_case.py arc_time), the full fields of one arc state (results/arc/full, optional,
+for the 3-D view and the side cut), pool snapshots (run_movie_case.py pool) and a flip-and-remelt result of run_pool.py.
+Every panel carries a neutral label ("simulation", "estimate", "schematic", "assumed geometry"). Writes
+alloybot_twin_1080p.mp4 (< 8 MB), alloybot_twin_720p.mp4 (< 4 MB) and alloybot_twin_poster.png. Needs pyvista (off-screen
+VTK), matplotlib, scipy and an ffmpeg with libx264 (or the imageio-ffmpeg binary).
 """
 import argparse
 import json
@@ -22,40 +23,41 @@ import numpy as np
 
 W, H, FPS = 1920, 1080, 30
 BG, FG, DIM = "#16181d", "#f2f2f2", "#9aa0a8"
-KB, QE, ME, HP, EPS0 = 1.380649e-23, 1.602176634e-19, 9.1093837015e-31, 6.62607015e-34, 8.8541878128e-12
-TAG = {"sim": ("simulated", "#2e7d32"), "pre": ("simulated, preliminary", "#b26a00"), "est": ("estimate / schematic, not simulated", "#1565c0"),
-       "geo": ("assumed geometry", "#5d4037"), "nc": ("simulated, preliminary, not converged", "#c62828"),
-       "prov": ("simulated, provisional", "#c62828")}
+LABEL = {"sim": "simulation", "est": "estimate", "sch": "schematic", "geo": "assumed geometry"}
 A = None  # parsed arguments, set in each process
 
 # ------------------------------------------------------------------ film outline: (key, seconds)
-SEGMENTS = [("title", 4), ("geometry", 7), ("arc3d", 10), ("cut", 6), ("unsteady", 14), ("anode", 7), ("variants", 8), ("gas", 5),
-            ("sheath", 6), ("melt", 8), ("flow", 5), ("tracer", 6), ("forces", 5), ("stepped_arc", 8), ("stepped", 7), ("freeze", 6),
-            ("cooling", 7), ("closing", 7)]
-
-
-def tag(kind, path=None):
-    """'sim' or 'pre' for a simulated field, depending on whether its input is listed as preliminary; for an arc file,
-    'prov' when it is a time-accurate record (the unsteady cycle awaits an independent check), 'nc' when its steady march
-    stopped at its step cap."""
-    if kind == "arc":
-        d = arc(path or A.arc)
-        if bool(d.get("time_accurate", False)):
-            return "prov"
-        if "converged" in d and not bool(d["converged"]):
-            return "nc"
-    return "pre" if kind in A.preliminary else "sim"
+SEGMENTS = [("title", 5), ("geometry", 8), ("arc3d", 11), ("cut", 6), ("unsteady", 16), ("anode", 8), ("melt", 8), ("flow", 6),
+            ("tracer", 5), ("forces", 6), ("remelt", 15), ("stepped", 8), ("freeze", 5), ("cooling", 7), ("closing", 10), ("end", 4)]
 
 
 # ------------------------------------------------------------------ data
+def cache_path(path, what):
+    return Path(A.frames).parent / "movie_cache" / f"{Path(path).stem}.{what}.npy"
+
+
+def prepare(path):
+    """Unpack the snapshot stack of an arc record once, so that every worker maps it from disk."""
+    if not path or not Path(path).exists() or cache_path(path, "T_hist").exists() or "T_hist" not in np.load(path).files:
+        return
+    cache_path(path, "T_hist").parent.mkdir(parents=True, exist_ok=True)
+    np.save(cache_path(path, "T_hist"), np.load(path, allow_pickle=False)["T_hist"])
+
+
 @lru_cache(None)
 def arc(path):
-    d = dict(np.load(path, allow_pickle=False))
+    """An arc record of run_movie_case.py arc_time (snapshots, anode statistics, fields of the last state) or the full fields
+    of one state (results/arc/full)."""
+    z = np.load(path, allow_pickle=False)
+    d = {k: z[k] for k in z.files if k not in ("T_hist", "u_hist")}
+    if "T_hist" in z.files:
+        d["T_hist"] = np.load(cache_path(path, "T_hist"), mmap_mode="r")
+    else:  # full fields of one state (results/arc/full): geometry from the main record
+        d["T_hist"] = d["T"][None]
+        d.update({k: arc(A.arc)[k] for k in ("tips", "axes", "currents")})
     d["mm"] = [d[k] * 1e3 for k in ("x", "y", "z")]
     d["mon"] = json.loads(str(d["monitors"])) if "monitors" in d else []
     d["scal"] = json.loads(str(d["scalars"])) if "scalars" in d else {}
-    if "T_hist" not in d:
-        d["T_hist"] = d["T"][None]
     return d
 
 
@@ -71,18 +73,8 @@ def pool(path):
     return d
 
 
-def saha(T, p=101325.0):
-    """Ionisation degree n_i / (n_i + n_a), n_e and n_a of argon in LTE (Ar, Ar+, e-; ground-term partition functions)."""
-    kT = KB * np.asarray(T, float)
-    ratio = 2.0 * (4.0 + 2.0 * np.exp(-0.178 * QE / kT)) * (2 * np.pi * ME * kT / HP**2) ** 1.5 * np.exp(-15.7596 * QE / kT)
-    n = p / kT
-    ne = -ratio + np.sqrt(ratio**2 + ratio * n)
-    na = n - 2 * ne
-    return ne / (ne + na), ne, na
-
-
 # ------------------------------------------------------------------ figure helpers
-def figure(title, caption, number):
+def figure(title, caption, number=""):
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
@@ -90,18 +82,15 @@ def figure(title, caption, number):
                          "axes.edgecolor": DIM, "font.size": 18})
     fig = plt.figure(figsize=(W / 100, H / 100), dpi=100, facecolor=BG)
     fig.text(0.018, 0.945, title, fontsize=34, weight="bold", color=FG, va="center")
-    if number:
-        fig.text(0.982, 0.945, number, fontsize=20, color=DIM, ha="right", va="center")
     if caption:
-        fig.text(0.018, 0.055, "\n".join(textwrap.wrap(caption, 104)), fontsize=22, color=FG, va="center", linespacing=1.35)
+        fig.text(0.018, 0.065, "\n".join(textwrap.wrap(caption, 112)), fontsize=21, color=FG, va="center", linespacing=1.35)
     return fig
 
 
-def tagbox(fig, x, y, kind, size=15, ha="left"):
-    text, colour = TAG[kind]
-    if kind == "prov" and A is not None and A.prov_note:
-        text = f"{text}; {A.prov_note}"
-    fig.text(x, y, text, fontsize=size, color="white", ha=ha, va="center", bbox=dict(boxstyle="round,pad=0.3", fc=colour, ec="none"))
+def tagbox(fig, x, y, kind="sim", size=15, ha="left"):
+    """Small neutral label naming what a panel is: "simulation", "estimate" or "assumed geometry"."""
+    fig.text(x, y, LABEL.get(kind, "simulation"), fontsize=size, color=DIM, ha=ha, va="center",
+             bbox=dict(boxstyle="round,pad=0.3", fc="#262a32", ec="#3a3f48", lw=1))
 
 
 def image(fig, img, rect):
@@ -253,15 +242,12 @@ def lines(path, field):
 
 # ------------------------------------------------------------------ segments
 def seg_title(i, n, out):
-    fig = figure("", "", "")
-    a = smooth(i / 15)
-    fig.text(0.5, 0.60, "AlloyBot furnace model", fontsize=64, weight="bold", ha="center", color=FG, alpha=a)
-    fig.text(0.5, 0.50, "Four argon arcs melting a Ti-6Al-4V button on a water-cooled copper hearth", fontsize=30, ha="center", color=FG, alpha=a)
-    fig.text(0.5, 0.40, "3-D LTE magnetohydrodynamic arc model  +  3-D melt-pool model with Marangoni, Lorentz, buoyancy and gas shear",
-             fontsize=22, ha="center", color=DIM, alpha=a)
-    fig.text(0.5, 0.28, "Every panel is tagged:", fontsize=20, ha="center", color=DIM, alpha=a)
-    for x, k in zip((0.03, 0.11, 0.27, 0.63), ("sim", "pre", "prov", "est")):
-        tagbox(fig, x, 0.22, k, size=18)
+    fig = figure("", "")
+    a = smooth(i / 20) * smooth((n - 1 - i) / 12)
+    fig.text(0.5, 0.58, "AlloyBot furnace model", fontsize=72, weight="bold", ha="center", color=FG, alpha=a)
+    fig.text(0.5, 0.47, "Four argon arcs melting a metal button on a water-cooled copper hearth, simulated in three dimensions",
+             fontsize=24, ha="center", color=FG, alpha=a)
+    fig.text(0.5, 0.36, "arc plasma, gas flow, current and heat at the button, melt flow, mixing and solidification", fontsize=22, ha="center", color=DIM, alpha=a)
     save(fig, out)
 
 
@@ -298,8 +284,8 @@ def seg_geometry(i, n, out):
                       np.array([9.5, 0, -6]), np.array([12, -12, base - 1])])
     img = p.screenshot(return_img=True)
     p.close()
-    fig = figure("Geometry of the twin", "Dimensions marked 'assumed' are not published for AlloyBot and were estimated from photographs. "
-                 "The drop shape is drawn here; the 3-D melt-pool model uses a 9.5 mm x 12 mm cylinder of the same volume.", "1/8")
+    fig = figure("The furnace", "Dimensions marked 'assumed' are not published for AlloyBot and were estimated from photographs. "
+                 "The button is drawn as a sessile drop; the melt model uses a 9.5 mm x 12 mm cylinder of the same volume.")
     ax = image(fig, img, [0.02, 0.13, 1500 / W, 860 / H])
     labels = ["gap 5 mm (assumed)", "tilt 35 deg from vertical (assumed)", "tips on a 6 mm radius ring (assumed)",
               "tungsten rod 3.2 mm, 60 deg tip\n4 x 115 A, tip negative", "Ti-6Al-4V button 3.4 cm3\n(sessile drop, 150 deg contact)", "water-cooled copper hearth"]
@@ -309,7 +295,7 @@ def seg_geometry(i, n, out):
                     arrowprops=dict(arrowstyle="-", color="#ffd54f", lw=1.5), bbox=dict(boxstyle="round,pad=0.25", fc="#00000088", ec="none"))
     fig.text(0.81, 0.78, "Inputs", fontsize=26, weight="bold")
     fig.text(0.81, 0.74, "argon, 1 atm (assumed)\nLTE: one fluid,\nequilibrium composition\n\ncathode: current density\nof Hsu et al. (1983)\non the tip plane\n\n"
-             "anode in the arc model:\nflat plane at 1000 K", fontsize=19, va="top", linespacing=1.3)
+             "anode in the arc model:\nflat plane at 2500 K", fontsize=19, va="top", linespacing=1.3)
     tagbox(fig, 0.81, 0.85, "geo")
     save(fig, out)
 
@@ -339,7 +325,7 @@ def photo(d, T):
 @lru_cache(None)
 def mean_photo(path, lo=0, hi=None):
     d = arc(path)
-    return np.mean([photo(d, np.asarray(T, float)) for T in d["T_hist"][lo:hi]], axis=0)
+    return np.mean([photo(d, np.asarray(T, float)) for T in d["T_hist"][lo:hi:2]], axis=0)
 
 
 E_LOG = (5.5, 9.5)  # log10 of the net emission (W m^-3 sr^-1) mapped by the volume rendering
@@ -378,7 +364,7 @@ def arc_volume(path, T, size, azimuth, elevation=34.0, distance=78.0, current=Fa
     if current:
         sl = lines(path, "J")
         if sl.n_points:
-            p.add_mesh(sl.tube(radius=0.05, n_sides=6), color="#4fc3f7", smooth_shading=True)
+            p.add_mesh(sl.tube(radius=0.09, n_sides=8), color="#4fc3f7", smooth_shading=True, ambient=0.5)
     if tracers is not None and len(tracers):
         p.add_mesh(pv.PolyData(tracers), color="#f5f5f5", point_size=4, render_points_as_spheres=True)
     camera(p, azimuth, elevation, distance, focus=(0, 0, 3.0))
@@ -413,43 +399,49 @@ def draw_photo(ax, d, P, currents=None, title="", vmax=None):
     ax.tick_params(labelsize=12)
 
 
-def trace(ax, d, t_now, rotate=None):
-    """Axis voltage and peak temperature of the record against time, with a cursor at t_now (ms)."""
+def trace(ax, d, t_now):
+    """Voltage of each electrode (or the axis voltage when the record has no per-electrode values) against time, cursor at t_now (ms)."""
     mons = d["mon"]
-    t = np.array([m["time"] for m in mons]) * 1e3
-    ax.plot(t, [m["volts"] for m in mons], color="#4fc3f7", lw=1.5, label="axis voltage (V)")
-    ax.plot(t, [m["t_max"] / 1e3 for m in mons], color="#ffb74d", lw=1.2, label="peak temperature (kK)")
+    t = (np.array([m["time"] for m in mons]) - mons[0]["time"]) * 1e3
+    names = e_labels(d)
+    keys = sorted((k for k in names if f"volts_{k}" in mons[0]), key=lambda k: names[k])
+    colours = ["#4fc3f7", "#ffb74d", "#81c784", "#f06292"]
+    for c, k in zip(colours, keys):
+        ax.plot(t, [m[f"volts_{k}"] for m in mons], color=c, lw=1.4, label=f"{names[k]}")
+    if not keys:
+        ax.plot(t, [m["volts"] for m in mons], color=colours[0], lw=1.5, label="axis")
     ax.axvline(t_now, color=FG, lw=1.2)
-    if rotate is not None:
-        ax.axvline(rotate, color="#ef5350", lw=1.2, ls="--")
     ax.set_xlim(t[0], t[-1])
     ax.set_xlabel("arc time (ms)", fontsize=14)
+    ax.set_ylabel("voltage (V)", fontsize=14)
     ax.tick_params(labelsize=12)
-    ax.legend(fontsize=12, frameon=False, loc="upper right", ncol=2)
+    ax.legend(fontsize=13, frameon=False, loc="center left", bbox_to_anchor=(1.005, 0.5))
     for sp in ("top", "right"):
         ax.spines[sp].set_visible(False)
 
 
 def record_frame(d, i, n):
-    """Index of the snapshot for film frame i of n, the slow-down factor and the arc time (ms) of that snapshot."""
-    N = len(d["T_hist"])
-    k = int(round((N - 1) * i / max(n - 1, 1)))
-    th = d["t_hist"] if "t_hist" in d else np.zeros(N)
-    dt_film = (th[-1] - th[0]) / max(n - 1, 1) if N > 1 else 1.0
-    return k, (1.0 / FPS) / max(dt_film, 1e-30), float(th[k] * 1e3)
+    """Index of the snapshot for film frame i of n, the slow-down factor and the arc time (ms) from the first snapshot."""
+    N, s0 = len(d["T_hist"]), 0
+    k = s0 + int(round((N - 1 - s0) * i / max(n - 1, 1)))
+    th = d["t_hist"]
+    dt_film = (th[-1] - th[s0]) / max(n - 1, 1)
+    return k, (1.0 / FPS) / max(dt_film, 1e-30), float((th[k] - th[s0]) * 1e3)
 
 
 def seg_arc3d(i, n, out):
-    d = arc(A.arc)
+    d = arc(A.arc_snap or A.arc)
     s = i / max(n - 1, 1)
-    tracers = gas_particles(A.arc, n)[0][i] if s > 0.5 else None
-    img = arc_volume(A.arc, d["T"], (1500, 860), azimuth=-70 + 140 * smooth(s), elevation=30 + 10 * np.sin(np.pi * s), current=True, tracers=tracers)
-    fig = figure("The four arcs at one instant", "Glow: volume rendering of the net emission of the plasma (colour and opacity rise with "
-                 "it). Blue: current lines from the anode to the tips. " + ("White: gas carried by the flow. " if s > 0.5 else "") +
-                 f"Last instant of the time-accurate record, {sum(np.asarray(d['currents'])):.0f} A in all.", "2/8")
-    image(fig, img, [0.01, 0.13, 1500 / W, 860 / H])
+    gas = s > 0.45
+    tracers = gas_particles(A.arc_snap or A.arc, n)[0][i] if gas else None
+    img = arc_volume(A.arc_snap or A.arc, d["T"], (1500, 790), azimuth=-70 + 140 * smooth(s), elevation=30 + 10 * np.sin(np.pi * s), distance=92,
+                     current="J" in d, tracers=tracers)
+    fig = figure("Four arcs: light, current and gas", "Glow: light emitted by the argon plasma. Blue: current lines between the button and the "
+                 "tungsten tips. " + ("White: argon moved by the flow of this instant, drawn in from the side. " if gas else "") +
+                 f"Four-arc simulation, {grid_mm(d)} mm grid, 4 x 115 A, one instant.")
+    image(fig, img, [0.01, 0.14, 1500 / W, 790 / H])
     colourbar(fig, [0.83, 0.25, 0.013, 0.5], cmap("inferno", 0.25), 10 ** E_LOG[0], 10 ** E_LOG[1], "net emission (W/m3/sr)", log=True)
-    tagbox(fig, 0.985, 0.895, tag("arc"), ha="right")
+    tagbox(fig, 0.985, 0.895, "sim", ha="right")
     save(fig, out)
 
 
@@ -457,17 +449,18 @@ def seg_unsteady(i, n, out):
     d = arc(A.arc)
     k, slow, t_ms = record_frame(d, i, n)
     T = np.asarray(d["T_hist"][k], float)
-    img = arc_volume(A.arc, T, (1060, 700), azimuth=-50 + 20 * i / n, elevation=40, distance=98)
-    fig = figure("The arcs do not settle: a relaxation cycle", f"Slow motion: 1 s of film = {1e3 / slow:.2f} ms of arc time ({slow:,.0f} times slower). "
-                 "Left: emission seen obliquely. Right: emission summed along vertical lines of sight, as a camera above the furnace sees it.", "2/8")
-    image(fig, img, [0.005, 0.32, 1060 / W, 700 / H])
+    img = arc_volume(A.arc, T, (1000, 600), azimuth=-50 + 20 * smooth(i / max(n - 1, 1)), elevation=40, distance=104)
+    fig = figure("The arcs never settle", f"Four-arc simulation, {grid_mm(d)} mm grid, slowed {round(slow, -2):,.0f} times (1 s of film = "
+                 f"{1e3 / slow:.2f} ms). Left: emitted light, oblique view. Right: the light summed along vertical lines of sight, as a camera "
+                 "above the furnace records it. Bottom: " + ("voltage of each electrode." if "volts_0" in d["mon"][0] else
+                 "arc voltage along the furnace axis."))
+    image(fig, img, [0.01, 0.32, 1000 / W, 600 / H])
     ax = fig.add_axes([0.60, 0.36, 0.28, 0.46], facecolor=BG)
-    P = photo(d, T)
-    draw_photo(ax, d, P, title="seen from above", vmax=float(mean_photo(A.arc).max()) * 3)
-    a2 = fig.add_axes([0.06, 0.17, 0.88, 0.12], facecolor=BG)
+    draw_photo(ax, d, photo(d, T), title="seen from above", vmax=float(mean_photo(A.arc).max()) * 3)
+    a2 = fig.add_axes([0.06, 0.17, 0.84, 0.12], facecolor=BG)
     trace(a2, d, t_ms)
     fig.text(0.55, 0.36, f"t = {t_ms:5.2f} ms", fontsize=26, family="DejaVu Sans Mono", ha="right")
-    tagbox(fig, 0.985, 0.895, tag("arc"), ha="right")
+    tagbox(fig, 0.985, 0.895, "sim", ha="right")
     save(fig, out)
 
 
@@ -487,9 +480,9 @@ def seg_anode(i, n, out):
               ("current density, time mean (MA/m2)", jm, "plasma"), ("current density, rms (MA/m2)", js, "plasma")]
     tips, axes = np.asarray(d["tips"]) * 1e3, np.asarray(d["axes"])
     feet = tips - axes * (tips[:, 2] / axes[:, 2])[:, None]
-    fig = figure("What reaches the metal: time mean and fluctuation", f"Anode plane seen from above, over the {span:.1f} ms record "
-                 f"({len(d['hist_anode_t'])} samples). Heat flux: electrons and conduction (radiation not included). The fluctuation is "
-                 "comparable to the mean: the footprints wander through the cycle.", "4/8")
+    fig = figure("What reaches the button: mean and fluctuation", f"Anode plane seen from above: {len(d['hist_anode_t'])} samples over "
+                 f"{span:.1f} ms of the four-arc simulation ({grid_mm(d)} mm grid). Heat flux carried by electrons and by conduction "
+                 "(radiation not included). The fluctuation (rms) is of the same order as the mean: the arc roots wander.")
     for k, (title, f, cm) in enumerate(panels):
         x0 = 0.03 + 0.243 * k
         ax = fig.add_axes([x0, 0.33, 0.19, 0.50], facecolor=BG)
@@ -504,47 +497,8 @@ def seg_anode(i, n, out):
         ax.tick_params(labelsize=13)
         cb = fig.colorbar(im, cax=fig.add_axes([x0, 0.185, 0.19, 0.016]), orientation="horizontal")
         cb.ax.tick_params(labelsize=13)
-    tagbox(fig, 0.03, 0.885, tag("arc"))
+    tagbox(fig, 0.03, 0.885, "sim")
     fig.text(0.5, 0.25, "+  electrode tips      x  rod axes meet the button      circle  button edge, 9.5 mm", fontsize=18, ha="center", color="#4fc3f7")
-    save(fig, out)
-
-
-def seg_variants(i, n, out):
-    cases = [(A.arc, "assumed: tilt 35, ring 6 mm")] + [(p_, lab) for p_, lab in
-             ((A.arc_tilt25, "tilt 25, ring 6 mm"), (A.arc_ring9, "tilt 35, ring 9 mm")) if p_ and Path(p_).exists()]
-    fig = figure("Geometry is the main unknown", "Tilt, tip height and tip circle are not published. With the assumed values the rod axes meet "
-                 "the button close to the centre and the four attachments crowd together; the AlloyBot photographs show four separate arcs. "
-                 "Time means of each record, seen from above.", "4/8")
-    w = 0.92 / len(cases)
-    vmax = max(float(mean_photo(p_).max()) for p_, _ in cases)
-    for j, (p_, lab) in enumerate(cases):
-        d = arc(p_)
-        tips, axes = np.asarray(d["tips"]) * 1e3, np.asarray(d["axes"])
-        rf = float(np.mean(np.hypot(*(tips - axes * (tips[:, 2] / axes[:, 2])[:, None])[:, :2].T)))
-        ax = fig.add_axes([0.04 + w * j, 0.20, w * 0.8, 0.58], facecolor=BG)
-        draw_photo(ax, d, mean_photo(p_), title=f"{lab}\nrod axes reach the button {rf:.1f} mm off-centre", vmax=vmax)
-        tagbox(fig, 0.04 + w * j, 0.87, tag("arc", p_), size=12)
-    save(fig, out)
-
-
-def seg_stepped_arc(i, n, out):
-    d = arc(A.arc_stir)
-    k, slow, t_ms = record_frame(d, i, n)
-    mons = d["mon"]
-    tm = np.array([m["time"] for m in mons]) * 1e3
-    cur = mons[int(np.argmin(np.abs(tm - t_ms)))]["currents"]
-    rot = int(d["rotate_at"]) if "rotate_at" in d else -1
-    t_rot = float(tm[rot]) if 0 <= rot < len(tm) else None
-    fig = figure("Unequal currents: one quarter-turn of the 50/20/30/40 A pattern", f"Slow motion, 1 s of film = {1e3 / slow:.2f} ms ({slow:,.0f} times "
-                 "slower). At the dashed line the currents step a quarter turn clockwise, as the AlloyBot controller does every quarter period.", "6/8")
-    ax = fig.add_axes([0.05, 0.34, 0.40, 0.52], facecolor=BG)
-    draw_photo(ax, d, photo(d, np.asarray(d["T_hist"][k], float)), currents=cur, title="arcs seen from above", vmax=float(mean_photo(A.arc_stir).max()) * 3)
-    img = arc_volume(A.arc_stir, np.asarray(d["T_hist"][k], float), (900, 620), azimuth=-40, elevation=40, distance=98)
-    image(fig, img, [0.50, 0.32, 900 / W, 620 / H])
-    a2 = fig.add_axes([0.06, 0.17, 0.88, 0.11], facecolor=BG)
-    trace(a2, d, t_ms, rotate=t_rot)
-    fig.text(0.97, 0.36, f"t = {t_ms:5.2f} ms", fontsize=26, family="DejaVu Sans Mono", ha="right")
-    tagbox(fig, 0.985, 0.895, tag("arc", A.arc_stir), ha="right")
     save(fig, out)
 
 
@@ -584,11 +538,11 @@ def draw_plane(ax, pl, field, cm, lo, hi, vec=None, log=False, floor=0.0):
 
 
 def seg_cut(i, n, out):
-    d = arc(A.arc)
+    d = arc(A.arc_snap or A.arc)
     phi = 45.0 + 45.0 * smooth(i / max(n - 1, 1))
     pl = plane(d, phi)
     fig = figure(f"Side cut through the arcs, plane at {phi:.0f} deg", "Vertical plane through the furnace axis, turning from two electrodes (45 deg) to between them "
-                 "(90 deg), at the last instant of the record. Grey: rods. Top: temperature and gas velocity. Bottom: current density and current lines.", "2/8")
+                 "(90 deg), at one instant of the four-arc simulation. Grey: rods. Top: temperature and gas velocity. Bottom: current density and current lines.")
     a1 = fig.add_axes([0.04, 0.555, 0.74, 0.32], facecolor=BG)
     draw_plane(a1, pl, pl["T"], TCM(), *T_GAS)
     sub = (slice(4, None, 9), slice(3, None, 12))
@@ -603,7 +557,7 @@ def seg_cut(i, n, out):
     draw_plane(a2, pl, np.maximum(J, 0.1), cmap("plasma", 0.15), 0.1, 30, vec="J", log=True, floor=0.1e6)
     colourbar(fig, [0.83, 0.55, 0.013, 0.29], TCM(), *T_GAS, "gas temperature (K)")
     colourbar(fig, [0.83, 0.17, 0.013, 0.29], cmap("plasma", 0.15), 0.1, 30, "|J| (A/mm2)", log=True)
-    tagbox(fig, 0.985, 0.895, tag("arc"), ha="right")
+    tagbox(fig, 0.985, 0.895, "sim", ha="right")
     save(fig, out)
 
 
@@ -633,90 +587,6 @@ def gas_particles(path, frames, dt=None, sub=6, count=2500):
         pos.append(P * 1e3)
         temp.append(Ti(P))
     return np.array(pos), np.array(temp)
-
-
-def seg_gas(i, n, out):
-    import pyvista as pv
-    d = arc(A.arc)
-    pos, temp = gas_particles(A.arc, n)
-    p = plotter((1000, 800))
-    add_rods(p, d)
-    p.add_mesh(anode_disk(), color="#6b6f78")
-    g = arc_grid(d)
-    s = g.contour([10000.0], scalars="T")
-    p.add_mesh(s, color="#ffcc80", opacity=0.15)
-    pts = pv.PolyData(pos[i])
-    pts["T"] = temp[i]
-    p.add_mesh(pts, scalars="T", cmap=TCM(), clim=T_GAS, point_size=7, render_points_as_spheres=True, show_scalar_bar=False)
-    camera(p, -45 + 30 * i / n, 48, 82, focus=(0, 0, 2.5))
-    img = p.screenshot(return_img=True)
-    p.close()
-    fig = figure("Cold gas drawn into the arcs", "Left: particles moved by the simulated gas velocity, coloured by gas temperature "
-                 f"(1 s of film = {GAS_DT * FPS * 1e3:.2f} ms); pale: 10 kK. Right: equilibrium ionisation degree (one-fluid LTE "
-                 "model: no separate neutral fluid).", "3/8")
-    image(fig, img, [0.005, 0.14, 1000 / W, 800 / H])
-    colourbar(fig, [0.535, 0.22, 0.010, 0.52], TCM(), *T_GAS, "particle temperature (K)")
-    pl = plane(d, 45.0)
-    alpha = saha(np.maximum(pl["T"], 300.0))[0]
-    a2 = fig.add_axes([0.685, 0.40, 0.30, 0.40], facecolor=BG)
-    draw_plane(a2, pl, np.maximum(alpha, 1e-6), cmap("viridis", 0.1), 1e-6, 1.0, log=True)
-    cs = a2.contour(pl["s"], pl["z"], np.where(pl["solid"] > 0.5, np.nan, pl["T"]), levels=[3000, 6000, 10000, 14000], colors="white", linewidths=0.8)
-    a2.clabel(cs, fmt=lambda v: f"{v / 1e3:.0f} kK", fontsize=13)
-    colourbar(fig, [0.685, 0.25, 0.30, 0.018], cmap("viridis", 0.1), 1e-6, 1.0, "ionisation degree n_i / (n_i + n_a)", log=True)
-    fig.text(0.685, 0.835, "plane through two electrodes (45 deg);\nSaha equilibrium of Ar, Ar+, e-, 1 atm", fontsize=16, color=DIM, va="center")
-    tagbox(fig, 0.02, 0.88, tag("arc"))
-    tagbox(fig, 0.685, 0.89, tag("arc"))
-    save(fig, out)
-
-
-def sheath_numbers(ln_lambda=4.0, q_en=1e-20):
-    """Debye length and electron mean free path v_th / (nu_ei + nu_en) in LTE argon at 1 atm; rates as in alloybot.theory.hall_parameter."""
-    rows = []
-    for T in (10000.0, 15000.0):
-        _, ne, na = saha(T)
-        v_th = np.sqrt(8 * KB * T / (np.pi * ME))
-        nu_ei = 4 * np.sqrt(2 * np.pi) / 3 * ne * QE**4 * ln_lambda / ((4 * np.pi * EPS0) ** 2 * np.sqrt(ME) * (KB * T) ** 1.5)
-        rows.append((T, ne, np.sqrt(EPS0 * KB * T / (ne * QE**2)), v_th / (nu_ei + na * q_en * v_th)))
-    return rows
-
-
-def seg_sheath(i, n, out):
-    import matplotlib.patches as mp
-    fig = figure("Electrode sheaths: not simulated", "The twin replaces these layers by boundary conditions: the cathode current density of "
-                 "Hsu et al. (1983) on the tip plane; anode heat = electron flux x (4.5 V + 5kT/2e) + conduction + radiation.", "4/8")
-    a = 0.3 + 0.7 * smooth(i / 15)
-    ax = fig.add_axes([0.02, 0.15, 0.45, 0.72], facecolor=BG)
-    ax.set_xlim(0, 10)
-    ax.set_ylim(0, 10)
-    ax.set_axis_off()
-    ax.add_patch(mp.Polygon([[2.2, 10], [5.8, 10], [5.8, 7.4], [4, 5.2], [2.2, 7.4]], fc="#b8bcc4", alpha=a))
-    ax.add_patch(mp.Polygon([[2.2, 7.4], [4, 5.2], [5.8, 7.4], [6.0, 7.2], [4, 4.8], [2.0, 7.2]], fc="#1e88e5", alpha=0.9 * a))
-    ax.add_patch(mp.Polygon([[2.0, 7.2], [4, 4.8], [6.0, 7.2], [6.4, 6.8], [4, 4.1], [1.6, 6.8]], fc="#ffb300", alpha=0.6 * a))
-    ax.text(4, 8.7, "cathode\n(tungsten)", ha="center", va="center", fontsize=18, color="#16181d")
-    ax.annotate("space-charge sheath\n(cathode fall): a few lambda_D", xy=(5.1, 6.1), xytext=(6.6, 7.6), fontsize=17, va="center",
-                arrowprops=dict(arrowstyle="-", color=DIM))
-    ax.annotate("ionisation layer: several\nelectron mean free paths", xy=(5.4, 5.6), xytext=(6.6, 5.4), fontsize=17, va="center",
-                arrowprops=dict(arrowstyle="-", color=DIM))
-    ax.text(4, 3.1, "LTE plasma column (simulated)", ha="center", fontsize=18, color="#ffcc80")
-    ax.add_patch(mp.Rectangle((0.3, 0.2), 9.4, 0.9, fc="#8d96a3", alpha=a))
-    ax.add_patch(mp.Rectangle((0.3, 1.1), 9.4, 0.3, fc="#1e88e5", alpha=0.9 * a))
-    ax.text(5, 0.62, "anode: button surface", ha="center", va="center", fontsize=17, color="#16181d")
-    ax.text(5, 1.85, "anode layer: similar scales", ha="center", fontsize=17)
-    ax2 = fig.add_axes([0.50, 0.15, 0.48, 0.72], facecolor=BG)
-    ax2.set_axis_off()
-    ax2.text(0, 0.90, r"$\lambda_D = \left(\varepsilon_0 k_B T_e \,/\, n_e e^2\right)^{1/2}$", fontsize=30, transform=ax2.transAxes)
-    ax2.text(0, 0.76, r"$\lambda_e = \bar v_e \,/\, (\nu_{ei} + n_a Q_{en} \bar v_e)$", fontsize=30, transform=ax2.transAxes)
-    ax2.text(0, 0.65, "nu_ei: Spitzer, ln Lambda = 4;  Q_en = 1e-20 m2 (as alloybot/theory.py)\nn_e, n_a: Saha equilibrium of argon, 1 atm, T_e = T",
-             fontsize=17, color=DIM, transform=ax2.transAxes, va="top")
-    mono = dict(fontsize=19, family="DejaVu Sans Mono", transform=ax2.transAxes)
-    ax2.text(0, 0.45, " T (K)    n_e (m^-3)   lambda_D (um)   lambda_e (um)", **mono)
-    for k, (T, ne, ld, mfp) in enumerate(sheath_numbers()):
-        ax2.text(0, 0.37 - 0.07 * k, f"{T:6.0f}   {ne:9.1e}   {ld * 1e6:10.3f}   {mfp * 1e6:12.2f}", **mono)
-    ax2.text(0, 0.12, "Order-of-magnitude scales: 90 to 12 000 times smaller than the\n0.25 mm grid spacing at the tips, so the layers are not resolved.",
-             fontsize=19, transform=ax2.transAxes, va="center")
-    tagbox(fig, 0.02, 0.885, "est")
-    tagbox(fig, 0.50, 0.885, "est")
-    save(fig, out)
 
 
 # ---- pool scenes
@@ -763,7 +633,7 @@ def pool_scene(d, k, size, azimuth, elevation=32.0, particles=None, arrows=True,
         pts = pv.PolyData(particles[0])
         pts["c"] = particles[1]
         p.add_mesh(pts, scalars="c", cmap=["#80deea", "#ff8a65"], clim=(0, 1), point_size=7, render_points_as_spheres=True, show_scalar_bar=False)
-    camera(p, azimuth, elevation, 64, focus=(0, 0, -5.0), zoom=zoom)
+    camera(p, azimuth, elevation, 70, focus=(0, 0, -7.5), zoom=zoom)
     img = p.screenshot(return_img=True)
     p.close()
     return img
@@ -776,7 +646,7 @@ def melt_numbers(d, k):
     return frac, float(d["T"][k].max())
 
 
-def seg_pool3d(i, n, out, t0, t1, title, caption, number):
+def seg_pool3d(i, n, out, t0, t1, title, caption, number=""):
     d = pool(A.pool)
     t = t0 + (t1 - t0) * i / max(n - 1, 1)
     k = pool_index(d, t)
@@ -792,7 +662,7 @@ def seg_pool3d(i, n, out, t0, t1, title, caption, number):
     fig.text(0.78, 0.555, "cyan: melting front\n(liquid fraction 0.5)", fontsize=18, color="#4dd0e1")
     colourbar(fig, [0.79, 0.17, 0.013, 0.34], MCM(), *T_METAL, "metal temperature (K)")
     colourbar(fig, [0.90, 0.17, 0.013, 0.34], cmap("viridis"), 0, 0.5, "surface speed (m/s)")
-    tagbox(fig, 0.78, 0.90, tag("pool"))
+    tagbox(fig, 0.78, 0.90, "sim")
     save(fig, out)
 
 
@@ -800,7 +670,7 @@ def seg_melt(i, n, out):
     d = pool(A.pool)
     seg_pool3d(i, n, out, 0.0, float(d["t_tracer"]) - 0.2, "The button melts",
                f"From 300 K, heated by {A.pool_note}; hearth contact {float(d['h_contact']):.0f} W/m2K solid, "
-               f"{float(d['h_liquid']) if 'h_liquid' in d else float(d['h_contact']):.0f} liquid. A solid skull stays on the hearth. Cut-away, time-lapse.", "5/8")
+               f"{float(d['h_liquid']) if 'h_liquid' in d else float(d['h_contact']):.0f} liquid. A solid skull stays on the hearth. Cut-away, time-lapse.")
 
 
 @lru_cache(None)
@@ -844,11 +714,11 @@ def seg_flow(i, n, out):
     img = pool_scene(d, k, (1450, 860), azimuth=-70 + 20 * i / n, elevation=40, particles=(pos[i], colour), front=False)
     fig = figure("Flow inside the pool", f"Particles carried by the simulated melt velocity at t = {t:.1f} s (slow motion: 1 s of film = "
                  f"{8e-4 * FPS * 1e3:.0f} ms), coloured by starting height: orange upper half, blue lower half. "
-                 "Arrows: surface velocity.", "5/8")
+                 "Arrows: surface velocity.")
     image(fig, img, [0.01, 0.13, 1450 / W, 860 / H])
     colourbar(fig, [0.79, 0.17, 0.013, 0.34], MCM(), *T_METAL, "metal temperature (K)")
     colourbar(fig, [0.90, 0.17, 0.013, 0.34], cmap("viridis"), 0, 0.5, "surface speed (m/s)")
-    tagbox(fig, 0.78, 0.90, tag("pool"))
+    tagbox(fig, 0.78, 0.90, "sim")
     save(fig, out)
 
 
@@ -872,7 +742,7 @@ def surface_panel(ax, d, k, title):
     ax.quiver(X[sel], Y[sel], U[0][sel], U[1][sel], color="white", scale=6.0, width=0.004)
     th = np.linspace(0, 2 * np.pi, 200)
     ax.plot(9.5 * np.cos(th), 9.5 * np.sin(th), color=DIM, lw=1)
-    ax.set(xlim=(-10.5, 10.5), ylim=(-10.5, 10.5), aspect="equal")
+    ax.set(xlim=(-10.5, 10.5), ylim=(-10.5, 10.5), aspect="equal", xticks=[-10, -5, 0, 5, 10], yticks=[-10, -5, 0, 5, 10])
     ax.set_title(title, fontsize=19, color=FG)
     ax.tick_params(labelsize=13)
 
@@ -883,7 +753,7 @@ def seg_tracer(i, n, out):
     t = t0 + (t1 - t0) * i / max(n - 1, 1)
     k = pool_index(d, t)
     fig = figure("Stirring: surface flow and a composition tracer", f"Tracer released in the lower half of the liquid at t = {t0:.0f} s. Left: surface temperature and "
-                 "velocity (0.5 m/s = 1/12 of the panel). Middle: tracer on the plane y = 0. Right: its spread in the liquid.", "5/8")
+                 "velocity (0.5 m/s = 1/12 of the panel). Middle: tracer on the plane y = 0. Right: its spread in the liquid.")
     a1 = fig.add_axes([0.03, 0.30, 0.28, 0.52], facecolor=BG)
     surface_panel(a1, d, k, "surface temperature and velocity")
     a1.set_xlabel("x (mm)", fontsize=15)
@@ -893,7 +763,7 @@ def seg_tracer(i, n, out):
     a2.pcolormesh(d["xe"], d["ze"], c.T, cmap=cmap("cividis"), vmin=0, vmax=1, shading="flat", rasterized=True)
     sk = np.where(np.asarray(d["metal"])[:, j, :], d["f"][k][:, j, :], np.nan)
     a2.contour(d["xc"], d["zc"], sk.T, levels=[0.5], colors="#4dd0e1", linewidths=1.5)
-    a2.set(aspect="equal", xlim=(-10.5, 10.5), ylim=(d["ze"][0], 0.3))
+    a2.set(aspect="equal", xlim=(-10.5, 10.5), ylim=(d["ze"][0], 0.3), xticks=[-10, -5, 0, 5, 10])
     a2.set_title("tracer, plane y = 0 (cyan: melting front)", fontsize=19, color=FG)
     a2.set_xlabel("x (mm)", fontsize=15)
     a2.tick_params(labelsize=13)
@@ -914,7 +784,7 @@ def seg_tracer(i, n, out):
     colourbar(fig, [0.03, 0.215, 0.28, 0.016], MCM(), *T_METAL, "surface temperature (K)")
     colourbar(fig, [0.36, 0.215, 0.30, 0.016], cmap("cividis"), 0, 1, "tracer concentration")
     fig.text(0.72, 0.84, f"t = {d['t'][k]:5.1f} s", fontsize=30, family="DejaVu Sans Mono")
-    tagbox(fig, 0.03, 0.87, tag("pool"))
+    tagbox(fig, 0.03, 0.87, "sim")
     save(fig, out)
 
 
@@ -929,16 +799,15 @@ def seg_forces(i, n, out):
     work = np.abs(np.asarray(d["work"])[sel]).mean(0)
     share = 100 * work / work.sum()
     fig = figure("What drives the melt: Marangoni against Lorentz", "Marangoni (surface tension) stress and the depth-integrated Lorentz force, "
-                 "same unit and scale. Right: share of the work each force does on the liquid, mean of the last 5 s with arcs on.", "5/8")
+                 "same unit and scale. Right: share of the work each force does on the liquid, mean of the last 5 s with arcs on.")
     vmax = float(np.nanmax([np.nanmax(mar), np.nanmax(lor)]))
     for j, (title, f) in enumerate((("Marangoni stress (Pa)", mar), ("horizontal Lorentz force, depth-integrated (Pa)", lor))):
         ax = fig.add_axes([0.03 + 0.31 * j, 0.30, 0.27, 0.52], facecolor=BG)
         ax.pcolormesh(d["xe"], d["xe"], f.T, cmap=cmap("viridis"), vmin=0, vmax=vmax, shading="flat", rasterized=True)
-        ax.set(xlim=(-10.5, 10.5), ylim=(-10.5, 10.5), aspect="equal")
+        ax.set(xlim=(-10.5, 10.5), ylim=(-10.5, 10.5), aspect="equal", xticks=[-10, -5, 0, 5, 10], yticks=[-10, -5, 0, 5, 10])
         ax.set_title(title, fontsize=19, color=FG)
         ax.tick_params(labelsize=13)
         ax.set_xlabel("x (mm)", fontsize=15)
-        tagbox(fig, 0.03 + 0.31 * j, 0.87, tag("pool"))
     colourbar(fig, [0.03, 0.215, 0.58, 0.016], cmap("viridis"), 0, vmax, "force per unit surface area (Pa)")
     ax = fig.add_axes([0.70, 0.30, 0.27, 0.48], facecolor=BG)
     names = ["Lorentz", "Marangoni", "buoyancy", "gas shear"]
@@ -951,7 +820,7 @@ def seg_forces(i, n, out):
     ax.tick_params(labelsize=16)
     for sp in ("top", "right"):
         ax.spines[sp].set_visible(False)
-    tagbox(fig, 0.70, 0.87, tag("pool"))
+    tagbox(fig, 0.985, 0.895, "sim", ha="right")
     save(fig, out)
 
 
@@ -963,38 +832,35 @@ def rotated(a, k):
 
 def seg_stepped(i, n, out):
     d, ds = pool(A.pool), pool(A.pool_stir)
-    a, b = arc(A.arc), arc(A.arc_stir)
+    a, b = arc(A.arc_pool or A.arc), arc(A.arc_stir)
     t0 = float(ds["t"][-1]) - 4.0
     t = t0 + 4.0 * i / max(n - 1, 1)
     period = float(ds["maps_period"]) or 1.0
     ph = int(np.floor(4 * t / period)) % 4
     rot = int(b["rotate_at"]) if "rotate_at" in b else -1
     pre = max(1, rot // 3) if rot > 0 else None  # snapshots (every 3 updates) before the arc run's own quarter turn
-    fig = figure("The melt under stepped and steady currents", "Real time. Each melt is driven by the time-mean anode maps of its arc run; "
-                 f"the stepped pattern turns a quarter clockwise every {period / 4:.2f} s. The cases also differ in power (460 against 140 A).", "6/8")
-    photos = (mean_photo(A.arc), rotated(mean_photo(A.arc_stir, 0, pre), ph))
+    fig = figure("The melt under steady and stepped currents", "Real time. Each melt is driven by the time-mean anode maps of its four-arc "
+                 f"simulation ({grid_mm(a)} mm grid); the stepped pattern turns a quarter clockwise every {period / 4:.2f} s, as the AlloyBot "
+                 "controller does. The two cases also differ in total current (460 A against 140 A).")
+    photos = (mean_photo(A.arc_pool or A.arc), rotated(mean_photo(A.arc_stir, 0, pre), ph))
     vmax = float(max(p_.max() for p_ in photos))
-    cur = np.asarray(b["currents"])  # currents at the end of the arc record
-    if rot > 0:
-        cur = np.asarray(b["mon"][0]["currents"])
+    cur = np.asarray(b["mon"][0]["currents"]) if rot > 0 else np.asarray(b["currents"])
     heads = ("4 x 115 A = 460 A, steady", "50/20/30/40 A = 140 A, stepped")
     for j in range(2):
         x0 = 0.03 + 0.49 * j
         fig.text(x0 + 0.21, 0.865, heads[j], fontsize=24, weight="bold", ha="center")
-        ax = fig.add_axes([x0, 0.34, 0.20, 0.45], facecolor=BG)
-        dj = (a, b)[j]
-        draw_photo(ax, dj, photos[j], currents=None if j == 0 else [cur[(q + ph) % 4] for q in range(4)], title="arcs, time mean", vmax=vmax)
-        tagbox(fig, x0, 0.275, tag("arc", (A.arc, A.arc_stir)[j]), size=11)
+        ax = fig.add_axes([x0, 0.34, 0.19, 0.45], facecolor=BG)
+        draw_photo(ax, (a, b)[j], photos[j], currents=None if j == 0 else [cur[(q + ph) % 4] for q in range(4)], title="arcs, time mean", vmax=vmax)
         dd = (d, ds)[j]
         k = pool_index(dd, t)
-        ax = fig.add_axes([x0 + 0.22, 0.34, 0.20, 0.45], facecolor=BG)
+        ax = fig.add_axes([x0 + 0.235, 0.34, 0.19, 0.45], facecolor=BG)
         surface_panel(ax, dd, k, "melt surface")
         ax.set_xlabel("x (mm)", fontsize=14)
         frac, _ = melt_numbers(dd, k)
-        fig.text(x0 + 0.42, 0.235, f"melt fraction {frac:.2f}", fontsize=17, va="center", ha="right")
-        tagbox(fig, x0 + 0.42, 0.275, tag("pool"), size=13, ha="right")
+        fig.text(x0 + 0.42, 0.255, f"melt fraction {frac:.2f}", fontsize=17, va="center", ha="right")
+    tagbox(fig, 0.985, 0.94, "sim", ha="right")
     fig.text(0.5, 0.80, f"t = {t:5.2f} s", fontsize=26, family="DejaVu Sans Mono", ha="center")
-    colourbar(fig, [0.55, 0.175, 0.36, 0.014], MCM(), *T_METAL, "surface temperature (K); arrows: velocity")
+    colourbar(fig, [0.30, 0.175, 0.40, 0.014], MCM(), *T_METAL, "surface temperature (K); arrows: surface velocity")
     save(fig, out)
 
 
@@ -1012,7 +878,7 @@ def seg_cooling(i, n, out):
     k = pool_index(d, t_off + t)
     fig = figure("The cooling curve after arc-off", "The design study ranks a pyrometer reading 10 and 30 s after arc-off as the most informative "
                  f"measurement of the hearth contact (results/design). Here: {float(d['h_contact']):.0f} W/m2K solid, "
-                 f"{float(d['h_liquid']) if 'h_liquid' in d else float(d['h_contact']):.0f} liquid.", "7/8")
+                 f"{float(d['h_liquid']) if 'h_liquid' in d else float(d['h_contact']):.0f} liquid.")
     a1 = fig.add_axes([0.03, 0.27, 0.27, 0.56], facecolor=BG)
     surface_panel(a1, d, k, "surface temperature")
     a1.set_xlabel("x (mm)", fontsize=14)
@@ -1035,7 +901,7 @@ def seg_cooling(i, n, out):
     for sp in ("top", "right"):
         a2.spines[sp].set_visible(False)
     colourbar(fig, [0.03, 0.175, 0.27, 0.016], MCM(), *T_METAL, "surface temperature (K)")
-    tagbox(fig, 0.03, 0.88, tag("pool"))
+    tagbox(fig, 0.03, 0.88, "sim")
     save(fig, out)
 
 
@@ -1045,31 +911,147 @@ def seg_freeze(i, n, out):
                f"All four arcs are switched off at t = {float(d['t_off']):.0f} s; the cooled hearth draws the heat out through the skull and "
                f"the melt fraction falls from {melt_numbers(d, pool_index(d, float(d['t_off'])))[0]:.2f} to "
                f"{melt_numbers(d, pool_index(d, min(float(d['t'][-1]), float(d['t_off']) + 15.0)))[0]:.2f} "
-               f"by t = {min(float(d['t'][-1]), float(d['t_off']) + 15.0):.0f} s. Cut-away view.", "7/8")
+               f"by t = {min(float(d['t'][-1]), float(d['t_off']) + 15.0):.0f} s. Cut-away view.")
 
 
 def seg_closing(i, n, out):
-    fig = figure("What the twin supports today", "Source: results/STATUS.md and the READMEs it links (2026-12-04). Arc benchmarks and the "
-                 "furnace runs are being recomputed after the 2026-12-04 arc fixes; the furnace numbers in this film are preliminary.", "8/8")
-    items = [("supported", "Argon transport properties within 10 % of Murphy and Arundell (1994) up to 15 kK; enthalpy is the integral of cp."),
-             ("supported", "Arc field closure against exact results: azimuthal-mean B within 3 % of mu0 I_enc / (2 pi r) on two grids;\n"
-                           "pinch on the axis at the tip plane within 10 % of (ln 2 - 1/2) mu0 I j_max / (2 pi)."),
-             ("supported", "Melt model: Stefan front within 0.05 %; tin-melting benchmark 0.588-0.599 against 0.6; Marangoni surface speed\n"
-                           "0.48-0.52 m/s against the 0.48 m/s estimate; one-arc Lorentz speed 0.64-0.70 of the estimate."),
-             ("not yet", "Spot-weld depth 1.9-3.5 times too shallow; the effect of stepping the currents on mixing is unresolved;\n"
-                         "25 cm3 does not fully melt in the admissible contact-conductance window.")]
+    fig = figure("Main results", "Sources: results/STATUS.md and the results READMEs of the repository (2026-12-05).")
+    items = [("arc model", "Against the reference calculation of Hsu et al. (1983) at 200 A: peak temperature within 6 %, mass flow within 8 %, "
+                           "voltage 16 % low; jet speed and tip pressure 42-48 % low."),
+             ("four arcs", "4 x 115 A on a 0.2 mm grid: the arcs oscillate with a period of 1.5-2.2 ms (0.4 to 0.1 mm grids); 6.5 kW reaches the "
+                           "anode plane, 79 % of it inside the button."),
+             ("melt model", "Surface-speed limit 0.48 m/s against the closed form 0.48 m/s; tin melting 0.588-0.599 against 0.6; spot-weld depth "
+                            "2 to 6 times shallower than measured."),
+             ("mixing", "One flip homogenises a 3.4 cm3 Ti-Nb button (spread 0.141 → 0.056 → 0.001); 10 cm3 needs 3-4 melts. Stepping the "
+                        "currents every 0.2-5 s changes the melt fraction by less than 0.005."),
+             ("gas", "Argon transport properties within 10 % of Murphy and Arundell (1994) up to 15 kK.")]
     for k, (kind, text) in enumerate(items):
-        a = smooth((i - 10 * k) / 15)
-        colour = "#66bb6a" if kind == "supported" else "#ffb74d"
-        fig.text(0.05, 0.80 - 0.165 * k, kind, fontsize=22, weight="bold", color=colour, alpha=a, va="top")
-        fig.text(0.17, 0.80 - 0.165 * k, textwrap.fill(text.replace("\n", " "), 92), fontsize=23, alpha=a, va="top", linespacing=1.35)
+        a = smooth((i - 8 * k) / 12)
+        y = 0.83 - 0.135 * k
+        fig.text(0.05, y, kind, fontsize=22, weight="bold", color="#4fc3f7", alpha=a, va="top")
+        fig.text(0.19, y, textwrap.fill(text, 98), fontsize=21, alpha=a, va="top", linespacing=1.35)
     save(fig, out)
 
 
+def grid_mm(d):
+    return f"{float(np.diff(d['mm'][0]).min()):.2g}"
+
+
+def seg_end(i, n, out):
+    fig = figure("", "")
+    a = smooth(i / 15)
+    fig.text(0.5, 0.57, "AlloyBot furnace model", fontsize=56, weight="bold", ha="center", color=FG, alpha=a)
+    fig.text(0.5, 0.46, "https://rogeriojorge.github.io/alloybot-arc-confinement/", fontsize=32, ha="center", color="#4fc3f7", alpha=a)
+    fig.text(0.5, 0.38, "results, methods and a reduced model that runs in the browser", fontsize=22, ha="center", color=DIM, alpha=a)
+    save(fig, out)
+
+
+@lru_cache(None)
+def remelt_data(path, melts=2):
+    """Composition spread and melt fraction of a run_pool.remelt result (JSON): melt k is logged with the arcs on; the
+    cooling after it is drawn as a straight line to the solid value. Times in s, flips at the end of each cooling."""
+    r = json.loads(Path(path).read_text())
+    t, sd, mf, on, flips, marks = [0.0], [r["c_sd_initial"]], [0.0], [1], [], [(0.0, r["c_sd_initial"])]
+    for m in r["melts"][:melts]:
+        h = np.asarray(m["history"], float)
+        t += list(h[:, 0]); sd += list(h[:, 2]); mf += list(h[:, 1]); on += [1] * len(h)
+        t_end = h[-1, 0] + r["t_off"]
+        t.append(t_end); sd.append(m["c_sd_solid"]); mf.append(m["melt_left"]); on.append(0)
+        marks.append((t_end, m["c_sd_solid"]))
+        flips.append(t_end)
+    return dict(r=r, t=np.array(t), sd=np.array(sd), mf=np.array(mf), on=np.array(on), flips=flips[:-1], marks=marks)
+
+
+def seg_remelt(i, n, out):
+    import matplotlib as mpl
+    d = remelt_data(A.remelt)
+    r, flip_frames = d["r"], 45
+    t_end = float(d["t"][-1])
+    tf = d["flips"][0] if d["flips"] else None
+    na = n - (flip_frames if tf is not None else 0)
+    pre = int(round(na * tf / t_end)) if tf is not None else na
+    if i < pre:  # each part reaches its end after 85 % of its frames and holds there
+        t, ang = (tf or t_end) * min(1.0, i / (0.85 * pre)) - (1e-6 if tf is not None else 0.0), 0.0
+    elif i < pre + flip_frames:
+        t, ang = tf - 1e-6, smooth((i - pre) / (flip_frames - 1))
+    else:
+        t, ang = tf + (t_end - tf) * min(1.0, (i - pre - flip_frames) / (0.85 * (na - pre))), 0.0
+    k = int(np.searchsorted(d["t"], t, side="right")) - 1
+    on = bool(d["on"][min(k + 1, len(d["on"]) - 1)]) and ang == 0.0 and d["mf"][min(k + 1, len(d["mf"]) - 1)] > 0
+    melt = 1 + sum(t >= f for f in d["flips"])
+    vol = np.pi * r["R"] ** 2 * r["H"] * 1e6
+    fig = figure("Flip and remelt: two metals become one alloy", f"Ti-Nb button, {vol:.1f} cm3, {r['c_layer'] * 100:.0f} % Nb in the bottom third: "
+                 f"melt {r['t_on']:.0f} s under four 115 A arc spots, {r['t_off']:.0f} s off, turn over, melt again. Right: composition spread "
+                 "(standard deviation of the Nb mass fraction) from the 3-D melt simulation. Left: the solid skull keeps the Nb-rich layer "
+                 "until the flip turns it up.")
+    ax = fig.add_axes([0.04, 0.24, 0.36, 0.58], facecolor=BG)
+    col = remelt_column(d, t)
+    cm = cmap("viridis")
+    s = np.cos(np.pi * ang)
+    zm = 5.0
+    img = np.repeat(col[::-1][:, None], 2, 1)  # bottom row first
+    ax.imshow(img, cmap=cm, vmin=0, vmax=r["c_layer"], origin="lower", extent=(-6, 6, zm - 5 * s, zm + 5 * s), aspect="auto", interpolation="nearest")
+    ax.add_patch(mpl.patches.Rectangle((-6, zm - 5 * abs(s)), 12, 10 * abs(s), fill=False, ec=DIM, lw=1.5))
+    if on:
+        depth = 10 * d["mf"][min(k + 1, len(d["mf"]) - 1)]
+        ax.plot([-6, 6], [10 - depth] * 2, color="#4dd0e1", lw=2.5)
+        ax.text(6.3, 10 - depth, "melting\nfront", color="#4dd0e1", fontsize=15, va="center")
+        for x0 in (-3.0, 3.0):
+            ax.annotate("", xy=(x0 * 0.7, 10.4), xytext=(x0, 14.0), arrowprops=dict(arrowstyle="-|>", color="#ffcc80", lw=3))
+    ax.add_patch(mpl.patches.Rectangle((-9, -1.6), 18, 1.6, fc="#b87333", ec="none"))
+    ax.text(0, -0.8, "copper hearth", ha="center", va="center", fontsize=15, color="#16181d")
+    state = "turning the button over" if ang > 0 else (f"melt {melt}: arcs on" if on else f"melt {melt}: arcs off, solid")
+    ax.text(0, 15.5, state, ha="center", fontsize=24, color="#ffcc80" if on else (FG if ang > 0 else "#4fc3f7"))
+    ax.set(xlim=(-9, 9), ylim=(-1.6, 17.0))
+    ax.set_axis_off()
+    colourbar(fig, [0.06, 0.215, 0.32, 0.016], cm, 0, r["c_layer"], "Nb mass fraction")
+    tagbox(fig, 0.04, 0.885, "sch")
+    a2 = fig.add_axes([0.52, 0.27, 0.43, 0.53], facecolor=BG)
+    T, SD = d["t"], d["sd"]
+    for a, b in zip(np.r_[0, d["flips"]], [x - r["t_off"] for x in d["flips"]] + [T[-1] - r["t_off"]]):
+        a2.axvspan(a, b, color="#ffcc80", alpha=0.10, lw=0)
+    show = T <= t + 1e-9
+    a2.semilogy(np.r_[T[show], t], np.r_[SD[show], np.exp(np.interp(t, T, np.log(SD)))], color="#4dd0e1", lw=2.5)
+    for tm, v in d["marks"]:
+        if tm <= t + 1e-9:
+            a2.plot(tm, v, "o", color=FG, ms=10)
+            a2.annotate(f"{v:.3f}", (tm, v), xytext=(10, 8), textcoords="offset points", fontsize=21, color=FG)
+    for f in d["flips"]:
+        if f <= t + 1e-9 or ang > 0:
+            a2.axvline(f, color=DIM, lw=1.2, ls="--")
+            a2.text(f, 0.45, " flip", color=DIM, fontsize=17, va="top")
+    a2.set(xlim=(0, T[-1] * 1.04), ylim=(4e-4, 0.5))
+    a2.set_xlabel("time (s)", fontsize=16)
+    a2.set_ylabel("composition spread", fontsize=16)
+    a2.tick_params(labelsize=14)
+    for sp in ("top", "right"):
+        a2.spines[sp].set_visible(False)
+    a2.text(0.99, 0.97, "shaded: arcs on", transform=a2.transAxes, ha="right", va="top", fontsize=15, color="#ffcc80")
+    fig.text(0.52, 0.86, f"t = {max(t, 0.0):5.1f} s", fontsize=28, family="DejaVu Sans Mono")
+    tagbox(fig, 0.95, 0.86, "sim", ha="right")
+    save(fig, out)
+
+
+def remelt_column(d, t, n=240):
+    """Schematic composition column (top first): the molten depth (taken equal to the melt fraction) is fully mixed while the
+    arcs are on, the skull below keeps its composition, and each flip reverses the column. Mass is conserved."""
+    r = d["r"]
+    z = (np.arange(n) + 0.5) / n
+    col = np.where(z > 1 - r["layer"], r["c_layer"], 0.0)
+    for k, (tk, fk, onk) in enumerate(zip(d["t"], d["mf"], d["on"])):
+        if tk > t:
+            break
+        if onk and fk > 0:
+            m = max(1, int(round(fk * n)))
+            col[:m] = col[:m].mean()
+        if any(abs(tk - f) < 1e-9 for f in d["flips"]) and not onk:
+            col = col[::-1].copy()
+    return col
+
+
 RENDER = {"title": seg_title, "geometry": seg_geometry, "arc3d": seg_arc3d, "cut": seg_cut, "unsteady": seg_unsteady, "anode": seg_anode,
-          "variants": seg_variants, "gas": seg_gas, "sheath": seg_sheath, "melt": seg_melt, "flow": seg_flow, "tracer": seg_tracer,
-          "forces": seg_forces, "stepped_arc": seg_stepped_arc, "stepped": seg_stepped, "freeze": seg_freeze, "cooling": seg_cooling,
-          "closing": seg_closing}
+          "melt": seg_melt, "flow": seg_flow, "tracer": seg_tracer, "forces": seg_forces, "remelt": seg_remelt, "stepped": seg_stepped,
+          "freeze": seg_freeze, "cooling": seg_cooling, "closing": seg_closing, "end": seg_end}
 
 
 def init(args):
@@ -1107,17 +1089,15 @@ def encode(frames, out, height, limit_mb):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--arc", required=True)
+    ap.add_argument("--arc", required=True, help="time-accurate arc record (run_movie_case.py arc_time) of the unsteady and anode segments")
+    ap.add_argument("--arc-snap", default="", help="full fields of one state (results/arc/full) for the arc3d and cut segments, optional")
+    ap.add_argument("--arc-pool", default="", help="arc record whose time-mean anode maps drove --pool (default --arc)")
     ap.add_argument("--arc-stir", required=True)
     ap.add_argument("--pool", required=True)
     ap.add_argument("--pool-stir", required=True)
-    ap.add_argument("--arc-tilt25", default="", help="geometry variant (time-accurate record), optional")
-    ap.add_argument("--arc-ring9", default="", help="geometry variant (time-accurate record), optional")
+    ap.add_argument("--remelt", required=True, help="run_pool.py remelt result (results/pool/remelt_*.json)")
     ap.add_argument("--fps", type=int, default=30)
-    ap.add_argument("--prov-note", default="", help="appended to the provisional tag, e.g. the arc commit the records predate")
-    ap.add_argument("--preliminary", default="arc,pool")
-    ap.add_argument("--pool-note", default="the anode maps of the preliminary furnace runs (arc version before the 2026-12-04 fixes)",
-                    help="caption text naming what drives the pool")
+    ap.add_argument("--pool-note", default="the time-mean anode maps of a four-arc simulation", help="caption text naming what drives the pool")
     ap.add_argument("--frames", default="movie_frames")
     ap.add_argument("--drop", default="movie_data/drop_3.4cm3.json", help="sessile-drop profile (r, z in mm) for the geometry view")
     ap.add_argument("--out", default="docs/media")
@@ -1126,8 +1106,9 @@ def main():
     ap.add_argument("--every", type=int, default=1, help="render every Nth frame only (drafts)")
     ap.add_argument("--poster", type=float, default=19.0, help="film time (s) of the poster frame")
     args = ap.parse_args()
-    args.preliminary = set(filter(None, args.preliminary.split(",")))
     init(args)
+    for path in (args.arc, args.arc_pool, args.arc_stir):
+        prepare(path)
     frames = Path(args.frames)
     frames.mkdir(parents=True, exist_ok=True)
     jobs, index = [], 0
@@ -1147,8 +1128,8 @@ def main():
         return
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
-    encode(frames, out / "alloybot_twin_1080p.mp4", 1080, 8.0)
-    encode(frames, out / "alloybot_twin_720p.mp4", 720, 4.0)
+    encode(frames, out / "alloybot_twin_1080p.mp4", 1080, 7.9)
+    encode(frames, out / "alloybot_twin_720p.mp4", 720, 3.9)
     poster = frames / f"{int(round(args.poster * FPS)):05d}.png"
     subprocess.run([ffmpeg(), "-y", "-loglevel", "error", "-i", str(poster), "-vf", "scale=1280:-2:flags=lanczos", str(out / "alloybot_twin_poster.png")], check=True)
 
