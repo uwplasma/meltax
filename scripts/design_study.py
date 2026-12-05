@@ -21,8 +21,8 @@ OUT.mkdir(parents=True, exist_ok=True)
 POOL = D.RES / "pool"
 BASE = dict(currents=(115.0,) * 4, t_on=120.0, volume=3.4e-6)
 VOLS = {"2.6": 2.6e-6, "3.4": 3.4e-6, "10": 10e-6, "25": 25e-6}
-ARC = "arc fix"  # outputs that move when the arc model's voltage/cathode fix lands
-POOLFIX = "pool fix"  # outputs that move with the new evaporation law and resolved surface layer
+ARC = "arc"  # outputs that move when the arc model's voltage/cathode fix lands
+POOLFIX = "pool"  # outputs that move with the new evaporation law and resolved surface layer
 CHANGES = {"volts": ARC, "P_electrode": ARC, "P_hearth": ARC, "t_full": ARC, "T_top": POOLFIX, "T_spot": POOLFIX, "superheat": POOLFIX,
            "al_mg": POOLFIX, "mass_mg": POOLFIX, "d_al_wt": POOLFIX, "u_M": POOLFIX, "t_mix": POOLFIX, "skull": ARC, "melt": ARC}
 md = lambda rows: "\n".join("| " + " | ".join(str(c) for c in r) + " |" if i != 1 else r for i, r in enumerate(rows))
@@ -65,7 +65,10 @@ def cases():
 
 def reduced(c, nu=None):
     name, R, H, P, q, ns, a, h, t, _ = c
-    p = dict({k: jnp.asarray(v) for k, v in D.NOMINAL.items()}, h=jnp.asarray(h), h_liquid=jnp.asarray(h), emissivity=jnp.asarray(0.30), emissivity_solid=jnp.asarray(0.30))  # the 3-D runs: one h, emittance 0.30
+    if name.startswith(("two_", "foot")):  # two-state contact runs (1e3 / 3e4 W/m2K) with the current emittances (0.39 solid, 0.32 liquid)
+        p = dict({k: jnp.asarray(v) for k, v in D.NOMINAL.items()}, h=jnp.asarray(h), h_liquid=jnp.asarray(3e4))
+    else:  # the earlier 3-D runs: one h, emittance 0.30
+        p = dict({k: jnp.asarray(v) for k, v in D.NOMINAL.items()}, h=jnp.asarray(h), h_liquid=jnp.asarray(h), emissivity=jnp.asarray(0.30), emissivity_solid=jnp.asarray(0.30))
     hist = np.asarray(D.column(R, H, P, jnp.asarray([q]), ns, a, 1e9, p, t_end=float(t), nu=nu))
     return dict(zip(D.KEYS, hist.T))
 
@@ -89,13 +92,27 @@ def calibrate():
     a, s = D.arc_fit(), D.spread_fit()
     rows = [[n, "/".join("%g" % i for i in I), "%.0f" % Q, "%.2f" % (Q / sum(I)), "%+.1f %%" % (100 * e)] for n, I, Q, e in a["rows"]]
     src = D.arc_dir().relative_to(D.RES.parent)
-    txt = ["# Arc calibration of the reduced model", "", f"Arc runs read from `{src}`." + (" These are the pre-fix runs (enthalpy without the ionisation energy, "
-           "filament rod field); every number below changes when the post-fix 4 x 115 A runs land in results/arc or results/arc/perlmutter, and "
-           "`python scripts/design_study.py` then picks them up." if "superseded" in str(src) else ""), "",
+    prod = "perlmutter" in str(src)
+    sp = D.arc_spread() if prod else {}
+    spv = np.array(list(sp.values())) if sp else np.array([1.0])
+    txt = ["# Arc calibration of the reduced model", "", f"Arc runs read from `{src}`." + (
+           " These are the time-accurate production runs (0.1-0.2 mm, 2026-12-04); the anode heat of each is the time mean over the second half "
+           "of its record (electron and conduction mean maps; the radiation map is the last instant), from the mean maps copied to "
+           "`results/design/arc_maps/` (`totals.json` holds every furnace run)." if prod else
+           " These are the pre-fix runs (enthalpy without the ionisation energy, filament rod field)."), "",
            f"Anode heat per ampere of one electrode q(I) = {a['q115']:.2f} V (I/115 A)^{a['bq']:.3f} (gap/5 mm)^{a['gap_q']:.3f}; rms misfit "
-           f"{100 * a['rms_q']:.1f} % over the current arc runs. The prescribed and thermionic cathodes differ by 10 % at 4 x 115 A, which is "
-           "inside the prior on the multiplier qa (0.85-1.15).", "", table(["run", "currents (A)", "anode heat (W)", "W/A", "fit error"], rows), "",
-           f"Spread of the anode heat of one spot (alloybot_4x115_200um map): {s['w']:.3f} of it in a Gaussian of radius {1e3 * s['s1']:.2f} mm, "
+           f"{100 * a['rms_q']:.1f} % over the fitted runs. The gap exponent comes from the earlier 4 x 115 A runs at 3, 5 and 8 mm "
+           "(results/arc/earlier).", "", table(["run", "currents (A)", "anode heat (W)", "W/A", "fit error"], rows), ""]
+    if prod:
+        txt += [f"Spread: over {len(sp)} converged 4 x 115 A runs that change one input each (anode temperature, tilt, foot ring, transport "
+                f"tables, conductivity floor, arc blow, grid), the anode heat relative to the reference run ranges {spv.min():.2f}-{spv.max():.2f} "
+                f"(median {np.median(spv):.2f}, rms deviation {100 * np.sqrt(np.mean((spv - 1) ** 2)):.0f} %). Runs not converged at the update cap, "
+                "the 3 and 8 mm gaps (used through the gap exponent) and the diverged thermionic runs are excluded.", "",
+                "Against measurements the arc model under-predicts the jet momentum by about half (Lin-Eagar centre pressure 60-70 % low, Hsu "
+                "jet speed about 40 % low) and the anode heat-flux width by 25-55 % (Tsai-Eagar) (results/arc/README.md). The prior on the "
+                "multiplier qa is therefore widened to 0.6-1.4, beyond the run-to-run spread, and a radius multiplier `width` (0.9-1.7) on "
+                "the flux Gaussians below is added. Both ranges are assumed.", ""]
+    txt += [f"Spread of the anode heat of one spot ({'time-mean map of ' + D.FIT_RUNS[0] if prod else 'alloybot_4x115_200um map'}): {s['w']:.3f} of it in a Gaussian of radius {1e3 * s['s1']:.2f} mm, "
            f"the rest in one of {1e3 * s['s2']:.1f} mm. Misfit of the captured fraction inside 2-17 mm: rms {100 * s['rms']:.1f} % (absolute); peak flux "
            f"{s['peak_fit'] / 1e6:.0f} MW/m2 against {s['peak_map'] / 1e6:.0f} in the map.", "",
            "The arc model's voltage is not used: it is 20-27 % below Hsu et al. at 100-300 A (results/arc/README.md). The voltage the twin predicts is "
@@ -131,6 +148,16 @@ def calibrate():
            "The 4 mm button (edge_small_button_n24) is the one large outlier: the 3-D run melted it at 4400 K with the evaporation law of that "
            "time, which had no boiling pin; the reduced model uses the current law, pins the surface at boiling and does not melt it through. "
            "Both error sets are given; neither is preferred.", "",
+           "Runs with the two-state contact (solid 1e3, liquid 3e4 W/m2K) and the current emittances (results/pool/foot_ring.md, "
+           "two_state.md): foot ring 2.5 / 4 / 6 mm (foot*_gauss), molecular transport x3 and x9 (foot2.5_mix3 / mix9: the reduced model "
+           "is run at the same nominal Nu, so these rows measure how much of the 3-D change the fixed multiplier misses), and one 2-min "
+           "melt of 2.6, 3.4 (stepped currents) and 25 cm3. Melt fraction at the end, reduced / 3-D: " + "; ".join(
+               f"{c[0]} {r:.2f} / {t:.2f}" for c in cs if c[0].startswith(("two_", "foot")) for k, r, t in compare(c) if k == "melt at end") +
+           ". The 3-D 25 cm3 run reaches 0.33 at 120 s, still rising, and does not melt through in one 2-min pass; the reduced model "
+           "melts about twice as much of it. In the 3.4 and 2.6 cm3 two-state runs the reduced model leaves its bottom cell part-solid, "
+           "so its contact stays on the solid conductance and its hearth power is 80-90 % below the 3-D value, where the bottom melts "
+           "and switches to the liquid conductance. These are the largest errors in the summary above; they are a two-state switching "
+           "discrepancy of the 1-D column, not tuned away here.", "",
            "T surface max and Al loss compare the boundary-layer spot estimate with 3-D values that are "
            "artefacts of the old evaporation law and under-resolved surface layer; they are listed, not validated.", "",
            table(["run", "output", "reduced", "3-D", "error"], rows)]
@@ -224,9 +251,9 @@ def ensemble():
                         members_removed_of=len(u), members_removed=removed({"F1": L["F1"], "F3": L["F3_al_only"], "F3 mass": L["F3"] / np.maximum(L["F3_al_only"], 1e-300)}[n]) if n != "F2a / F2b" else None)
                    for n, wh, src, st in FACTS]
     json.dump(dict(ensemble="F1 + F3 (used below)", effective_samples=ess(sets["F1 + F3 (used below)"]), params={k: q5(k, sets["F1 + F3 (used below)"]) for k in D.NAMES},
-                   variants={lab: dict(effective_samples=ess(w), params={k: q5(k, w) for k in ("h", "h_liquid", "nu", "qa", "film")}) for lab, w in sets.items()},
+                   variants={lab: dict(effective_samples=ess(w), params={k: q5(k, w) for k in ("h", "h_liquid", "nu", "qa", "film", "width")}) for lab, w in sets.items()},
                    facts=facts_block,
-                   nu_note="the effective Nusselt number absorbs model discrepancy: the 3-D runs fit 3, the observations push it to a median near 18, and no "
+                   nu_note=f"the effective Nusselt number absorbs model discrepancy: the 3-D runs fit 3, the observations push it to a median near {q5('nu', sets['F1 + F3 (used below)'])['p50']:.0f}, and no "
                            "separate discrepancy term is modelled",
                    units=dict(h="W/m2K, solid contact", h_liquid="W/m2K, liquid contact", film="m", pressure="Pa", gap="m", r_tip="m", tilt="deg"),
                    source="scripts/design_study.py ensemble"), open(OUT / "posterior.json", "w"), indent=1)
@@ -248,7 +275,7 @@ def ensemble():
                                     table(["observations used", "effective samples", "h solid contact (W/m2K)", "qa", "eta", "film (mm)", f"Al lost over {N_CYCLES} melts, median (wt.%)",
                                            "h liquid contact (W/m2K)", "Nu", "spot T at arc-off, 2.6 cm3 (K)"], rows), "",
                                     "The effective Nusselt number absorbs model discrepancy: the 3-D runs fit Nu = 3, the Al and mass conditions push it to a median "
-                                    "near 18, and no separate discrepancy term is modelled. Read a high Nu as 'the reduced model runs too hot for these facts', not as "
+                                    f"near {q5('nu', sets['F1 + F3 (used below)'])['p50']:.0f}, and no separate discrepancy term is modelled. Read a high Nu as 'the reduced model runs too hot for these facts', not as "
                                     "a measured stirring rate. Without the assumed-history Al fact (row 'F1 only') Nu is not constrained.", "",
                                     "AlloyBot's Al retention bounds the spot temperature at about 2460-2900 K (coordinator, from the same EDX number and the same assumed "
                                     "history). EDX has +-1 at.% uncertainty, about +-0.6 wt.% of Al."]))
@@ -542,10 +569,10 @@ def predict_table():
         blocks += [f"## {lab}", "", table(["observable", "median", "68 % interval", "dominant unknown", "changes with"], rows), ""]
     write("predictions.md", "\n".join(["# Predictions for the next runs", "",
                                        "Time to full melt is the first time the melt fraction reaches design.FULL, over the members that melt through; the next row gives the "
-                                       "share that does. 96 members of the F1+F3-conditioned ensemble (published observations F1, 3.4 cm3 melts, and F3, Al 6.5 -> 6.4 wt.%; ensemble.md). Interval: 16-84 % of the "
+                                       "share that does. 96 members of the F1+F3-conditioned ensemble (F1, 3.4 cm3 melts: published button, assumed 2-min melt; F3, Al 6.5 -> 6.4 wt.%: published composition, assumed melt history and mass; ensemble.md). Interval: 16-84 % of the "
                                        "ensemble; it covers the unknown inputs only, not the reduced model's own error (results/design/validation.md). Dominant unknown: "
-                                       "largest mean squared derivative in the copula variable. 'changes with': the pending arc fix (voltage and cathode, hence anode heat) "
-                                       "or pool fix (evaporation law with boiling limit, resolved surface layer, decay-rate mixing metric).", ""] + blocks))
+                                       "largest mean squared derivative in the copula variable. 'changes with': arc = outputs set by the arc model's anode heat and its spread (fitted to the time-accurate runs, priors "
+                                       "widened for the unmet measurement benchmarks); pool = outputs set by the spot closure, evaporation and mixing, which the resolved 3-D runs do not confirm.", ""] + blocks))
 
 
 def opmap(nv=13, ni=14):
@@ -560,7 +587,7 @@ def opmap(nv=13, ni=14):
     u, O, w = load_ensemble()
     P = D.from_unit(jnp.asarray(u))
     hq = 10 ** wq(np.log10(np.asarray(P["h"])), w, [0.16, 0.5, 0.84])
-    base = dict({k: jnp.asarray(x) for k, x in D.NOMINAL.items()}, **{k: jnp.asarray(wq(np.asarray(P[k]), w, 0.5)) for k in ("qa", "film", "h_liquid", "nu")})
+    base = dict({k: jnp.asarray(x) for k, x in D.NOMINAL.items()}, **{k: jnp.asarray(wq(np.asarray(P[k]), w, 0.5)) for k in ("qa", "film", "h_liquid", "nu", "width")})
     vol, cur = np.geomspace(1e-6, 30e-6, nv), np.geomspace(20.0, 250.0, ni)
     V_, I_ = (a.ravel() for a in np.meshgrid(vol, cur, indexing="ij"))
     tb = float(D.t_boil(101325.0))
@@ -627,19 +654,36 @@ def confirm():
                                     table(["run", "setting", "melt at arc-off", "time to full melt (s)", "melt at 2/5/10 s", "hearth W", "peak surface T (K)", "3-D wall (s)"], rows)]))
 
 
-def flips_pool():
-    """Placeholder until the pool model's flip-and-remelt runs land: compartment estimate of melts to homogeneity."""
-    found = sorted(POOL.glob("*flip*.json"))
+def flips_pool(level=0.02):
+    """Melts to homogeneity: the 3-D flip-and-remelt runs (results/pool/remelt_*.json) where they exist, and the reduced
+    model's compartment estimate over the F1 + F3 ensemble for the rest."""
     u, O, w = load_ensemble()
-    lines = ["# Melts to homogeneity (placeholder)", "",
-             "Placeholder until the pool model's composition field and flip-and-remelt runs land in results/pool. Compartment "
-             "estimate: each melt homogenises only its molten fraction, melt x (1 - exp(-t_liquid/t_mix)); flipping exposes the "
+    runs = []
+    for f in sorted(POOL.glob("remelt_*.json")):
+        d = json.loads(f.read_text())
+        sd = [m["c_sd_solid"] / d["c_sd_initial"] for m in d["melts"]]
+        k = next((i + 1 for i, x in enumerate(sd) if x <= level), None)
+        runs.append([d["case"], "-".join(d["alloy"]) if isinstance(d["alloy"], list) else d["alloy"], str(d["n"]), "%g" % d["t_on"], "%g" % d["t_off"], " / ".join("%.3f" % x for x in sd),
+                     str(k) if k else f"not within {len(sd)}"])
+    lines = ["# Melts to homogeneity", "",
+             f"## 3-D pool runs (results/pool/remelt.md)", "",
+             "Binary Ti-Nb button with a Nb-rich layer in the bottom third, four Gaussian arcs, two-state contact; after each melt the "
+             "arcs are off, the button is flipped and remelted. Column: volume-weighted standard deviation of the Nb mass fraction "
+             f"after cooling, relative to the initial one; 'melts' = first melt at which it is below {level:g}. Gaussian (pre-fix) heat "
+             "source; not grid-checked except the 3.4 cm3 n 24 / n 32 pair.", "",
+             table(["run", "alloy", "cells", "arc time (s)", "off time (s)", "sd / sd0 after each melt", "melts"], runs), "",
+             "One flip (the second melt of 30 s) homogenises the 3.4 cm3 button. The 10 cm3 button needs 3-4 melts of 60 s each (40 s "
+             "off); with 30 s melts its spread is still 0.30 of the initial one (0.043 in mass fraction) after five. The skull left by each melt, not the stirring, limits the "
+             "mixing. 2.6 and 25 cm3 buttons and the corrected arc maps have no 3-D flip runs: their numbers below are estimates.", "",
+             "## Reduced-model estimate (all sizes)", "",
+             "Compartment estimate: each melt homogenises only its molten fraction, melt x (1 - exp(-t_liquid/t_mix)); flipping exposes the "
              "previous skull to the next melt; melts needed to bring the unmixed fraction below 1 %. Above "
-             f"{D.FLIP_CAP:g} melts the estimate is reported as not reached (the molten fraction per melt is too small for it to "
-             "mean anything). F1+F3 ensemble, 4 x 115 A, 120 s:", "", table(["button", "5 / 50 / 95 % (melts)", "not reached"], [
+             f"{D.FLIP_CAP:g} melts the estimate is reported as not reached. F1+F3 ensemble, 4 x 115 A, 120 s:", "",
+             table(["button", "5 / 50 / 95 % (melts)", "not reached", "3-D runs"], [
                  [f"{v} cm3", " / ".join("%.1f" % x if np.isfinite(x) else "not reached" for x in wq(np.where(np.isfinite(O[v]["flips"]) & (O[v]["flips"] <= D.FLIP_CAP), O[v]["flips"], 1e9), w, [0.05, 0.5, 0.95])).replace("1000000000.0", "not reached"),
-                  "%.0f %%" % (100 * w[~np.isfinite(O[v]["flips"]) | (O[v]["flips"] > D.FLIP_CAP)].sum() / w.sum())] for v in VOLS]), "",
-             "Pool model runs: " + (", ".join(f.name for f in found) if found else "none yet (no results/pool/*flip*.json).")]
+                  "%.0f %%" % (100 * w[~np.isfinite(O[v]["flips"]) | (O[v]["flips"] > D.FLIP_CAP)].sum() / w.sum()),
+                  {"3.4": "2 (one flip, 30 s melts)", "10": "4 (60 s melts); > 5 (30 s melts)"}.get(str(v), "none: estimate only")] for v in VOLS]), "",
+             "The compartment estimate is not calibrated against the 3-D runs; where both exist, quote the 3-D number."]
     write("flips.md", "\n".join(lines))
 
 

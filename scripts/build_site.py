@@ -161,7 +161,7 @@ def posterior_samples():
     if not f.exists():
         return None
     d = json.loads(f.read_text())
-    keep = ("h", "h_liquid", "qa", "eta", "film", "spot", "chi", "nu")
+    keep = ("h", "h_liquid", "qa", "width", "eta", "film", "spot", "chi", "nu")
     w = np.asarray(d["weight"], float)
     return dict(point=d["point"], weight=d["weight"], cols={k: d["params"][d["names"].index(k)] for k in keep if k in d["names"]},
                 effective_samples=float(w.sum() ** 2 / (w**2).sum()), source="results/design/posterior_samples.json")
@@ -230,11 +230,14 @@ def status():
     docs = [dict(name=f"results/{f}", text=public_markdown(rd(f))) for f in ("STATUS.md", "design/README.md", "design/validation.md", "arc/README.md", "pool/README.md", "pool/validation.md") if rd(f)]
     limits = ["Geometry is the main unknown. The model puts the rod axes on a ring 2.5 mm from the button centre, where the four arc feet merge into one hot region; the AlloyBot photographs show four separate arcs. The electrode positions are estimated, not published.",
               "Hot spot and Al loss: the reduced model's spot temperature and Al loss are lower bounds for the assumed geometry (the resolved 3-D runs stay near boiling, 3502-3547 K). A conflict with the measured Al retention of the Ti-6Al-4V button is not established, because its melt history and mass are not published: the '5 cycles x 2 min at 4 x 115 A' of the AlloyBot preprint is the Ti80Al20 vapour-lid test.",
-              "The effective Nusselt number of the reduced model absorbs model discrepancy: the 3-D runs fit 3, the assumed-history facts push it to a median near 18. It is not a measured stirring rate.",
-              "Gas thrust: the split law (1/N) cos(tilt) holds where the channels are separate; its 3-D test (momentum flux at the melt, 4 x 115 A against one 460 A arc) is pending.",
-              "Arc fields are being recomputed; no arc field is shown and arc numbers here are closed-form estimates. The arc oscillation is a provisional numerical observation, not grid converged, with an open mechanism.",
+              "The effective Nusselt number of the reduced model absorbs model discrepancy: the 3-D runs fit 3, the assumed-history facts push it to a median near 14. It is not a measured stirring rate.",
+              "Gas thrust: the split law (1/N) cos(tilt) holds where the channels are separate; its 3-D test (momentum flux at the melt, 4 x 115 A against one 460 A arc) is inconclusive: the ratio is 0.06 / 0.16 / 2.11 at 25 / 50 / 75 % of the gap, last-instant values of an oscillating run.",
+              "The time-accurate arc production runs are in (4 x 115 A: anode heat 6.5 kW, 95 % of the current and 79 % of the heat inside 9.5 mm); the design study's arc heat per ampere is fitted to them. No arc field is shown yet. The arc oscillation is provisional: period between about 1.5 and 2.2 ms across grids, not converged, frequency not established.",
+              "Arc model against measurements (results/arc/README.md): Hsu 200 A peak temperature 6 % low, voltage 16 % low, jet speed about 40 % low; Haddad-Farmer 200 A isotherms 3-4 kK low on the axis near the tip, radii 2.5 mm below the tip within 0.1-0.3 mm; Tsai-Eagar anode heat-flux width 25-55 % narrow; Lin-Eagar anode centre pressure 60-70 % low. These benchmarks are not met; the design study widens its priors on the arc heat and flux width for that reason.",
+              "Melt-pool sensitivity (3-D, Gaussian spots): hot spot 3581 / 3232 / 2997 K for arc feet on a 2.5 / 4 / 6 mm ring; 3062 / 2584 K with 3x / 9x molecular transport. A 25 cm3 button reaches melt fraction 0.33 after 2 min at 4 x 115 A and does not melt through. Flip-and-remelt: one flip homogenises 3.4 cm3; 10 cm3 needs 3-4 melts of 60 s; with 30 s melts its composition spread is still 0.043 after five.",
+              "Al loss per melt has two definitions in the pool notes: the end-state rate x 120 s (foot_ring.md, 0.21 wt.% for feet at 2.5 mm) and the integral over the simulated melt (two_state.md, 0.095 wt.% over 60 s). The site's Al numbers come from the reduced model's integral over the arc time.",
               "The arc heat per ampere (from the arc model), the anode share of the power and the hot-spot excess are not measured on AlloyBot; with the contact conductances they set most of the uncertainty.",
-              "The 3-D library uses coarse grids (24 cells): surface speeds and mixing times are not grid-converged. The mixing time is a lower bound; homogenisation is limited by the unmelted skull, and melts to homogeneity is a placeholder estimate capped at 20.",
+              "The 3-D library uses coarse grids (24 cells): surface speeds and mixing times are not grid-converged. The mixing time is a lower bound; homogenisation is limited by the unmelted skull. Melts to homogeneity: 3-D flip runs exist for 3.4 and 10 cm3 only; the other sizes are a compartment estimate capped at 20.",
               "The stepping period and the rod diameter do not enter the reduced models. The liquid emissivity (0.25-0.36) is read from a figure of one study.",
               "The reduced model's own error against the 3-D runs is shown on the cards with and without the 4 mm button; the intervals cover the unknown inputs only."]
     return dict(banner=banner, docs=docs, limitations=limits, built=time.strftime("%Y-%m-%d"), commit=commit or "unknown",

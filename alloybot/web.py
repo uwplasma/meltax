@@ -67,6 +67,7 @@ def _prior(k, label, unit):
 
 UNKNOWN = {
     "qa": _prior("qa", "arc heat per ampere, relative to the arc-model fit", "1"),
+    "width": _prior("width", "anode heat-flux radius, relative to the arc-model map", "1"),
     "eta": _prior("eta", "anode share of the electrical power", "1"),
     "film": _prior("film", "argon film thickness for evaporation", "m"),
     "spot": _prior("spot", "hot-spot excess over the boundary-layer estimate", "1"),
@@ -76,8 +77,8 @@ UNKNOWN = {
     "T_jet": (17e3, 15e3, 21e3, "peak arc temperature", "K", "4 x 115 A runs 16.8-17.7 kK; Hsu 200 A 21.2 kK"),
     "j_max": (1.2e8, 6e7, 2.4e8, "cathode current density", "A/m2", "Hsu et al. 1983; assumption for 3.2 mm rods (results/arc/ASSUMPTIONS.md)"),
     "sigma_j": (*M.P["sigma_j"][:3], "anode current radius", "m", M.P["sigma_j"][3]),
-    "arc_period_115": (2.0e-3, 1.78e-3, 2.07e-3, "period of the furnace arc cycle at 115 A per electrode", "s",
-                       "time-marched 4 x 115 A arc model: 2.07, 1.92, 1.78 ms on 0.4, 0.25, 0.2 mm grids, not converged; about 1/I from two currents (3.0 ms at 4 x 80 A); results/arc/README.md"),
+    "arc_period_115": (1.8e-3, 1.5e-3, 2.2e-3, "period of the furnace arc cycle at 115 A per electrode", "s",
+                       "time-marched 4 x 115 A arc model: period between about 1.5 and 2.2 ms across grids, not converged; no cycle within the 14.4 ms record at 4 x 80 A, so no current scaling is established; results/arc/furnace.md"),
 }
 # output: label, unit, display scale from SI, provenance, preliminary, formula (text), formula (TeX), group, sparkline input
 G_ARC, G_HEAT, G_MELT, G_FLOW, G_EVAP = "Arc", "Heat to the button", "Melt", "Flow and mixing", "Evaporation"
@@ -89,7 +90,7 @@ OUTPUTS = {
     "F_four": ("Vertical gas thrust of the arcs, separate channels", "mN", 1e3, "formula", True, "each arc generates its jet where its channel is still separate (cathode spots 8.5 mm apart, about 1 mm wide), so arc k gives mu0 I_k^2 Lambda_F/(4 pi) along its rod, projected on the vertical (theory.split_thrust_ratio): (1/N) cos(tilt) of one arc for N equal arcs, 0.20 for 4 at 35 deg. Merging downstream cannot add axial momentum, so this is an upper bound; Lambda_F = ln(a/a_c) with a uniform spot at j_max is the upper end of 0.43-1.2. The 3-D test of the gas thrust (momentum flux at the melt, 4 x 115 A against one 460 A arc) is pending", r"F=\cos\theta\sum_k\frac{\mu_0I_k^2}{4\pi}\Lambda_F,\ \Lambda_F=\ln\frac{a}{a_c}", G_ARC, "scale"),
     "F_one": ("Gas thrust of one arc carrying all the current", "mN", 1e3, "formula", True, "the same total current through one electrode, along its axis: self-field thrust of a channel widening from the cathode spot (uniform at j_max) to the radiation-limited column (theory.jet_thrust); the reference of the split ratio", r"F_1=\frac{\mu_0I^2}{4\pi}\ln\frac{a(I)}{a_c(I)}", G_ARC, "scale"),
     "arc_period": ("Arc voltage oscillation period (provisional)", "ms", 1e3, "3-D arc model", True,
-                   "provisional, mechanism open: the time-marched four-arc model settles into a bounded cycle, 2.07 / 1.92 / 1.78 ms on 0.4 / 0.25 / 0.2 mm grids (not converged), voltage swing 7.6 to 37.6 V depending on the run, period roughly 1/I from two currents, steady at a 3 mm gap and with first-order advection (results/arc/README.md). A line near 0.5 kHz overlaps mains-rectifier harmonics: it is tested by f proportional to I over three or more currents, its absence with one or two arcs, and phase offsets between electrodes",
+                   "provisional, mechanism open, frequency not established: the time-marched four-arc model settles into a bounded cycle with a period between about 1.5 and 2.2 ms across grids (not converged); per-electrode voltages 22.6 +- 8.6 V on three electrodes and 10.5 +- 1.3 V on the fourth; no cycle within the 14.4 ms record at 4 x 80 A; steady at a 3 mm gap (results/arc/furnace.md). The value shown at other currents scales the 115 A range by 1/I only for orientation. A line near 0.5 kHz overlaps mains-rectifier harmonics: it is tested by f proportional to I over three or more currents, its absence with one or two arcs, and phase offsets between electrodes",
                    r"\tau\approx\tau_{115}\,(115\,{\rm A}/\bar I)", G_ARC, "scale"),
     "volts": ("Arc voltage, current-weighted", "V", 1.0, "reduced model", True, "anode heat per ampere over the anode share eta (design.arc)", r"V=\frac{Q(I)}{\eta I}", G_ARC, "scale"),
     "P_anode": ("Arc heat at the anode, all electrodes", "W", 1.0, "reduced model", True, "fit to the arc-model anode heat, q115 (I/115 A)^b (gap/5 mm)^g x qa (design.arc_fit)", r"Q=\sum_k I_k\,q_{115}(I_k/115)^{b}(g/5\,{\rm mm})^{\gamma}q_a", G_HEAT, "scale"),
@@ -203,7 +204,7 @@ def ranges():
 
 def design_params(s, u):
     """Parameters of alloybot.design.predict from the page inputs (SI) and the unknowns."""
-    return dict(h=s["h_contact"], h_liquid=s["h_liquid"], qa=u["qa"], eta=u["eta"], emissivity=s["emissivity_liquid"], emissivity_solid=s["emissivity"],
+    return dict(h=s["h_contact"], h_liquid=s["h_liquid"], qa=u["qa"], width=u["width"], eta=u["eta"], emissivity=s["emissivity_liquid"], emissivity_solid=s["emissivity"],
                 tilt=s["tilt"] * 180 / math.pi, gap=s["gap"], r_tip=s["r_tip"], pressure=s["pressure"], film=u["film"], spot=u["spot"], chi=u["chi"], nu=u["nu"])
 
 

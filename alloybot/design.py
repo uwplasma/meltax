@@ -53,7 +53,8 @@ DROP_VOLUMES = np.array([0.5, 1.0, 2.0, 3.4, 5.0, 7.0, 10.0, 14.0, 20.0, 25.0, 3
 # (Gaussian copula) so the Fisher analysis works in z.
 PRIOR = {
     "h": (3e2, 1e4, "log", "solid-contact (skull on copper) conductance W/m2K: 1e3-1e4 after solid contact, Wang & Matthys OSTI 462604 [abstract]; 300 VAR ingot bottom, arXiv:cond-mat/0506314"),
-    "qa": (0.75, 1.25, "lin", "anode heat per ampere relative to the arc-model fit: cathodes differ by 10 %, fit residual 3 %, and no post-fix furnace map yet (the corrected single arc is 40 % below Hsu in jet speed) (results/design/arc_fit.md)"),
+    "qa": (0.6, 1.4, "lin", "anode heat per ampere relative to the fit to the time-accurate arc runs: converged sensitivity runs spread -24/+6 % about the reference run, and the arc model under-predicts jet momentum by about half and the anode heat-flux width by 25-55 % against measurements (results/arc/README.md), so the range is widened beyond the run-to-run spread [assumed] (results/design/arc_fit.md)"),
+    "width": (0.9, 1.7, "lin", "radius multiplier of the anode heat-flux Gaussians: the arc model's flux sigma is 25-55 % below Tsai & Eagar's measurements (results/arc/README.md) [assumed range]"),
     "eta": (0.62, 0.92, "lin", "anode share of the electrical power: 0.77 +- 0.07 GTA calorimetry review, Stenbacka 2013; 0.8-0.9 to water-cooled Cu, Wilkinson & Milner 1960"),
     "emissivity": (*M.P["emissivity_liquid"][1:3], "lin", "liquid emittance, metal.P['emissivity_liquid'] range (Mohr et al. 2020 Fig. 4b); the solid keeps metal.V['emissivity'] = 0.39"),
     "tilt": (25.0, 45.0, "lin", "electrode angle from vertical, deg: 35 from the AlloyBot photographs [estimate]"),
@@ -68,9 +69,9 @@ PRIOR = {
 }
 NAMES = tuple(PRIOR)
 POSTERIOR_FILE = RES / "design" / "posterior.json"  # the one record of the posterior (scripts/design_study.py ensemble)
-NOMINAL = dict(h=1e3, h_liquid=3e4, nu=NU, qa=1.0, eta=0.77, emissivity=V["emissivity_liquid"], tilt=35.0, gap=5e-3, r_tip=6e-3, pressure=101325.0, film=1e-3, spot=1.0, chi=0.55)
+NOMINAL = dict(h=1e3, h_liquid=3e4, nu=NU, qa=1.0, width=1.0, eta=0.77, emissivity=V["emissivity_liquid"], tilt=35.0, gap=5e-3, r_tip=6e-3, pressure=101325.0, film=1e-3, spot=1.0, chi=0.55)
 if POSTERIOR_FILE.exists():  # nominal = posterior median of the inputs the published observations constrain
-    NOMINAL.update({k: v["p50"] for k, v in json.loads(POSTERIOR_FILE.read_text())["params"].items() if k in ("h", "h_liquid", "nu", "qa", "film")})
+    NOMINAL.update({k: v["p50"] for k, v in json.loads(POSTERIOR_FILE.read_text())["params"].items() if k in ("h", "h_liquid", "nu", "qa", "film", "width")})
 
 
 def from_unit(u):
@@ -87,17 +88,33 @@ def from_z(z):
 
 
 # ---------------------------------------------------------------- arc calibration
+MAPS = RES / "design" / "arc_maps"  # time-mean anode maps of the production arc runs (copied from the cluster; totals.json)
+SPOT_MIN = 0.9e-3  # smallest radius of the narrow Gaussian: the arc model's single-arc flux sigma is 0.9-2.7 mm (Tsai-Eagar
+# measured 1.7-3.6 mm); the time-mean furnace map otherwise fits its peak with a 0.3 mm spike carrying 4 % of the heat
+FIT_RUNS = ("alloybot_4x115_200um_t_anode2500", "alloybot_4x115_140um_t_anode2500", "alloybot_4x115_100um", "alloybot_3x115_200um", "alloybot_stir_200um")
+
+
 def arc_dir():
-    """Where the furnace arc runs are read from: results/arc or results/arc/perlmutter once the post-fix 4 x 115 A runs land
-    there, until then results/arc/superseded (pre-fix: enthalpy without ionisation, filament rod field)."""
-    for d in (RES / "arc", RES / "arc" / "perlmutter", RES / "arc" / "superseded"):
+    """Where the furnace arc runs are read from: results/arc/perlmutter once the time-accurate production runs are there
+    (their time-mean anode maps are in results/design/arc_maps), else results/arc/superseded (pre-fix maps)."""
+    if (MAPS / "totals.json").exists() and list((RES / "arc" / "perlmutter").glob("alloybot_4x115_*um*.json")):
+        return RES / "arc" / "perlmutter"
+    for d in (RES / "arc", RES / "arc" / "superseded"):
         if list(d.glob("alloybot_4x115_*um.npz")):
             return d
     raise FileNotFoundError("no alloybot_4x115 arc map under results/arc")
 
 
 def _arc_rows():
-    """(per-electrode currents, anode heat W, voltage, label) of the arc runs in ``arc_dir()``."""
+    """(per-electrode currents, anode heat W, voltage, label) of the arc runs used for the fit. Production runs: time-mean
+    anode heat (electron + conduction mean maps, radiation map at the last instant) of FIT_RUNS from arc_maps/totals.json."""
+    if arc_dir().name == "perlmutter":
+        tot = json.loads((MAPS / "totals.json").read_text())
+        rows = []
+        for stem in FIT_RUNS:
+            s = json.loads((arc_dir() / f"{stem}.json").read_text())["scalars"]
+            rows.append(([e["current"] for e in s["electrodes"]], tot[stem]["heat"], s["volts"], stem))
+        return rows
     rows = []
     for f in sorted(arc_dir().glob("*.json")):
         if not f.stem.startswith(("alloybot_4x115_", "alloybot_stir_", "single", "pair")) or "phase0" in f.stem or "140um" in f.stem:
@@ -106,6 +123,15 @@ def _arc_rows():
         I = [e["current"] for e in s.get("electrodes", [])] or [s["current_anode"]]
         rows.append((I, s["anode_power_electron"] + s["anode_power_conduction"] + s["anode_power_radiation"], s["volts"], f.stem))
     return rows
+
+
+def arc_spread():
+    """Spread of the time-mean 4 x 115 A anode heat over the converged sensitivity runs (arc_maps/totals.json): W/A of each
+    run divided by that of the reference run (0.2 mm, anode 2500 K). Diverged and not-converged runs are excluded."""
+    tot = json.loads((MAPS / "totals.json").read_text())
+    ref = tot[FIT_RUNS[0]]["heat"]
+    skip = ("140um_t_anode1000", "140um_t_anode2000", "gap0.0", "stir", "3x115")
+    return {k: v["heat"] / ref for k, v in tot.items() if not any(x in k for x in skip)}
 
 
 @lru_cache(maxsize=1)
@@ -141,8 +167,12 @@ def spread_fit(stem=None):
     s2, the rms misfit of the fraction and the peak flux of the map and of the fit."""
     from scipy.optimize import least_squares
 
-    d = np.load(arc_dir() / f"{stem}.npz") if stem else np.load(sorted(arc_dir().glob("alloybot_4x115_*um.npz"))[-1])
-    q = sum(d[k] for k in d.files if k.startswith("anode_q_"))
+    if arc_dir().name == "perlmutter":
+        d = np.load(MAPS / f"{stem or FIT_RUNS[0]}.npz")
+        q = d["anode_q_mean"].astype(float)
+    else:
+        d = np.load(arc_dir() / f"{stem}.npz") if stem else np.load(sorted(arc_dir().glob("alloybot_4x115_*um.npz"))[-1])
+        q = sum(d[k] for k in d.files if k.startswith("anode_q_"))
     X, Y = np.meshgrid(d["x"], d["y"], indexing="ij")
     dA = np.gradient(d["x"])[:, None] * np.gradient(d["y"])[None, :]
     Rs, Q1 = np.linspace(2e-3, 17e-3, 16), (q * dA).sum() / 4
@@ -150,7 +180,7 @@ def spread_fit(stem=None):
     peak = lambda p: Q1 * (p[0] / p[1] ** 2 + (1 - p[0]) / p[2] ** 2) / (2 * np.pi)
     with jax.ensure_compile_time_eval():
         model = lambda p: np.array([p[0] * captured(R, 2.5e-3, p[1]) + (1 - p[0]) * captured(R, 2.5e-3, p[2]) for R in Rs])
-        p = least_squares(lambda p: np.r_[model(p) - F, np.log(peak(p) / q.max())], [0.7, 1.5e-3, 6e-3], bounds=([0, 3e-4, 1e-3], [1, 5e-3, 3e-2])).x
+        p = least_squares(lambda p: np.r_[model(p) - F, np.log(peak(p) / q.max())], [0.7, 1.5e-3, 6e-3], bounds=([0, SPOT_MIN, 1e-3], [1, 5e-3, 3e-2])).x
         rms = float(np.sqrt(np.mean((model(p) - F) ** 2)))
     return dict(w=float(p[0]), s1=float(p[1]), s2=float(p[2]), rms=rms, peak_map=float(q.max()), peak_fit=float(peak(p)))
 
@@ -194,8 +224,9 @@ def arc(currents, p, R):
     Q = I * a["q115"] * (Ic / 115.0) ** a["bq"] * gq * p["qa"]
     volts = Q / jnp.maximum(I, 1e-12) / p["eta"]
     rf = foot_radius(p)
-    land = s["w"] * captured(R, rf, s["s1"]) + (1 - s["w"]) * captured(R, rf, s["s2"])
-    qpk = Q * s["w"] / (2 * jnp.pi * s["s1"] ** 2)
+    s1, s2 = s["s1"] * p.get("width", 1.0), s["s2"] * p.get("width", 1.0)
+    land = s["w"] * captured(R, rf, s1) + (1 - s["w"]) * captured(R, rf, s2)
+    qpk = Q * s["w"] / (2 * jnp.pi * s1**2)
     return dict(Q=Q, volts=volts, landed=jnp.sum(Q) * land, q_peak=qpk, electrode=p["chi"] * jnp.sum(Q) * (1 / p["eta"] - 1), foot=rf, capture=land)
 
 
@@ -362,7 +393,7 @@ def predict(p, currents=(115.0,) * 4, t_on=120.0, volume=3.4e-6, t_end=150.0, n=
     R, Hh = button(volume) if geometry is None else geometry
     a = arc(currents, p, R)
     n_spots = jnp.sum(jnp.asarray(currents) > 0.5)
-    hist = column(R, Hh, a["landed"], a["q_peak"], n_spots, spread_fit()["s1"], t_on, p, t_end=t_end, n=n, nu=p.get("nu"))
+    hist = column(R, Hh, a["landed"], a["q_peak"], n_spots, spread_fit()["s1"] * p.get("width", 1.0), t_on, p, t_end=t_end, n=n, nu=p.get("nu"))
     Tb = t_boil(p["pressure"])
     out = summarize(hist, t_on, volume if geometry is None else jnp.pi * R**2 * Hh, a["q_peak"], Tb)
     I = jnp.asarray(currents, float)

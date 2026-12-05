@@ -56,6 +56,11 @@ def test_contact_conductance_at_both_prior_limits():
     assert lo["melt_max"] > D.FULL and lo["skull"] < 0.5e-3
     assert hi["melt"] < lo["melt"] and hi["skull"] > 5e-4
     assert lo["T_cool10"] > hi["T_cool10"]  # the cooling curve after arc-off measures h
+    # Hearth power is not ordered between these two-state limits: the low limit melts through and then sits on the liquid
+    # conductance, the high limit keeps a skull on the solid one (pool.Pool switching). With one conductance for both states
+    # the steady balance P_hearth = landed - radiation - evaporation - side gives a cooler button and more hearth power at higher h.
+    one = [run(dict(h=jnp.asarray(h), h_liquid=jnp.asarray(h))) for h in (D.PRIOR["h"][0], D.PRIOR["h"][1])]
+    assert one[1]["P_hearth"] > one[0]["P_hearth"] and one[1]["P_rad"] < one[0]["P_rad"]
 
 
 def test_button_smaller_than_the_arc_footprint():

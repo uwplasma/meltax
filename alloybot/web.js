@@ -66,7 +66,7 @@
   }
   function si(p) { const o = { alloy: p.alloy }; for (const k in D.params) o[k] = p[k] * D.params[k].si; return o; }
   const colCache = new Map();
-  function designParams(s, u) { return { h: s.h_contact, h_liquid: s.h_liquid, qa: u.qa, eta: u.eta, emissivity: s.emissivity_liquid, emissivity_solid: s.emissivity,
+  function designParams(s, u) { return { h: s.h_contact, h_liquid: s.h_liquid, qa: u.qa, width: u.width ?? 1, eta: u.eta, emissivity: s.emissivity_liquid, emissivity_solid: s.emissivity,
     tilt: s.tilt * 180 / PI, gap: s.gap, r_tip: s.r_tip, pressure: s.pressure, film: u.film, spot: u.spot, chi: u.chi, nu: u.nu }; }
   function reduced(s, u) { // web.reduced: design.predict for the button and the arc heat, theory's closed forms for the arc and the flow
     const C = D.const, V = C.V, I = [s.I1, s.I2, s.I3, s.I4], Itot = I.reduce((a, b) => a + b), Imax = Math.max(...I), nact = I.filter(x => x > 0.5).length;
@@ -194,8 +194,8 @@
   function predict(p, currents, tOn, volume, tEnd = 150.0, n = 32) { // design.predict (round 2)
     const V = D.const.V, a = D.dsn.arc, s = D.dsn.spread, [R, Hh] = button(volume), I = currents.map(Number), rf = Math.abs(p.r_tip - p.gap * Math.tan(p.tilt * PI / 180));
     const gq = (p.gap / 5e-3) ** a.gap_q, Q = I.map(x => x * a.q115 * (Math.max(x, 1.0) / 115.0) ** a.bq * gq * p.qa), sQ = Q.reduce((u, v) => u + v), sI = I.reduce((u, v) => u + v);
-    const volts = Q.map((q, i) => q / Math.max(I[i], 1e-12) / p.eta), land = s.w * captured2(R, rf, s.s1) + (1 - s.w) * captured2(R, rf, s.s2), qpk = Q.map(q => q * s.w / (2 * PI * s.s1 ** 2));
-    const nS = I.filter(x => x > 0.5).length, rows = column(R, Hh, sQ * land, Math.max(...qpk), nS, s.s1, tOn, p, tEnd, n), H = { energy0: rows.E0 }; KEYS.forEach((k, j) => H[k] = rows.map(r => r[j]));
+    const volts = Q.map((q, i) => q / Math.max(I[i], 1e-12) / p.eta), sw = p.width ?? 1, s1 = s.s1 * sw, land = s.w * captured2(R, rf, s1) + (1 - s.w) * captured2(R, rf, s.s2 * sw), qpk = Q.map(q => q * s.w / (2 * PI * s1 ** 2));
+    const nS = I.filter(x => x > 0.5).length, rows = column(R, Hh, sQ * land, Math.max(...qpk), nS, s1, tOn, p, tEnd, n), H = { energy0: rows.E0 }; KEYS.forEach((k, j) => H[k] = rows.map(r => r[j]));
     const dt = H.t.map((x, i) => x - (i ? H.t[i - 1] : 0)), iOn = argmin(H.t.map(x => Math.abs(x - tOn))), at = k => H[k][iOn], mass = V.rho * volume, Tb = tBoil(p.pressure), wAl = D.dsn.WT_AL;
     const lost = Math.min(H.mass_rate.reduce((u, v, i) => u + v * dt[i], 0), mass), lostRaw = H.mass_rate.reduce((u, v, i) => u + v * dt[i], 0);
     const al = Math.min(H.al_rate.reduce((u, v, i) => u + v * dt[i], 0), Math.min(wAl * mass, lost)), hot = H.on.reduce((u, v) => u + v, 0) > 0, qq = Math.max(...qpk);
