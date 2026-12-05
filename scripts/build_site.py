@@ -244,7 +244,7 @@ ARC_CASES = {"alloybot_4x115_200um_t_anode2500": "4 × 115 A, 0.2 mm grid", "all
              "alloybot_3x115_200um": "3 × 115 A, fourth electrode off", "alloybot_stir_200um": "20 / 50 / 40 / 30 A"}
 
 
-FOOT_CASES = ("foot2.5_gauss_3.4drop", "foot4_gauss_3.4drop", "foot6_gauss_3.4drop", "foot2.5_mix3_3.4drop", "foot2.5_mix9_3.4drop")
+FOOT_CASES = ("foot2.5_gauss_3.4drop", "foot4_gauss_3.4drop", "foot6_gauss_3.4drop", "foot2.5_wide_3.4drop", "foot2.5_mix3_3.4drop", "foot2.5_mix9_3.4drop")
 
 
 def results_extras():
