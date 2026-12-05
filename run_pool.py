@@ -1079,6 +1079,27 @@ def two_state_report():
     print("\n".join(out))
 
 
+def foot_report(bound_wt=0.7):
+    """results/pool/foot_ring.md from furnace_foot*_n*.json: 3.4 cm3, 4 x 115 A Gaussian spots, two-state contact, resolved top
+    cell; foot-ring radius, flux width, arc power and eddy transport against hot spot, Al loss and melt fraction."""
+    out = ["# Foot-ring radius, flux width, arc power and transport: 3.4 cm3, 4 x 115 A, two-state contact (1e3 / 3e4), 60 s", "",
+           "Gaussian spots (pre-fix heat source), 32 cells across, top cell 29 um. Al: 1 mm argon film at the end state; 'per melt' = that",
+           f"rate x 120 s as wt.% of the button; 'time to bound' = arc-on time to lose {bound_wt} wt.% (0.1 measured drop + 0.6 EDX uncertainty)",
+           "at that rate. The Ti-6Al-4V history is not published (alloybot_checks.md).", "",
+           "| case | melt fraction | T surface max (K) | area > 2650 K (%) | u surface (m/s) | Al (mg/s) | Al per 2-min melt (wt.%) | time to bound (s) | shares L / M / B (%) |",
+           "|---|---|---|---|---|---|---|---|---|"]
+    for f in sorted(OUT.glob("furnace_foot*_n*.json")):
+        d = json.loads(f.read_text())
+        mass = M.V["rho"] * np.pi * d["R"] ** 2 * d["H"]
+        rate = d["al_loss_g_per_s"]["argon_film_1mm"] * 1e-3
+        w = d["work_rate_W"]; tot = sum(abs(x) for x in w.values()) or 1.0
+        out.append(f"| {d['case'][8:]} | {d['melt_history'][-1][1]:.3f} | {d['profile']['T_surface_max']:.0f} | {100 * d['hot_fraction']['end']:.1f} | {d['profile']['u_surface']:.3f} | "
+                   f"{rate * 1e6:.3g} | {rate * 120 / mass * 100:.3g} | {bound_wt / 100 * mass / max(rate, 1e-30):.0f} | "
+                   + " / ".join("%.0f" % (100 * abs(w[k]) / tot) for k in ("lorentz", "marangoni", "buoyancy")) + " |")
+    (OUT / "foot_ring.md").write_text("\n".join(out) + "\n")
+    print("\n".join(out))
+
+
 if __name__ == "__main__":
     OUT.mkdir(parents=True, exist_ok=True)
     cmd = sys.argv[1]
@@ -1126,4 +1147,4 @@ if __name__ == "__main__":
         print("\n".join(scaling()))
     else:
         {"balance": balance, "verify": verify, "balance_drop": balance_drop, "scaling_report": scaling_report, "balance_verdict": balance_verdict, "property_spread": property_spread, "furnace_report": furnace_report, "validation_report": validation_report, "alloybot_checks": alloybot_checks, "composition_verify": composition_verify,
-         "surface_report": surface_report, "two_state_report": two_state_report}[cmd]()
+         "surface_report": surface_report, "two_state_report": two_state_report, "foot_report": foot_report}[cmd]()

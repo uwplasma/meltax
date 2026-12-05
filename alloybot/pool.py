@@ -676,6 +676,7 @@ class Pool:
             return jax.tree.map(lambda a, b: jnp.where(skip, a, b), x, y)
         return jax.lax.fori_loop(0, steps, step, s)
 
+    progress = 300.0  # seconds of wall time between progress lines in ``run``
     dt_scale = 1.0  # multiplies every step chosen by ``timestep`` (edge-case checks halve and double it)
 
     def _dt(self, s, cfl=0.3):
@@ -698,6 +699,8 @@ class Pool:
 
         A chunk that ends non-finite is repeated with half the step (up to three times); ``retries`` counts them."""
         end, scale0 = float(s["t"]) + time, self.dt_scale
+        import time as clock
+        wall0, steps, shown = clock.time(), 0, clock.time()
         while float(s["t"]) < end - 1e-6 * self.dt_scale * self.timestep(s):
             left = int(np.ceil((end - float(s["t"])) / (self.dt_scale * self.timestep(s)))) + 1
             new = self.march(s, min(chunk, max(1, left)), end, self.dt_scale)
@@ -710,6 +713,10 @@ class Pool:
                 self.retries = getattr(self, "retries", 0) + 1
                 continue
             s, self.dt_scale = new, scale0
+            steps += min(chunk, max(1, left))
+            if clock.time() - shown > self.progress:  # progress line for long runs (stdout), every ``progress`` seconds of wall time
+                shown = clock.time()
+                print(f"  t = {float(s['t']):.4f} / {end:.4f} s, {steps} steps, {1e3 * (shown - wall0) / steps:.2f} ms per step", flush=True)
             if log is not None:
                 log.append(self.diagnose(s))
         return s
