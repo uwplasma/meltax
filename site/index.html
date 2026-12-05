@@ -7,8 +7,8 @@
 <title>AlloyBot furnace model</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='9' r='6' fill='%23f98e09'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" crossorigin="anonymous">
-<script>const BUILD="5dddb76"</script>
-<script src="web.js?v=5dddb76"></script>
+<script>const BUILD="68a6baa"</script>
+<script src="web.js?v=68a6baa"></script>
 <style>
 :root{--bg:#f6f5f2;--panel:#fff;--ink:#1b1c1e;--mute:#5d6166;--line:#dcdad5;--soft:#efeee9;--accent:#c2410c;--accent-ink:#fff;--warn:#8a5300;--warn-bg:#fff3d4;
 --bad:#b42318;--good:#1b6b3a;--chip:#eceae4;--shadow:0 1px 2px rgba(0,0,0,.06),0 4px 16px rgba(0,0,0,.05);--scene:#f2f1ed;color-scheme:light}
@@ -81,7 +81,7 @@ footer{padding:20px;color:var(--mute);font-size:13px;border-top:1px solid var(--
 #strip{width:100%;height:auto;display:block}#strip text{font-size:11px;fill:var(--mute)}
 .vs{display:grid;grid-template-columns:minmax(0,150px) minmax(0,1fr);gap:4px 10px;align-items:center;font-size:13px;margin:8px 0}.vs .b{height:16px;border-radius:4px;display:flex;align-items:center;padding-left:6px;color:#fff;font-size:12px;font-weight:600;white-space:nowrap}.vs small{grid-column:2;color:var(--mute)}
 #tour{display:none}
-#scenefb{position:absolute;inset:0;display:none}@media (max-width:1100px){#scenefb{position:relative;inset:auto;height:440px}}@media (max-width:600px){#scenefb{height:380px}}#scenefb.on{display:block}#scenefb svg{width:100%;height:100%;display:block}.vchips{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0}.vchips button{font-size:13px}.qlist li{margin:6px 0}.osc{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;margin:8px 0}.osc div{background:var(--soft);border-radius:8px;padding:6px 10px}.osc b{display:block;font-size:20px;font-variant-numeric:tabular-nums}.osc small{color:var(--mute)}
+#scenefb{position:absolute;inset:0;display:none}@media (max-width:1100px){#scenefb{position:relative;inset:auto;height:440px}}@media (max-width:600px){#scalewrap{top:340px}#scenefb{height:380px}}#scenefb.on{display:block}#scenefb svg{width:100%;height:100%;display:block}.vchips{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0}.vchips button{font-size:13px}.qlist li{margin:6px 0}.osc{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;margin:8px 0}.osc div{background:var(--soft);border-radius:8px;padding:6px 10px}.osc b{display:block;font-size:20px;font-variant-numeric:tabular-nums}.osc small{color:var(--mute)}
 /* presentation mode */
 body.present .bar,body.present #panel,body.present main,body.present footer{display:none}
 body.present #hero{grid-template-columns:1fr;padding:0;height:100vh}body.present #stage{border-radius:0;border:0;height:100vh;min-height:0}
@@ -90,7 +90,7 @@ body.present #headline{bottom:auto;top:16px;right:16px}body.present #camctl,body
 body.present #tour{display:block;position:absolute;left:110px;bottom:24px;z-index:3;max-width:min(760px,60vw);background:color-mix(in srgb,var(--panel) 90%,transparent);border:1px solid var(--line);border-radius:14px;padding:16px 22px}
 #tour h2{font-size:32px}#tour p{font-size:24px;margin:6px 0;line-height:1.35}#tour .nav{font-size:15px;color:var(--mute)}#tourplot{width:100%;height:46vh;display:none}#tourplot.on{display:block}body.present #tour:has(#tourplot.on){max-width:min(1150px,62vw)}#tourqr svg{width:170px;height:170px;background:#fff;padding:8px;border-radius:8px}body.present .status{display:block;position:absolute;z-index:4;left:24px;top:16px;margin:0;max-width:40vw}.hl .tags{display:block;margin-top:2px}
 body.present #playctl{top:auto;bottom:24px;right:24px}
-@media (max-width:1400px){nav.links{display:none}}@media (max-width:1100px){#hero{grid-template-columns:minmax(0,1fr)}#headline{position:static;max-width:none;padding:8px;justify-content:flex-start;background:#15171b}#stage{display:flex;flex-direction:column}#scene{position:relative;height:440px;inset:auto}#panel{max-height:none}#stage{min-height:460px}.two{grid-template-columns:minmax(0,1fr)}nav.links{display:none}}
+@media (max-width:1400px){nav.links{display:none}}@media (max-width:1100px){#scenenote{position:static;max-width:none;text-align:left;padding:4px 12px 10px}#scalewrap{bottom:auto;top:400px}#hero{grid-template-columns:minmax(0,1fr)}#headline{position:static;max-width:none;padding:8px;justify-content:flex-start;background:#15171b}#stage{display:flex;flex-direction:column}#scene{position:relative;height:440px;inset:auto}#panel{max-height:none}#stage{min-height:460px}.two{grid-template-columns:minmax(0,1fr)}nav.links{display:none}}
 @media (max-width:600px){.bar{padding:8px 12px}.brand span{display:none}#hero,main{padding-left:12px;padding-right:12px}.status{margin:10px 12px 0}#stage{min-height:0}
 #headline{position:static;max-width:none;padding:8px;justify-content:flex-start;background:var(--panel)}#stage{display:flex;flex-direction:column}#scene{position:relative;height:380px;inset:auto}.hl{min-width:0;padding:4px 8px}.hl b{font-size:16px}#scenenote{display:none}#playctl{top:auto;bottom:auto;right:8px;top:340px}#present{display:none}.status summary{font-size:13px}.oc .big{font-size:26px}.plot{height:360px}}
 </style>
@@ -101,14 +101,14 @@ body.present #playctl{top:auto;bottom:24px;right:24px}
   <nav class="links" aria-label="Sections"><a href="#overview">Overview</a><a href="#calib">Calibration</a><a href="#plan">Plan</a><a href="#map">Map</a><a href="#cycle">Cycle</a><a href="#estimates">Estimates</a><a href="#runs">3-D runs</a><a href="#explore">Explore</a><a href="#measure">What to measure</a><a href="#validation">Validation</a></nav>
   <div class="tools"><button id="present" title="Presentation mode (P)">Present</button><button id="theme" title="Switch light or dark theme" aria-label="Switch theme">◐</button><button id="share" title="Copy a link to this configuration">Share</button></div>
 </header>
-<details class="status" id="status"><summary><span class="pill">preliminary</span> Arc fields are being recomputed; the electrode geometry and the melt history of the calibration button are assumed. Numbers tagged preliminary will change. <a href="#validation">Known limitations</a></summary><p id="statustext" style="margin:6px 0 0"></p></details>
+<details class="status" id="status"><summary><span class="pill">preliminary</span> The arc model misses its measurement benchmarks and no arc field is shown yet; the electrode geometry and the melt history of the calibration button are assumed. Numbers tagged preliminary will change. <a href="#validation">Known limitations</a></summary><p id="statustext" style="margin:6px 0 0"></p></details>
 <div id="hero">
   <div class="card" id="stage">
     <div id="scenefb" role="img" aria-label="Static side view of the furnace: hearth, button and the four electrodes"></div><div id="scene" role="img" aria-label="3-D view of the furnace: hearth, button, four tilted electrodes and the arcs"></div><div id="labels" aria-hidden="true"></div><div id="scalewrap" aria-hidden="true"><div id="scalebar"></div><span>5 mm</span></div>
     <div class="overlay" id="camctl"><button data-cam="iso">Iso</button><button data-cam="top">Top</button><button data-cam="side">Side</button><button data-cam="cut">Cut-away</button><button id="png" title="Save the 3-D view as PNG">PNG</button></div>
     <div class="overlay" id="validity" hidden><span class="prelim">outside validity: surface at the boiling point</span></div><div class="overlay" id="playctl"><button id="play" aria-pressed="false">▶ Step pattern</button><span id="clock" class="tag"></span></div>
     <div id="headline" aria-live="polite"></div>
-    <div class="overlay" id="scenenote">Schematic until the arc fields are recomputed: arc width from the column-radius estimate, colour from the estimated plasma temperature; button coloured by the reduced-model temperature (hot = bright). Geometry assumed.</div>
+    <div class="overlay" id="scenenote">Schematic: arc width from the column-radius estimate, colour from the estimated plasma temperature; button coloured by the reduced-model temperature (hot = bright). Geometry assumed.</div>
     <div id="tour" aria-live="polite"><h2 id="tourh"></h2><p id="tourp"></p><div id="tourplot"></div><div id="tourqr"></div><div class="nav">← → step · Esc leaves · <span id="tourn"></span></div></div>
   </div>
   <aside class="card" id="panel" aria-label="Inputs">
@@ -125,7 +125,7 @@ body.present #playctl{top:auto;bottom:24px;right:24px}
 <section id="overview">
   <h2>Overview</h2>
   <p class="lead">The film of the twin (second cut, 126 s): the four arcs, their oscillation, the heat on the button, the melt pool and the cooling curve. <span class="prelim">preliminary</span></p>
-  <div class="card pad"><video id="film" controls preload="none" playsinline data-poster="media/alloybot_twin_poster.png?v=5dddb76" data-src="media/alloybot_twin_720p.mp4?v=5dddb76" style="width:100%;aspect-ratio:16/9;max-height:70vh;border-radius:8px;background:#000"></video>
+  <div class="card pad"><video id="film" controls preload="none" playsinline data-poster="media/alloybot_twin_poster.png?v=68a6baa" data-src="media/alloybot_twin_720p.mp4?v=68a6baa" style="width:100%;aspect-ratio:16/9;max-height:70vh;border-radius:8px;background:#000"></video>
   <p style="font-size:12.5px;color:var(--mute);margin:6px 0 0">Provisional and preliminary: the arc panels come from time-accurate arc records that are not grid converged and await an independent check; the melt panels use coarse 3-D runs with an assumed electrode geometry (feet on a 2.5 mm ring) and assumed contact conductances. The film loads only when this section comes into view.</p></div>
 </section>
 <section id="calib">
@@ -174,7 +174,7 @@ body.present #playctl{top:auto;bottom:24px;right:24px}
       <button id="rplay">▶ Play</button><input id="rtime" type="range" min="0" max="0" value="0" aria-label="Time" style="flex:1;min-width:120px"><span id="rt" class="tag"></span><button id="rpng">PNG</button></div>
     <div id="rplot" class="plot"></div><div id="rhist" class="plot sm"></div><div id="rinfo" style="font-size:13px;color:var(--mute)"></div>
   </div>
-  <div class="card pad" style="margin-top:12px"><b>Arc fields are being recomputed.</b> <span style="color:var(--mute)">The 3-D arc runs (temperature, current and gas velocity, the heat and pressure maps on the button) are being repeated after the December 2026 audit of the arc model. They will appear here when the production runs are in; until then the arc numbers above are closed-form estimates.</span></div>
+  <div class="card pad" style="margin-top:12px"><h3 style="margin-top:0">Arc model against measurements <span class="prelim">benchmarks not met</span></h3><p style="font-size:13px;margin:4px 0">The time-accurate production runs are in; their anode heat sets the design model's arc heat per ampere (4 × 115 A: 6.5 kW at the anode, 95 % of the current and 79 % of the heat within 9.5 mm). Against measured single arcs the model falls short:</p><ul class="lim" style="font-size:13px;margin:0"><li><b>Hsu et al., 200 A:</b> peak temperature 6 % low, voltage 16 % low, jet speed about 40 % low.</li><li><b>Haddad &amp; Farmer, 200 A, 5 mm:</b> 3-4 kK below the measured isotherms on the axis near the tip; isotherm radii 2.5 mm below the tip agree to 0.1-0.3 mm.</li><li><b>Tsai &amp; Eagar:</b> anode heat-flux width 0.9-2.7 mm against 1.7-3.6 mm measured (25-55 % narrow).</li><li><b>Lin &amp; Eagar, 5 mm:</b> anode centre pressure 60-70 % low.</li></ul><p style="font-size:13px;margin:6px 0 0;color:var(--mute)">The design model therefore widens its priors on the arc heat (0.6-1.4) and the heat-flux width (0.9-1.7) instead of tuning. 3-D arc fields are not shown on this page yet; the precomputed library holds melt-pool runs only.</p></div>
 </section>
 <section id="explore">
   <h2>Explore</h2>

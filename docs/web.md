@@ -225,11 +225,16 @@ turns off camera tweens, headline easing and orbit damping. Wide tables sit in s
 in the solid contact conductance changes the melt fraction (a switching point of the two-state contact, present in
 `design.py` too), a note appears under the inputs; the port is not smoothed, so it stays equal to Python.
 
-**Checking a deploy by hand.** A headless Chromium script that opens the page with `#diag` at 390, 1280 and 1920 px in
-both colour schemes, reads the diagnostics and the self-check, records console errors and takes screenshots is enough;
-the Python side must run in an environment with a working jaxlib (not a system Python).
+**Checking a deploy by hand.** A headless Chromium script that opens the page with `#diag` at 390, 800, 1280 and 1920 px in
+both colour schemes (Playwright with `channel="chrome"` uses the installed Chrome when Playwright's own browser is
+missing), reads the diagnostics and the self-check, records console errors and takes screenshots is enough;
+the Python side must run in an environment with a working jaxlib (not a system Python): a project venv with
+jax 0.12.1 for `build_site.py` and the tests; the smoke step needs `playwright` in the same environment.
 
 **Known gaps.** "Plan a melt" uses the panel's currents and geometry and only Ti-6Al-4V; the stepping period and rod
-diameter do not enter the reduced models; Al and Ti losses are shown greyed; melts to homogeneity is a placeholder
-capped at 20 (`design.FLIP_CAP`, which the port reads from `dsn.FLIP_CAP`); the non-default posterior variants have no
-joint members; arc fields and the 3-D library are pending.
+diameter do not enter the reduced models; Al and Ti losses are shown greyed; melts to homogeneity is a compartment estimate
+capped at 20 (`design.FLIP_CAP`, which the port reads from `dsn.FLIP_CAP`), with the 3-D flip results for 3.4 and
+10 cm3 quoted beside it; the non-default posterior variants have no joint members. The precomputed tier still holds
+melt-pool runs only: it was not re-pointed at the production arc cases (2026-12-05). The small time-mean anode maps
+in `results/design/arc_maps/` (five runs, float32 heat and current) are the starting point; downsample them and add
+them to `library.json` in `build_site.py`.
