@@ -77,7 +77,7 @@
     const aeff = Math.sqrt(u.sigma_j ** 2 + 0.5 * rf ** 2 * (Math.max(nact, 1) > 1));
     d = { ...d, t_full_raw: d.t_full, t_full: d.t_full_or_ton, t_mix: isFinite(d.t_mix) ? d.t_mix : 0, flips: isFinite(d.flips) ? d.flips : D.dsn.FLIP_CAP, al_clamped: !!d.loss_capped, boiling: !!d.boils };
     if (Itot < 1e-9) return { ...d, E_col: 0, a_col: 0, p_pinch: 0, u_jet: 0, F_four: 0, F_one: 0, u_L: 0, u_L_one: 0, arc_period: 0, boils: !!d.boils, r_foot: rf };
-    d.arc_period = u.arc_period_115 * 115.0 / (Itot / Math.max(nact, 1)); // provisional arc-model cycle, about 1/I
+    d.arc_period = u.arc_period_115 * 115.0 / (Itot / Math.max(nact, 1)); // arc-model cycle at 115 A, scaled by 1/I for orientation
     return { ...d, E_col: E, a_col: Math.sqrt(Imax / (PI * gc.sigma * E)), p_pinch: pc, u_jet: Math.sqrt(2 * pc / gj.rho),
       F_four: F4, F_one: F1,
       u_L: Math.max(Itot / (2 * PI * aeff), Itot / Math.max(nact, 1) / (2 * PI * u.sigma_j)) * Math.sqrt(C.MU0 / V.rho), u_L_one: Itot / (2 * PI * u.sigma_j) * Math.sqrt(C.MU0 / V.rho), boils: !!d.boils, r_foot: rf }; }

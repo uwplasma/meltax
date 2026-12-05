@@ -1,4 +1,4 @@
-# AlloyBot: a physical model of a four-electrode arc furnace
+# AlloyBot furnace model: the arcs and the melt of a four-electrode arc furnace
 
 This repository is a physical model of AlloyBot, the four-electrode argon arc furnace for alloy buttons built by the
 Kube group ([Selvaraj, Boonpetch, Dutta, Pek and Kube, Research Square 2026](https://doi.org/10.21203/rs.3.rs-9761885/v1)).
