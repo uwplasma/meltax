@@ -1,4 +1,4 @@
-/* Tier 1 of AlloyBot furnace model in the browser: a line-by-line port of web.reduced / web.instant
+/* Tier 1 of the AlloyBot furnace model in the browser: a line-by-line port of web.reduced / web.instant
    (alloybot/theory.py closed forms, pool.captured_fraction, pool.drop_balance, metal.evaporation).
    The only tabulated part is the sessile-drop shape against volume (data/meta.json "drop"), interpolated in
    log(volume); tests/test_web.py checks this file against Python with node. */
