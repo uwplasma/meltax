@@ -411,12 +411,12 @@ function mapDraw(target="opmap"){if(!MAPD||!hasPlotly())return;const{xs,ys,o}=MA
     {type:"scatter",x:[cur],y:[P.volume],mode:"markers",marker:{size:13,color:"rgba(0,0,0,0)",line:{color:css("--accent"),width:3}},hovertemplate:"your inputs<extra></extra>"}],
     {...PL(),margin:{l:70,r:20,t:10,b:55},showlegend:false,xaxis:{title:{text:"current per electrode, all four equal (A)"},type:"log",tickvals:[20,30,50,75,115,150,200]},
       yaxis:{title:{text:"button volume (cm³)"},type:"log",tickvals:[0.5,1,2,3.4,5,10,25,50],ticktext:["0.5","1","2","3.4","5","10","25","50"]}},CFG);
-  $("mapnote").textContent=L==="al_mg"?"Al loss from the reduced model is a lower bound for the assumed geometry; the 3-D runs give 0.15-0.21 wt% per 2-min melt with molecular transport and far less with enhanced transport, and the melt history of the measured Ti-6Al-4V button is unpublished. Shown in grey for orientation only.":`Computed here with the same model as the cards, at your arc time (${fmt(P.t_melt)} s), conductances, geometry and unknowns; preliminary.`;
+  $("mapnote").textContent=L==="al_mg"?"Al loss from the reduced model is a lower bound for the assumed geometry; the 3-D runs give 0.15-0.21 wt% per 2-min melt with molecular transport and far less with enhanced transport, and the melt history of the measured Ti-6Al-4V button is unpublished. Shown in grey for orientation only.":`Computed here with the same model as the cards, at your arc time (${fmt(P.t_melt)} s), conductances, geometry and unknowns.`;
   const pl=$("opmap");if(!pl.dataset.click){pl.dataset.click=1;pl.on("plotly_click",e=>{const p=e.points[0];if(!p||p.curveNumber!==0)return;for(let k=1;k<=4;k++)P["I"+k]=+p.x.toFixed(1);P.period=0;P.volume=+p.y.toPrecision(4);changed()})}}
 function drawMeasure(){if(!EXTRA){$("meas").textContent="The design study is not available.";return}
   $("meas").innerHTML=`<table class="tbl"><tr><th>rank</th><th>measurement</th><th>constrains mostly</th><th>cost</th></tr>${[...EXTRA.single].sort((a,b)=>b.eig-a.eig).map((r,i)=>`<tr><td class="num">${i+1}</td><td>${esc(r.name)}</td><td>${esc(r.constrains.replace(/\s*\([^)]*\)/g,""))}</td><td>${esc(r.cost)}</td></tr>`).join("")}</table><p style="font-size:12px;color:var(--mute)">Order only: the response of the model is strongly nonlinear (contact switching, the boiling pin), so the linearised percentages of the design study are not reliable (results/design/README.md). h is the solid contact, h_liquid the liquid contact, qa the arc heat per ampere, nu the convection multiplier, eta the anode share of the power.</p>`;
   $("protocol").innerHTML=`<ol class="lim">${EXTRA.greedy.slice(0,4).map(r=>`<li>${esc(r.added)}</li>`).join("")}</ol>`}
-function drawRecommend(){if(!EXTRA)return;const r=EXTRA.recommend,pre='<span class="prelim">preliminary</span>';
+function drawRecommend(){if(!EXTRA)return;const r=EXTRA.recommend,pre='<span class="note">from the reduced model</span>';
   $("recommend").innerHTML=`<h3 style="margin-top:0">Recommended settings (design study, posterior ensemble)</h3><ul class="lim">
   <li><b>3.4 cm³ button:</b> 4 × 105-115 A for at least 20 s. Arc time beyond full melt costs little in the model, which does not price energy, electrode wear or throughput. ${pre}</li>
   ${r.size?`<li><b>Largest button fully molten in 120 s at 4 × 115 A:</b> ${fmt(r.size[0])} cm³ [${fmt(r.size[1])}, ${fmt(r.size[2])}]. ${pre}</li>`:""}
@@ -584,7 +584,7 @@ function runDiag(){const out=[],add=(name,ok,detail)=>out.push([name,ok,detail])
 function download(name,text,type){const a=el("a",{href:URL.createObjectURL(new Blob([text],{type})),download:name});document.body.append(a);a.click();a.remove()}
 function rows(){const r=[["kind","name","label","value","low","high","unit","provenance","note","state"]];for(const k in M.params)r.push(["input",k,M.params[k].label,P[k],"","",M.params[k].unit,M.params[k].status,""]);
   for(const k in M.unknown)r.push(["unknown",k,M.unknown[k].label,U[k],M.unknown[k].lo,M.unknown[k].hi,M.unknown[k].unit,"",""]);
-  for(const k in M.outputs){const o=R.outputs[k];r.push(["output",k,M.outputs[k].label,o.value,o.lo,o.hi,M.outputs[k].unit,M.outputs[k].provenance,M.outputs[k].preliminary,undefinedState(k)])}return r}
+  for(const k in M.outputs){const o=R.outputs[k];r.push(["output",k,M.outputs[k].label,o.value,o.lo,o.hi,M.outputs[k].unit,M.outputs[k].provenance,M.outputs[k].note,undefinedState(k)])}return r}
 // ------------------------------------------------------------ posterior ensemble: plan a melt, enter a measurement
 // joint members of the design study (results/design/posterior_samples.json): drawn by weight, so correlations are kept
 const PSN=()=>M.posterior_samples?.weight?.length||0,VDEF=()=>M.posterior?.ensemble;let VARIANT=null;
@@ -616,7 +616,7 @@ function planMelt(){const g=+$("plan-mass").value,rho=M.const.V.rho,vol=g*1e-3/r
       <li><b>Arc time for a melt-through in 9 of 10 members:</b> ${isFinite(rec)?`${Math.ceil(rec/5)*5} s (time to full melt ${fmt(wq(tf,w,0.5))} s [${fmt(wq(tf,w,0.16))}, ${fmt(wq(tf,w,0.84))}])`:"not reached within 150 s: raise the current or flip the button"}</li>
       <li><b>Probability of a melt-through at your arc time (${fmt(P.t_melt)} s):</b> ${fmt(100*pAt(P.t_melt))} %</li>
       <li><b>Melts to homogeneity (estimate, capped at ${M.dsn.FLIP_CAP}):</b> ${fmt(wq(fl,w,0.5))} [${fmt(wq(fl,w,0.16))}, ${fmt(wq(fl,w,0.84))}] <span class="prov">compartment estimate; 3-D flip runs: one flip homogenises 3.4 cm³, 10 cm³ needs 3-4 melts of 60 s (with 30 s melts it is not homogeneous after five)</span></li></ul>
-      <p style="font-size:12px;color:var(--mute)">${S.length} members drawn by weight from the joint posterior (results/design/posterior_samples.json${ENS?", reweighted with your measurement":""}); geometry, pressure and emissivity from the panel. <span class="prelim">preliminary</span></p>`;
+      <p style="font-size:12px;color:var(--mute)">${S.length} members drawn by weight from the joint posterior (results/design/posterior_samples.json${ENS?", reweighted with your measurement":""}); geometry, pressure and emissivity from the panel.</p>`;
     $("plan-go").dataset.vol=base.volume})}
 const MFIELDS=[["T_cool10","Surface 10 s after arc-off","K",50],["T_cool30","Surface 30 s after arc-off","K",30],["P_hearth","Hearth cooling-water power at arc-off","W",300],["skull","Skull thickness","mm",0.3],["t_full","Time to full melt","s",2]];
 let ENS=null;
