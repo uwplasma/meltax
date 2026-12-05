@@ -26,7 +26,7 @@ python -m alloybot.web job n=16 t_melt=20 --out run1                            
 
 | tier | what | source | time on a laptop |
 |---|---|---|---|
-| 1 instant | column field and radius, pinch pressure (exponential cathode profile), jet speed, landed arc heat, peak heat flux, radiated and hearth power, Lorentz (merged spots) and Marangoni speeds, spot superheat, skull, melt fraction, bulk and peak temperature, time-to-melt and mixing-time lower bounds, Al loss | `alloybot/theory.py`, `pool.captured_fraction`, `pool.drop_balance`, `metal.evaporation`; in the browser `alloybot/web.js` | 7 ms in the browser; 0.1-0.3 s in Python |
+| 1 instant | column field and radius, pinch pressure (exponential cathode profile), jet speed, gas thrust (split law), landed arc heat, peak heat flux, radiated and hearth power, Lorentz (merged spots) and Marangoni speeds, spot superheat, skull, melt fraction, bulk and peak temperature, time-to-melt and mixing-time lower bounds, Al loss | `alloybot/theory.py`, `pool.captured_fraction`, `pool.drop_balance`, `metal.evaporation`; in the browser `alloybot/web.js` | 7 ms in the browser; 0.1-0.3 s in Python |
 | 2 minutes | coarse 3-D melt-pool run: melt front, surface temperature, flow, tracer; 20 frames | `pool.Pool` with Gaussian arc spots, one run at a time in a child process | 12 cells, 6 s: 1.5 min; 16 cells, 6 s: 2.5 min; 16 cells, 20 s: about 10 min (measured at load average 100-300) |
 | 3 precomputed | anode maps and temperature planes of the arc runs, final 3-D state of the pool runs | `results/arc/*.npz`, `results/pool/*.npz` | instant |
 
@@ -142,8 +142,8 @@ at the current inputs), the explore plot, the strip and the exports all read the
 monotonic trends in conductance and current, map against cards, exports against the display.
 
 The operating map, the measurement ranking and four-run protocol, and the recommended settings are read from
-`results/design/` at build time. Intervals default to the posterior from the published observations (contact
-conductance 3.1e3-8e3 W/m2K, film 1.0-2.9 mm, `results/design/ensemble.md`), with a toggle back to the prior.
+`results/design/` at build time. Intervals default to the joint posterior of the design study (below), with a toggle
+back to the prior and a choice of posterior variant in the Calibration section.
 
 The banner is the summary line of `results/STATUS.md`, and the shaded conductance window is read from its heat-balance
 row. The 3-D library ships only runs that completed (`library.json` lists them with the number planned).
@@ -173,7 +173,8 @@ server and the API), `scripts/build_site.py` (build, library, smoke test), `test
 
 **Data sources, read at build time.** `results/STATUS.md` (banner), `results/design/posterior.json` (posterior
 percentiles: nominal unknowns, interval ranges, the members for "Enter my measurement" and "Plan a melt"),
-`results/design/model_error.json` (the model's own error on the cards), `results/design/{measurements,optimise,
+`results/design/posterior_samples.json` (the joint members with their F1 x F3 weights), `results/design/model_error.json`
+(the model's own error on the cards, with and without the 4 mm button), `results/design/{measurements,optimise,
 predictions}.md` (ranking and recommendations, parsed by `design_extras`; adjust the regular expressions there if the
 wording changes), `results/{arc,pool,design}/README.md` and `validation.md` (validation tab, private lines filtered),
 `docs/media/alloybot_twin_{720p.mp4,poster.png}` (Overview film, copied to `site/media`, not committed there).
@@ -202,12 +203,33 @@ failing smoke test stops the deploy. Asset URLs carry the build id, so visitors 
 for up to ten minutes after a deploy. Scripts and data are versioned with the build id, and a page that finds newer
 data than itself reloads once, so old and new never mix.
 
-**Posterior members.** `posterior_samples()` takes the design study's joint members when a `results/design/*sample*.json`
-file exists (thinned to 64) and the page then draws every interval in posterior mode from them; without that file it
-falls back to independent draws from the marginals of `posterior.json`, and the intervals come from one-at-a-time changes.
+**Posterior members and variants.** `posterior_samples()` ships the design study's joint members
+(`results/design/posterior_samples.json`, 1197 members with F1 x F3 weights, effective sample size about 900) as columns
+of h, h_liquid, qa, eta, film, spot, chi and nu. The page draws 96 of them by systematic resampling on the weights and
+runs them at the panel inputs (geometry, pressure and emissivity stay at the panel): the 5-95 % of those runs are the
+intervals, so the correlations between inputs are kept. "Enter my measurement" runs all members at the panel
+configuration, multiplies their weights by the measurement likelihood (the model error with the 4 mm button added to the
+stated uncertainty) and shows the new effective sample size; later intervals and "Plan a melt" draw from those weights.
+The Calibration section lists `posterior.json` `facts` with their status and lets the user pick a `variants` entry; only
+the default (F1 + F3, as used) has joint members, the others use their 5-95 % marginals one at a time and set the
+nominal Nu, qa and film to their medians (stated on the page).
 
-**Known gaps.** The time to full melt still takes `design.summarize`'s definition (first crossing of 0.965); the
-posterior members are independent draws from the marginals (correlations not kept); "Plan a melt" uses the panel's
-currents and geometry and only Ti-6Al-4V; the stepping period and rod diameter do not enter the reduced models; Al and
-Ti losses are shown greyed; arc fields and the 3-D library are pending; there is no static drawing of the scene when
-WebGL is missing.
+**Gas thrust.** `theory.split_thrust_ratio`: separate channels give cos(tilt) sum I_k^2 / I^2 of one arc carrying the
+total current, (1/N) cos(tilt) for equal currents (0.20 for 4 at 35 deg); one arc's thrust is `jet_thrust` from a
+uniform spot at j_max to the radiation-limited column. `theory.merged_ring_thrust` returns nan outside R_r < a_m and is
+not used by the page (the cathode spots sit on the 6 mm tip circle, outside a 3.7 mm merged column).
+
+**Robustness.** Without WebGL (checked before three.js is used, or when the renderer cannot be created, or when the
+scene has not started after 8 s) the hero shows a static SVG side view drawn from the same model state. Reduced motion
+turns off camera tweens, headline easing and orbit damping. Wide tables sit in scrolling wrappers. When a change of 1e-9
+in the solid contact conductance changes the melt fraction (a switching point of the two-state contact, present in
+`design.py` too), a note appears under the inputs; the port is not smoothed, so it stays equal to Python.
+
+**Checking a deploy by hand.** A headless Chromium script that opens the page with `#diag` at 390, 1280 and 1920 px in
+both colour schemes, reads the diagnostics and the self-check, records console errors and takes screenshots is enough;
+the Python side must run in an environment with a working jaxlib (not a system Python).
+
+**Known gaps.** "Plan a melt" uses the panel's currents and geometry and only Ti-6Al-4V; the stepping period and rod
+diameter do not enter the reduced models; Al and Ti losses are shown greyed; melts to homogeneity is a placeholder
+capped at 20 (`design.FLIP_CAP`, which the port reads from `dsn.FLIP_CAP`); the non-default posterior variants have no
+joint members; arc fields and the 3-D library are pending.

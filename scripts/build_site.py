@@ -61,7 +61,7 @@ def site_meta(old=None):
                 unknown={k: dict(nominal=n, lo=lo, hi=hi, label=l, unit=u, source=src) for k, (n, lo, hi, l, u, src) in W.UNKNOWN.items()},
                 outputs={k: dict(label=l, unit=u, scale=sc, provenance=pv, preliminary=pr, formula=f, tex=tex, group=gr, spark=sp)
                          for k, (l, u, sc, pv, pr, f, tex, gr, sp) in W.OUTPUTS.items()},
-                presets=W.PRESETS, alloys=W.ALLOYS, posterior=W.posterior(), posterior_samples=posterior_samples(), posterior_joint=bool(joint_samples(2)), model_error=model_error(),
+                presets=W.PRESETS, alloys=W.ALLOYS, posterior=W.posterior(), posterior_samples=posterior_samples(), model_error=model_error(),
                 const=dict(V=M.V, VAPOUR={k: list(v) for k, v in M.VAPOUR.items()}, R_GAS=M.R_GAS, SB=M.SB, MU0=M.MU0, T_BOIL=M.T_BOIL, X_Al=M.X["Al"]), **tables)
 
 
@@ -154,52 +154,29 @@ def git_head(*paths):
     return subprocess.run(["git", "log", "-1", "--format=%h", "--", *paths], cwd=ROOT, capture_output=True, text=True).stdout.strip() or "unknown"
 
 
-def joint_samples(n=64):
-    """Joint posterior members exported by the design study (results/design/*samples*.json: a list of dicts or a dict
-    of equal-length lists), thinned evenly to n; None when they are not there."""
-    files = sorted((W.RESULTS / "design").glob("*sample*.json"))
-    if not files:
+def posterior_samples():
+    """The design study's joint posterior members (results/design/posterior_samples.json: every ensemble member with its
+    F1 x F3 weight), as columns of the inputs the page varies; the browser draws its intervals and reweights with them."""
+    f = W.RESULTS / "design" / "posterior_samples.json"
+    if not f.exists():
         return None
-    d = json.loads(files[0].read_text())
-    d = d.get("samples", d) if isinstance(d, dict) and not all(isinstance(v, list) for v in d.values()) else d
-    rows = d if isinstance(d, list) else [dict(zip(d, vals)) for vals in zip(*d.values())]
-    keep = {"h", "h_liquid", "nu", "qa", "eta", "film", "spot", "chi", "emissivity", "tilt", "gap", "r_tip", "pressure"}
-    idx = np.linspace(0, len(rows) - 1, min(n, len(rows))).astype(int)
-    return [{k: float(v) for k, v in rows[i].items() if k in keep} for i in idx]
-
-
-def posterior_samples(n=64, seed=5):
-    """Members for the browser's importance reweighting: Latin-hypercube draws from the posterior marginals of
-    results/design/posterior.json (piecewise linear between the prior bounds and the 5/16/50/84/95 % points, in the
-    logarithm for log-uniform priors). Correlations between inputs are not kept."""
-    from alloybot import design as Dm
-
-    joint = joint_samples(n)
-    if joint:
-        return joint
-    po = W.posterior()
-    if po is None:
-        return []
-    rng, cols = np.random.default_rng(seed), {}
-    for k, q in po["params"].items():
-        lo, hi, kind, _ = Dm.PRIOR[k]
-        f = np.log if kind == "log" else (lambda x: x)
-        g = np.exp if kind == "log" else (lambda x: x)
-        xp, yp = [0, .05, .16, .5, .84, .95, 1], f(np.array([lo, q["p05"], q["p16"], q["p50"], q["p84"], q["p95"], hi]))
-        u = (rng.permutation(n) + rng.uniform(size=n)) / n
-        cols[k] = g(np.interp(u, xp, np.maximum.accumulate(yp)))
-    return [{k: float(round(cols[k][i], 8)) for k in cols} for i in range(n)]
+    d = json.loads(f.read_text())
+    keep = ("h", "h_liquid", "qa", "eta", "film", "spot", "chi", "nu")
+    w = np.asarray(d["weight"], float)
+    return dict(point=d["point"], weight=d["weight"], cols={k: d["params"][d["names"].index(k)] for k in keep if k in d["names"]},
+                effective_samples=float(w.sum() ** 2 / (w**2).sum()), source="results/design/posterior_samples.json")
 
 
 def model_error():
-    """Reduced model against the 3-D pool runs (results/design/model_error.json, rms relative error) for the outputs it covers."""
+    """Reduced model against the 3-D pool runs (results/design/model_error.json): rms relative error with and without the
+    4 mm button (which the 3-D model melted at 4400 K without a boiling pin), for the outputs it covers."""
     f = W.RESULTS / "design" / "model_error.json"
     if not f.exists():
         return {}
     e = json.loads(f.read_text())
     pick = {"melt": "melt at end", "skull": "skull mm", "P_hearth": "P hearth W", "P_rad": "P top W", "P_side": "P side W", "T_top": "T surface mean K",
             "T_spot": "T surface max K", "al_mg": "Al film mg/s"}
-    return {k: float(e[v]["rms"]) for k, v in pick.items() if v in e}
+    return {k: [float(e[v]["rms"]), float(e[v].get("rms_without_4mm_button", e[v]["rms"]))] for k, v in pick.items() if v in e}
 
 
 def design_extras():
