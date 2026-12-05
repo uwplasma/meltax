@@ -1067,8 +1067,8 @@ def two_state_report():
            "the source column (results/arc/earlier/: the pre-fix arc model). Both pre-fix: rerun with `run_pool.py furnace two_map_<v>drop`",
            "once corrected maps are in results/arc/ (latest_map picks them up). Steady: time after which the melt fraction stays within",
            "0.01 of its final value. Al: integral over the melt of the 1 mm argon-film Al flux (Ti-6Al-4V activities).", "",
-           "| case | source | melt fraction | steady after (s) | skull (mm) centre / 0.5R / rim | T surface max (K) | area > 2650 K end / mean (%) | Al lost per melt (mg) | Al lost (wt.%) | melt fraction at 5 / 10 / 30 / 60 / 120 s |",
-           "|---|---|---|---|---|---|---|---|---|---|"]
+           "| case | source | melt fraction | steady after (s) | skull (mm) centre / 0.5R / rim | T surface max (K) | area > 2650 K end / mean (%) | Al lost per melt (mg) | Al lost (wt.%) | melt fraction at 5 / 10 / 30 / 60 / 120 s | hearth / arc power at end (kW) |",
+           "|---|---|---|---|---|---|---|---|---|---|---|"]
     files = sorted(OUT.glob("furnace_two_*_n*.json")) + sorted(OUT.glob("furnace_foot2.5_gauss_3.4drop_n*.json"))  # the 3.4 cm3 two-state case, 60 s
     for f in files:
         d = json.loads(f.read_text())
@@ -1077,7 +1077,7 @@ def two_state_report():
         sk, mass = d["skull_mm"], M.V["rho"] * np.pi * d["R"] ** 2 * d["H"]
         out.append(f"| {d['case'][8:]} | {Path(d['source']).stem if d['source'].endswith('npz') else 'gauss'}{' (pre-fix)' if 'earlier' in d['source'] or not d['source'].endswith('npz') else ''} | "
                    f"{d['melt_history'][-1][1]:.3f} | {d['t_steady_s']:.0f} | {sk['0-0.2R']:.2f} / {sk['0.4-0.6R']:.2f} / {sk['0.8-1R']:.2f} | {d['profile']['T_surface_max']:.0f} | "
-                   f"{100 * d['hot_fraction']['end']:.1f} / {100 * d['hot_fraction']['mean_last_half']:.1f} | {d['al_loss_mg']:.2f} | {d['al_loss_mg'] * 1e-6 / mass * 100:.4f} | {mt} |")
+                   f"{100 * d['hot_fraction']['end']:.1f} / {100 * d['hot_fraction']['mean_last_half']:.1f} | {d['al_loss_mg']:.2f} | {d['al_loss_mg'] * 1e-6 / mass * 100:.4f} | {mt} | {d['final']['P_hearth'] / 1e3:.2f} / {d['final']['P_arc'] / 1e3:.2f} |")
     (OUT / "two_state.md").write_text("\n".join(out) + "\n")
     print("\n".join(out))
 
