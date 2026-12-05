@@ -318,7 +318,7 @@ def furnace_cases():
         runs[f"two_map_{vol}"] = dict(two, button=vol, maps=latest_map())
         runs[f"two_stepped_{vol}"] = dict(two, button=vol, cur=rotating(1.0, 460.0 / 140.0))  # published pattern, 1 s period, 460 A
     for r in (2.5, 4.0, 6.0):  # radius of the ring of arc feet (mm): the main geometric unknown
-        runs[f"foot{r:g}_gauss_3.4drop"] = dict(two, button="3.4drop", cur=lambda t: jnp.full(4, 115.0), el_kw=dict(foot=r * 1e-3), t_melt=60.0)
+        runs[f"foot{r:g}_gauss_3.4drop"] = dict(two, button="3.4drop", cur=lambda t: jnp.full(4, 115.0), el_kw=dict(foot=r * 1e-3), t_melt=30.0, t_mix=2.0)  # steady after about 7 s
     f25 = runs["foot2.5_gauss_3.4drop"]
     runs["foot2.5_wide_3.4drop"] = dict(f25, sigma_q=5e-3)  # heat-flux width doubled, same power
     runs["foot2.5_lowpower_3.4drop"] = dict(f25, arc_efficiency=0.75 * 4.7e3 / (460.0 * M.V["arc_voltage"]))  # design prior low end: 0.75 x 4.7 kW
@@ -1082,18 +1082,18 @@ def two_state_report():
 def foot_report(bound_wt=0.7):
     """results/pool/foot_ring.md from furnace_foot*_n*.json: 3.4 cm3, 4 x 115 A Gaussian spots, two-state contact, resolved top
     cell; foot-ring radius, flux width, arc power and eddy transport against hot spot, Al loss and melt fraction."""
-    out = ["# Foot-ring radius, flux width, arc power and transport: 3.4 cm3, 4 x 115 A, two-state contact (1e3 / 3e4), 60 s", "",
+    out = ["# Foot-ring radius, flux width, arc power and transport: 3.4 cm3, 4 x 115 A, two-state contact (1e3 / 3e4), 30-60 s of melting (t column)", "",
            "Gaussian spots (pre-fix heat source), 32 cells across, top cell 29 um. Al: 1 mm argon film at the end state; 'per melt' = that",
            f"rate x 120 s as wt.% of the button; 'time to bound' = arc-on time to lose {bound_wt} wt.% (0.1 measured drop + 0.6 EDX uncertainty)",
            "at that rate. The Ti-6Al-4V history is not published (alloybot_checks.md).", "",
-           "| case | melt fraction | T surface max (K) | area > 2650 K (%) | u surface (m/s) | Al (mg/s) | Al per 2-min melt (wt.%) | time to bound (s) | shares L / M / B (%) |",
-           "|---|---|---|---|---|---|---|---|---|"]
+           "| case | t (s) | melt fraction | T surface max (K) | area > 2650 K (%) | u surface (m/s) | Al (mg/s) | Al per 2-min melt (wt.%) | time to bound (s) | shares L / M / B (%) |",
+           "|---|---|---|---|---|---|---|---|---|---|"]
     for f in sorted(OUT.glob("furnace_foot*_n*.json")):
         d = json.loads(f.read_text())
         mass = M.V["rho"] * np.pi * d["R"] ** 2 * d["H"]
         rate = d["al_loss_g_per_s"]["argon_film_1mm"] * 1e-3
         w = d["work_rate_W"]; tot = sum(abs(x) for x in w.values()) or 1.0
-        out.append(f"| {d['case'][8:]} | {d['melt_history'][-1][1]:.3f} | {d['profile']['T_surface_max']:.0f} | {100 * d['hot_fraction']['end']:.1f} | {d['profile']['u_surface']:.3f} | "
+        out.append(f"| {d['case'][8:]} | {d['melt_history'][-1][0]:.0f} | {d['melt_history'][-1][1]:.3f} | {d['profile']['T_surface_max']:.0f} | {100 * d['hot_fraction']['end']:.1f} | {d['profile']['u_surface']:.3f} | "
                    f"{rate * 1e6:.3g} | {rate * 120 / mass * 100:.3g} | {bound_wt / 100 * mass / max(rate, 1e-30):.0f} | "
                    + " / ".join("%.0f" % (100 * abs(w[k]) / tot) for k in ("lorentz", "marangoni", "buoyancy")) + " |")
     (OUT / "foot_ring.md").write_text("\n".join(out) + "\n")
