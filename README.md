@@ -160,8 +160,8 @@ button where the 3-D run melts 0.33 ([model_error.json](results/design/model_err
 - The four-arc flow is unsteady in the simulations; its period (1.5-2.2 ms) is not converged with grid, the 4 x 80 A
   run does not follow an inverse-current law, and the cycle disappears with first-order upwinding.
 - Melt benchmarks: spot-weld diameters within 1-36 %, depths 2-6 times too shallow in every variant run
-  ([validation.md](results/pool/validation.md)). Melt transport is molecular; its enhancement is a sensitivity, not a
-  calibration, and welds with enhanced transport were not run.
+  ([validation.md](results/pool/validation.md)). Melt transport is molecular; its enhancement is treated as a sensitivity
+  and is not calibrated, and welds with enhanced transport were not run.
 - Assumed inputs: electrode tilt, tip height and tip circle (from photographs), 1 atm, rod size and cathode current
   density, and the melt history and mass of the Ti-6Al-4V button. Whether the computed Al loss conflicts with the
   device depends on that history.
