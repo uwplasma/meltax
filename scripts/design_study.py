@@ -445,9 +445,63 @@ def fisher(m=48):
 
 # ---------------------------------------------------------------- optimisation under uncertainty
 def members(m=32, seed=4):
-    u, O, w = load_ensemble()
-    idx = np.random.default_rng(seed).choice(len(w), m, p=w / w.sum())
-    return D.from_unit(jnp.asarray(u[idx]))
+    """m members drawn by weight from the conditioned ensemble (ensemble.npz, not committed) or, without it, from
+    posterior_samples.json (the same members with their F1 x F3 weights, 4 significant digits)."""
+    rng = np.random.default_rng(seed)
+    if (OUT / "ensemble.npz").exists():
+        u, O, w = load_ensemble()
+        return D.from_unit(jnp.asarray(u[rng.choice(len(w), m, p=w / w.sum())]))
+    s = json.loads((OUT / "posterior_samples.json").read_text())
+    w = np.asarray(s["weight"], float)
+    idx = rng.choice(len(w), m, p=w / w.sum())
+    return {k: jnp.asarray(np.asarray(s["params"][i], float)[idx]) for i, k in enumerate(s["names"])}
+
+
+SIZE_TIMES = (10.0, 20.0, 30.0, 60.0, 120.0, 600.0)  # arc times (s) for the 25 cm3 current requirement
+I_BOUNDS = D.I_BOUNDS
+
+
+def size_limits(P=None):
+    """(iii) largest button fully molten at 4 x 115 A in 120 s; current per electrode for a full melt of 25 cm3 against
+    arc time, with the time the reduced model needs to reach its steady melt fraction. Returns (record, markdown lines)."""
+    P = members() if P is None else P
+    vmax = jax.jit(jax.vmap(lambda p: jnp.exp(D.edge(lambda lv: D.predict(p, volume=jnp.exp(lv))["melt_max"], jnp.log(1e-6), jnp.log(50e-6)))))(P)
+    I = {t: np.asarray(jax.jit(jax.vmap(lambda p: D.current_for_full_melt(p, 25e-6, t)))(P)) for t in SIZE_TIMES}
+    q = lambda a: "%.3g [%.3g, %.3g]" % tuple(np.percentile(a, [50, 16, 84]))
+    # melt fraction of 25 cm3 at 4 x 115 A against time, one 600 s arc (median member trajectory)
+    o = jax.jit(jax.vmap(lambda p: D.predict(p, volume=25e-6, t_on=600.0, t_end=600.0)))(P)
+    melt600 = np.asarray(o["melt_max"])
+    o120 = jax.jit(jax.vmap(lambda p: D.predict(p, volume=25e-6)))(P)
+    melt120 = np.asarray(o120["melt"])
+    rec = dict(vmax_cm3=(np.asarray(vmax) * 1e6).tolist(), times=list(SIZE_TIMES), bounds=list(I_BOUNDS),
+               I25={str(t): v.tolist() for t, v in I.items()}, I25_120s=I[120.0].tolist(), I25_600s=I[600.0].tolist(),
+               melt25_115A_120s=melt120.tolist(), melt25_115A_600s=melt600.tolist())
+    hit = sum(int(np.sum((v <= I_BOUNDS[0] + 1) | (v >= I_BOUNDS[1] - 1))) for v in I.values())
+    lines = ["## (iii) Size limits at the published settings", "",
+             f"Largest button fully molten within 120 s at 4 x 115 A: {q(np.asarray(vmax) * 1e6)} cm3 (median [16, 84 %]).",
+             f"Current per electrode for a full melt of 25 cm3 within 120 s: {q(I[120.0])} A (median [16, 84 %]; anode-heat law extrapolated above 115 A; "
+             f"bisection bracket {I_BOUNDS[0]:g}-{I_BOUNDS[1]:g} A, {hit} of {len(SIZE_TIMES) * len(vmax)} member values at the bracket).", "",
+             table(["arc time (s)"] + ["%g" % t for t in SIZE_TIMES], [["current per electrode for 25 cm3 (A)"] + [q(I[t]) for t in SIZE_TIMES]]), "",
+             "The requirement falls with arc time up to about 20-30 s and is then constant: in the reduced model the 1-D column reaches its "
+             "steady melt fraction within a few tens of seconds (liquid conductivity raised by the fitted Nusselt number, two-state contact), "
+             "so a longer arc adds no melting once the column has stopped changing. At 4 x 115 A the 25 cm3 melt fraction is "
+             f"{q(melt120)} at 120 s and {q(melt600)} after 600 s.", "",
+             "The 3-D run of the same 25 cm3 button at 4 x 115 A (two-state contact) reaches a melt fraction of 0.33 at 120 s, still rising. "
+             f"The reduced model gives {np.median(melt120):.2f} (median) at that point: for large buttons it melts faster than the 3-D run and reaches its "
+             "steady state within tens of seconds, while the 3-D melt front is still advancing at 120 s. Its current requirement for 25 cm3 is therefore "
+             "likely below what the 3-D model would need, and a 3-D run needs more than the reduced model's 20-30 s of arc. "
+             "(iii) uses 32 members drawn by weight from posterior_samples.json (the same seed)."]
+    return rec, lines
+
+
+def sizes():
+    """Rewrites section (iii) of optimise.md and the 'iii' record of optimise.json without rerunning (i) and (ii)."""
+    rec, lines = size_limits()
+    d = json.loads((OUT / "optimise.json").read_text())
+    d["iii"] = rec
+    json.dump(d, open(OUT / "optimise.json", "w"), indent=1)
+    text = (OUT / "optimise.md").read_text()
+    write("optimise.md", text[:text.index("## (iii)")] + "\n".join(lines))
 
 
 def robust(P, currents, t_on, volume, risk=1.0, p_melt=0.9):
@@ -496,19 +550,7 @@ def optimise():
         mixed = np.asarray(o["melt"]) * (1 - np.exp(-np.asarray(o["efolds"])))
         hom.append([lab, "%.2f [%.2f, %.2f]" % (np.mean(mixed), *np.percentile(mixed, [16, 84])), "%.2g" % np.median(o["t_mix"]), "%.0f" % np.mean(o["al_mg"])])
     out["ii"] = hom
-    # (iii) largest volume fully melted at 4 x 115 A in 120 s, and current per electrode needed for 25 cm3 (bisection per member)
-    def bisect(fun, lo, hi, it=10, up=True):
-        """Edge of full melt; ``up``: full melt below the edge (volume), else above it (current)."""
-        for _ in range(it):
-            mid = 0.5 * (lo + hi)
-            ok = (fun(mid) >= FULL) == up
-            lo, hi = jnp.where(ok, mid, lo), jnp.where(ok, hi, mid)
-        return 0.5 * (lo + hi)
-    vmax = jax.jit(jax.vmap(lambda p: jnp.exp(bisect(lambda lv: D.predict(p, volume=jnp.exp(lv))["melt_max"], jnp.log(1e-6), jnp.log(50e-6)))))(P)
-    i25 = jax.jit(jax.vmap(lambda p: bisect(lambda I: D.predict(p, currents=(I,) * 4, volume=25e-6)["melt_max"], 50.0, 600.0, up=False)))(P)
-    i25s = jax.jit(jax.vmap(lambda p: bisect(lambda I: D.predict(p, currents=(I,) * 4, volume=25e-6, t_on=600.0, t_end=600.0)["melt_max"], 50.0, 600.0, up=False)))(P)
-    out["iii"] = dict(vmax_cm3=(np.asarray(vmax) * 1e6).tolist(), I25_120s=np.asarray(i25).tolist(), I25_600s=np.asarray(i25s).tolist())
-    q = lambda a: "%.3g [%.3g, %.3g]" % tuple(np.percentile(a, [50, 16, 84]))
+    out["iii"], size_lines = size_limits(P)
     json.dump(out, open(OUT / "optimise.json", "w"), indent=1)
     write("optimise.md", "\n".join([
         "# Settings under uncertainty", "",
@@ -523,10 +565,7 @@ def optimise():
         "Mixed fraction = melt fraction x (1 - exp(-t_liquid/t_mix)) with t_mix the chaotic-stirring estimate of theory.mixing_time at the Marangoni "
         "speed. Mean [16, 84 %] over the ensemble.", "",
         table(["currents", "mixed fraction", "t_mix median (s)", "Al loss (mg)"], hom), "",
-        "## (iii) Size limits at the published settings", "",
-        f"Largest button fully molten within 120 s at 4 x 115 A: {q(np.asarray(vmax) * 1e6)} cm3 (median [16, 84 %]).",
-        f"Current per electrode for a full melt of 25 cm3 within 120 s: {q(i25)} A; with 600 s of arc: {q(i25s)} A (anode-heat law extrapolated above 115 A; "
-        "upper search bound 600 A)."]))
+        ] + size_lines))
 
 
 # ---------------------------------------------------------------- predictions table
@@ -702,7 +741,7 @@ def samples(n_out=("melt_max", "t_full_or_ton", "melts_fully", "skull", "superhe
     print("posterior_samples members", int(keep.sum()), "bytes", (OUT / "posterior_samples.json").stat().st_size)
 
 
-STAGES = dict(calibrate=calibrate, ensemble=ensemble, samples=samples, opmap=opmap, sobol=sobol, fisher=fisher, optimise=optimise, predict=predict_table, flips=flips_pool, confirm=confirm)
+STAGES = dict(calibrate=calibrate, ensemble=ensemble, samples=samples, opmap=opmap, sobol=sobol, fisher=fisher, optimise=optimise, sizes=sizes, predict=predict_table, flips=flips_pool, confirm=confirm)
 
 if __name__ == "__main__":
     for s in sys.argv[1:] or list(STAGES):

@@ -177,7 +177,8 @@ server and the API), `scripts/build_site.py` (build, library, smoke test), `test
 **Data sources, read at build time.** `results/design/posterior.json` (posterior
 percentiles: nominal unknowns, interval ranges, the members for "Enter my measurement" and "Plan a melt"),
 `results/design/posterior_samples.json` (the joint members with their F1 x F3 weights), `results/design/model_error.json`
-(the model's own error on the cards, with and without the 4 mm button), `results/design/{measurements,optimise,
+(the model's own error on the cards: the figure without the 4 mm button first, the full set second; for the Al film the
+full-set rms is the smaller one, as in the file), `results/design/{measurements,optimise,
 predictions}.md` (ranking and recommendations, parsed by `design_extras`; adjust the regular expressions there if the
 wording changes), `results/design/arc_maps/*.npz` and `totals.json`, `results/arc/perlmutter/<case>.json`
 (`statistics.monitors.volts_<k>`), `results/pool/foot_ring.md`, `furnace_two_gauss_{2.6,25}drop_n32.json`,
@@ -211,13 +212,26 @@ data than itself reloads once, so old and new never mix.
 **Posterior members and variants.** `posterior_samples()` ships the design study's joint members
 (`results/design/posterior_samples.json`, 1197 members with F1 x F3 weights, effective sample size about 900) as columns
 of h, h_liquid, qa, eta, film, spot, chi and nu. The page draws 96 of them by systematic resampling on the weights and
-runs them at the panel inputs (geometry, pressure and emissivity stay at the panel): the 5-95 % of those runs are the
-intervals, so the correlations between inputs are kept. "Enter my measurement" runs all members at the panel
+runs them at the panel inputs (geometry, pressure and emissivity stay at the panel): the card value is the weighted median of
+those runs (the statistic of `results/design/predictions.md`, the README and the manuscript) and the range their 16-84 %,
+so the correlations between inputs are kept. The nominal evaluation stays in `R.outputs[k].nominal` (the operating map and
+the diagnostics compare with it). With the prior toggle the card shows the nominal value and the 16-84 % marginals moved one
+at a time (`postRanges`, `web.ranges`). Every percentile on the page is 16-84 %, said once under "Model and accuracy". "Enter my measurement" runs all members at the panel
 configuration, multiplies their weights by the measurement likelihood (the model error with the 4 mm button added to the
 stated uncertainty) and shows the new effective sample size; later intervals and "Plan a melt" draw from those weights.
 The Calibration section lists `posterior.json` `facts` with their status and lets the user pick a `variants` entry; only
-the default (F1 + F3, as used) has joint members, the others use their 5-95 % marginals one at a time and set the
+the default (F1 + F3, as used) has joint members, the others use their 16-84 % marginals one at a time and set the
 nominal Nu, qa and film to their medians (stated on the page).
+
+**Card display.** `DISP` in `web.html`: a skull below 0.01 mm shows as "< 0.01"; a melt fraction at or above
+`design.FULL` (0.965, at most the bottom cell of 32 solid) shows as "≥ 96.5" with the threshold in the card note (the 3-D runs
+stop near 0.95); ranges show the plain numbers. Exports keep the full values. Between 1101 and 1400 px the hero stat cards
+stack in a 190 px column at the right edge (260 px in presentation mode) so they do not cover electrodes E2 and E3.
+
+**Large buttons.** The current per electrode for a full melt of 25 cm3 (`design.current_for_full_melt`, `design_study.py
+sizes`) falls with arc time up to 20-30 s and is then constant, because the reduced model reaches its steady melt fraction
+within tens of seconds; the 3-D run of 25 cm3 is at 0.33 after 120 s and still rising (the reduced model: 0.62). The page
+states this beside the 25 cm3 figure.
 
 **Gas thrust.** `theory.split_thrust_ratio`: separate channels give cos(tilt) sum I_k^2 / I^2 of one arc carrying the
 total current, (1/N) cos(tilt) for equal currents (0.20 for 4 at 35 deg); one arc's thrust is `jet_thrust` from a

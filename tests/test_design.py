@@ -90,3 +90,16 @@ def test_physical_bounds():
     off, one = run(currents=(0.0,) * 4), run(currents=(115.0, 0.0, 0.0, 0.0))
     assert off["superheat"] == 0.0 and off["volts"] == 0.0 and off["u_M"] == 0.0 and off["T_top"] < 400.0
     assert one["superheat"] >= 0.0
+
+
+def test_current_for_full_melt_falls_with_arc_time_and_is_inside_the_bracket():
+    """The current per electrode that melts a 25 cm3 button through does not rise with the arc time (a longer arc can
+    only add heat; cooling after arc-off cannot raise the melt fraction) and is set by the physics, not by the
+    bisection bracket. Independent check: at the returned current the button melts through, 5 % below it it does not."""
+    vol, lo, hi = 25e-6, D.I_BOUNDS[0], D.I_BOUNDS[1]
+    I = [float(D.current_for_full_melt(NOM, vol, t, n=16)) for t in (5.0, 30.0, 120.0)]
+    assert all(lo + 1.0 < x < hi - 1.0 for x in I), I
+    assert I[0] >= I[1] - 0.5 and I[1] >= I[2] - 0.5, I
+    assert I[0] > I[2] + 1.0, I  # a 5 s arc needs clearly more current than a 120 s one
+    melt = lambda c: float(D.predict(NOM, currents=(c,) * 4, volume=vol, t_on=30.0, t_end=60.0, n=16)["melt_max"])
+    assert melt(I[1] * 1.01) >= D.FULL > melt(I[1] * 0.95)

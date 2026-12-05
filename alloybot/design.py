@@ -403,3 +403,21 @@ def predict(p, currents=(115.0,) * 4, t_on=120.0, volume=3.4e-6, t_end=150.0, n=
     return dict(out, landed=a["landed"], capture=a["capture"], P_anode=jnp.sum(a["Q"]), volts=jnp.sum(a["volts"] * I) / jnp.maximum(jnp.sum(I), 1e-9),
                 P_electrode=a["electrode"], q_peak=jnp.max(a["q_peak"]), u_L=u_L,
                 boils=(jnp.maximum(out["T_top_raw"], out["T_spot"]) >= Tb - 1.5).astype(float), T_boil=Tb)
+
+
+I_BOUNDS = (20.0, 800.0)  # bisection bracket of the current per electrode (A) in current_for_full_melt
+
+
+def edge(fun, lo, hi, it=14, up=True):
+    """Edge of full melt by bisection; ``up``: full melt below the edge (volume), else above it (current)."""
+    for _ in range(it):
+        mid = 0.5 * (lo + hi)
+        ok = (fun(mid) >= FULL) == up
+        lo, hi = jnp.where(ok, mid, lo), jnp.where(ok, hi, mid)
+    return 0.5 * (lo + hi)
+
+
+def current_for_full_melt(p, volume, t_on, n=32, lo=None, hi=None):
+    """Current per electrode (4 equal electrodes) at which ``volume`` reaches FULL by the end of the cycle (arc time
+    t_on, then 30 s of cooling, which cannot raise the melt fraction)."""
+    return edge(lambda I: predict(p, currents=(I,) * 4, volume=volume, t_on=t_on, t_end=t_on + 30.0, n=n)["melt_max"], I_BOUNDS[0] if lo is None else lo, I_BOUNDS[1] if hi is None else hi, up=False)
