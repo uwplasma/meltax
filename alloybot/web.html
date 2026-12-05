@@ -278,7 +278,7 @@ function buildCards(){
       const c=el("article",{class:"card oc"+(GREY.has(k)?" grey":""),"aria-label":o.label});
       c.innerHTML=`<div class="lab"><span>${esc(o.label)}</span></div><div class="big"><span class="v"></span><i>${esc(UNIT(o.unit))}</i></div>
         <div class="ibar" aria-hidden="true"><span></span><b></b></div><div class="rng"></div><div class="merr"></div><div class="delta" hidden></div><svg class="spark" viewBox="0 0 240 50" preserveAspectRatio="none" aria-hidden="true"></svg>
-        <div class="chipline"><span class="prov">${esc(o.provenance)}</span>${GREY.has(k)?'<span class="prov">not yet credible: evaporation law under review</span>':o.preliminary?'<span class="prelim" title="being recomputed or corrected">preliminary</span>':""}</div>
+        <div class="chipline"><span class="prov">${esc(o.provenance)}</span>${GREY.has(k)?'<span class="prov">lower bound for the assumed geometry</span>':o.preliminary?'<span class="prelim" title="being recomputed or corrected">preliminary</span>':""}</div>
         <details><summary>why ▸</summary><div><div class="tex" data-tex="${esc(o.tex)}"></div><p style="margin:4px 0">${esc(o.formula)}.</p><p class="drv" style="margin:4px 0"></p></div></details>`;
       c.querySelector("details").addEventListener("toggle",e=>{const t=c.querySelector(".tex");if(e.target.open&&!t.dataset.done){t.dataset.done=1;t.innerHTML=`<code>${esc(o.tex)}</code>`;
         withKatex().then(()=>katex.render(o.tex,t,{throwOnError:false,displayMode:true}),()=>{})}});
@@ -309,8 +309,8 @@ function renderCards(){
     el("small",{class:"tags",text:`${na?"":`${fmt(r.lo)}–${fmt(r.hi)} · `}${o.provenance}${GREY.has(k)?" · not yet credible":o.preliminary?" · preliminary":""}`}))}));if(!HEAD.some(undefinedState))tweenHead()}
 const ARCK=new Set(["arc_period","E_col","a_col","p_pinch","u_jet","F_four","F_one","volts","P_anode","landed","q_peak","P_electrode","u_L","u_L_one","u_M"]);
 function undefinedState(k){const st=R.state;if(!st.arc&&ARCK.has(k))return"no arc";if(k==="t_full"&&!st.melted)return"does not fully melt";if(["superheat","t_mix"].includes(k)&&!st.liquid)return"no liquid pool";if(k==="arc_period"&&(P.gap<4||P.gap>6))return"no prediction at this gap";if(k==="flips"&&R.outputs.flips.value>=M.dsn.FLIP_CAP)return`${M.dsn.FLIP_CAP} or more (cap)`;return""}
-function renderWarns(w){const st=R.state,extra=[...(st.boiling?[{text:"Outside validity: the melt surface reaches the boiling point; the evaporation law that limits it is under review."}]:[]),
-    ...(st.al_clamped?[{text:"The Al loss reached the Al in the button and is clamped; the evaporation law is under review."}]:[]),...(st.arc?[]:[{text:"No current: no arc, the button stays cold."}])];
+function renderWarns(w){const st=R.state,extra=[...(st.boiling?[{text:"Outside validity: the melt surface reaches the boiling point; 3-D runs with molecular transport also reach it, and enhanced transport lowers it."}]:[]),
+    ...(st.al_clamped?[{text:"The Al loss reached the Al in the button and is clamped."}]:[]),...(st.arc?[]:[{text:"No current: no arc, the button stays cold."}])];
   $("validity").hidden=!st.boiling;
   $("warns").replaceChildren(...[...w,...extra].map(x=>el("div",{text:"⚠ "+x.text})))}
 // ------------------------------------------------------------ 3-D furnace scene (three.js module below)

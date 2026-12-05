@@ -113,8 +113,8 @@ OUTPUTS = {
     "u_M": ("Marangoni surface speed", "m/s", 1.0, "formula", False, "thermocapillary flow under the peak heat flux (theory.marangoni_speed, as in design.summarize). With merged spots the Lorentz and thermocapillary drives cross at 59-130 A per arc (530-1180 A for an isolated spot), so at 115 A per arc they are comparable in the bulk; the Marangoni share of the work varies 51-94 % across the 3-D runs", r"u_M=\sqrt{|\gamma_T|\,q\sqrt{\alpha\nu}/(\mu k)}", G_FLOW, "scale"),
     "t_mix": ("Mixing time of the liquid, lower bound", "s", 1.0, "formula", False, "chaotic stirring at the Marangoni speed over the liquid size (design.summarize); homogenisation is limited by the skull, not by this", r"t\ge\frac{L}{2u}\ln\frac{uL}{D}", G_FLOW, "scale"),
     "flips": ("Melts to homogeneity (placeholder, capped at 20)", "melts", 1.0, "reduced model", True, "placeholder compartment estimate: each melt mixes melt fraction x (1 - exp(-t_liquid/t_mix)); melts to bring the unmixed part below 1 %, reported as 20 (the cap, design.FLIP_CAP) when more are needed or nothing mixes (design.summarize); the 3-D flip-and-remelt runs are pending", r"n=\ln 0.01/\ln(1-f(1-e^{-t_\ell/t_m}))", G_FLOW, "volume"),
-    "al_mg": ("Al lost per melt (lower bound, not yet credible)", "mg", 1.0, "reduced model", True, "evaporation through the argon film, integrated over the cycle (design.summarize); a lower bound for the assumed geometry, since the resolved 3-D runs keep the hot spot near boiling; the comparison with the measured Al retention rests on an assumed melt history; evaporation law under review", r"\int\dot m_{\rm Al}\,dt", G_EVAP, "pressure"),
-    "d_al_wt": ("Al change per melt (not yet credible)", "wt.%", 1.0, "reduced model", True, "Al lost minus 6 % of the total mass lost, over the button mass (design.summarize); evaporation law under review", r"100\,(m_{\rm Al}-0.06\,m)/M", G_EVAP, "pressure"),
+    "al_mg": ("Al lost per melt (lower bound)", "mg", 1.0, "reduced model", True, "evaporation through the argon film, integrated over the cycle (design.summarize); a lower bound for the assumed geometry, since the resolved 3-D runs keep the hot spot near boiling; the comparison with the measured Al retention rests on an assumed melt history; a lower bound for the assumed geometry", r"\int\dot m_{\rm Al}\,dt", G_EVAP, "pressure"),
+    "d_al_wt": ("Al change per melt (lower bound)", "wt.%", 1.0, "reduced model", True, "Al lost minus 6 % of the total mass lost, over the button mass (design.summarize); a lower bound for the assumed geometry", r"100\,(m_{\rm Al}-0.06\,m)/M", G_EVAP, "pressure"),
 }
 GREY = ("al_mg", "d_al_wt")
 
@@ -275,7 +275,7 @@ def instant(p):
     """Tier 1: every output with value, interval, unit, provenance and formula; plus the transient design model."""
     t0 = time.time()
     out, st = _instant(tuple(sorted(p.items())))
-    warn = (["the melt surface reaches the boiling point: outside the validity of the model (the evaporation law that limits it is under review)"] if st["boiling"] else [])
+    warn = (["the melt surface reaches the boiling point: outside the validity of the model"] if st["boiling"] else [])
     warn += ["the mass loss reached the button mass and was capped: outside the validity of the model"] if st["al_clamped"] else []
     warn += [] if st["melted"] else ["the button does not melt through during the arc time: the time to full melt is not defined"]
     return dict(outputs=out, warnings=warn, state=st, wall_ms=1e3 * (time.time() - t0), command=command("instant", p))
