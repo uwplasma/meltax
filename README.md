@@ -139,8 +139,9 @@ Numerics).
   The discriminating tests are a frequency proportional to the current over three or more currents, no line with one
   or two arcs, and phase offsets between the electrodes.
 
-The gas thrust of four separated arcs is 0.30 of that of one arc carrying the total current. The merged-ring value of
-0.23 used the wrong ring radius and is being re-derived. <!-- PENDING: re-derived merged-ring thrust (theory.merged_ring_thrust, manuscript) -->
+Where the channels are separate, N arcs at the same total current deliver (1/N) cos(tilt) of the vertical gas
+thrust of one arc: 0.20 for four arcs at 35 deg. This is a closed-form result; its 3-D test is pending. An earlier
+merged-ring value of 0.23 used the wrong ring radius and is withdrawn. <!-- PENDING: 3-D test of the split-arc thrust -->
 
 The furnace production runs are queued on Perlmutter ([results/arc/perlmutter/README.md](results/arc/perlmutter/README.md)).
 Until they finish there are no corrected furnace anode maps.
