@@ -8,3 +8,4 @@ results/sample_trajectories.npz
 results/fig*.png
 plot_confinement.py
 results/arc/full/
+site/media/
