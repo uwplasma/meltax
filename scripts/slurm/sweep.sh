@@ -1,9 +1,9 @@
 #!/bin/bash
-#SBATCH -A $NERSC_GPU_ACCOUNT -C gpu -q regular -N 1 --gpus-per-node=4 -t 02:00:00 -J alloybot_sweep
+#SBATCH -C gpu -q regular -N 1 --gpus-per-node=4 -t 02:00:00 -J alloybot_sweep
 #SBATCH -o logs/%x-%j.out
 # Run independent cases, one per GPU, on every GPU of the allocation.
 #
-#   sbatch [-N nodes] [-t hh:mm:ss] scripts/slurm/sweep.sh cases.txt
+#   sbatch -A <gpu account> [-N nodes] [-t hh:mm:ss] scripts/slurm/sweep.sh cases.txt
 #
 # cases.txt: one case per line (blank lines and # comments skipped), either `name|arguments of scripts/run_arc.py`
 # (the format of results/arc/production_cases.txt) or the arguments of `python`:
@@ -16,7 +16,7 @@
 # stdout goes to logs/<list>/<name or line number>.log. Environment: ALLOYBOT_ENV (venv), ALLOYBOT_DIR (repository), WORKERS (default: all GPUs).
 set -u
 list=$(realpath "$1")
-env=${ALLOYBOT_ENV:-$CFS_SOFTWARE/alloybot/venv}
+env=${ALLOYBOT_ENV:?set ALLOYBOT_ENV to the venv (see docs/hpc.md)}
 cd "${ALLOYBOT_DIR:-$SLURM_SUBMIT_DIR}"
 state=logs/$(basename "$list" .txt); claims=$state/claims.$SLURM_JOB_ID; mkdir -p "$claims"
 mapfile -t cases < <(grep -v -e '^\s*#' -e '^\s*$' "$list")

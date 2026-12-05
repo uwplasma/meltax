@@ -5,12 +5,14 @@ many independent cases, so the HPC recipe is throughput: one case per A100, four
 cases. Measured on 2026-12-04 (JAX 0.12.1, float64, commit 72656da); the timings are performance numbers only, the
 physics of those runs is superseded.
 
+`$NERSC_GPU_ACCOUNT` is the project's GPU allocation and `$ALLOYBOT_ENV` the Python environment built below (a venv on the shared software file system); set both in your shell.
+
 ## Environment (once)
 
 ```bash
 ssh perlmutter.nersc.gov
 module load cray-python/3.12.12
-E=$CFS_SOFTWARE/alloybot/venv          # shared, fast imports; $PSCRATCH is purged
+E=$ALLOYBOT_ENV          # shared, fast imports; $PSCRATCH is purged
 python3 -m venv $E && . $E/bin/activate
 pip install "jax[cuda12]==0.12.1" numpy==2.5.5 scipy==1.18.1 solvax==0.37.1 diffrax optax matplotlib pytest
 ```
@@ -27,12 +29,12 @@ Check it on a GPU (about 6 min, mostly compilation):
 
 ```bash
 salloc -A $NERSC_GPU_ACCOUNT -C gpu -q shared_interactive -G 1 -c 32 -t 00:30:00
-. $CFS_SOFTWARE/alloybot/venv/bin/activate; cd $PSCRATCH/alloybot
+. $ALLOYBOT_ENV/bin/activate; cd $PSCRATCH/alloybot
 PYTHONPATH=. XLA_PYTHON_CLIENT_PREALLOCATE=false python -m pytest -q -m "not slow" tests
 PYTHONPATH=. python scripts/run_arc.py hsu200 200 3000      # coarse Hsu 200 A arc, about 1.5 min
 ```
 
-Project `$NERSC_PROJECT` has no CPU hours; everything runs on `$NERSC_GPU_ACCOUNT` (`-C gpu`). Remaining hours: `iris`.
+Project the CPU account has no CPU hours; everything runs on `$NERSC_GPU_ACCOUNT` (`-C gpu`). Remaining hours: `iris`.
 
 ## Batch sweep
 
