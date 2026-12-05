@@ -62,7 +62,7 @@ def site_meta(old=None):
                 outputs={k: dict(label=l, unit=u, scale=sc, provenance=pv, preliminary=pr, formula=f, tex=tex, group=gr, spark=sp)
                          for k, (l, u, sc, pv, pr, f, tex, gr, sp) in W.OUTPUTS.items()},
                 presets=W.PRESETS, alloys=W.ALLOYS, posterior=W.posterior(), posterior_samples=posterior_samples(), posterior_joint=bool(joint_samples(2)), model_error=model_error(),
-                const=dict(V=M.V, VAPOUR={k: list(v) for k, v in M.VAPOUR.items()}, R_GAS=M.R_GAS, SB=M.SB, MU0=M.MU0, T_BOIL=M.T_BOIL, X_Al=M.X["Al"], A_MERGED=W.A_MERGED), **tables)
+                const=dict(V=M.V, VAPOUR={k: list(v) for k, v in M.VAPOUR.items()}, R_GAS=M.R_GAS, SB=M.SB, MU0=M.MU0, T_BOIL=M.T_BOIL, X_Al=M.X["Al"]), **tables)
 
 
 def design_constants():
@@ -71,7 +71,7 @@ def design_constants():
 
     x, w = np.polynomial.legendre.leggauss(48)
     vol, H = Dm.drop_table()
-    return dict(leg=dict(x=x.tolist(), w=w.tolist()), drop=dict(volume=list(map(float, vol)), height=list(map(float, H))), NU=float(Dm.NU), WT_AL=float(Dm.WT_AL), FULL=float(Dm.FULL),
+    return dict(leg=dict(x=x.tolist(), w=w.tolist()), drop=dict(volume=list(map(float, vol)), height=list(map(float, H))), NU=float(Dm.NU), WT_AL=float(Dm.WT_AL), FULL=float(Dm.FULL), FLIP_CAP=float(Dm.FLIP_CAP),
                 arc={k: float(Dm.arc_fit()[k]) for k in ("q115", "bq", "gap_q")}, spread={k: float(Dm.spread_fit()[k]) for k in ("w", "s1", "s2")})
 
 
@@ -247,18 +247,19 @@ def status():
     banner = [("Arc model", "arc fields are being recomputed: " + " ".join(arc.group(1).split()) if arc else "arc fields are being recomputed."),
               ("Melt-pool model", " ".join(pool.group(0).split()) if pool else "see the validation notes.")]
     st = rd("STATUS.md")
-    summary = re.search(r"(?m)^summary:\s*(.+)$", st)
+    summary = re.search(r"(?m)^summary:\s*(.+)$", st) or re.search(r"(?m)^Main open question:\s*(.+)$", st)
     if summary:  # results/STATUS.md is the source of the banner when it exists
         banner = [("Status " + (re.search(r"(?m)^updated:\s*(.+)$", st) or [None, ""])[1], summary.group(1).strip())]
     docs = [dict(name=f"results/{f}", text=public_markdown(rd(f))) for f in ("STATUS.md", "design/README.md", "design/validation.md", "arc/README.md", "pool/README.md", "pool/validation.md") if rd(f)]
-    limits = ["Arc fields are being recomputed after the December 2026 audit; no arc field is shown and arc numbers here are closed-form estimates.",
-              "The arc heat per ampere (taken from the arc model), the anode share of the power and the hot-spot excess are not measured on AlloyBot; with the contact conductance they set most of the uncertainty.",
-              "Geometry is the main unknown: the rod axes meet the button 2.5 mm from its centre, so the four arc feet merge, while photographs show four separate arcs. The resolved 3-D runs keep the hot spot near boiling (3502, 3542, 3547 K): the reduced model's spot temperature (about 2800 K) and its Al loss are lower bounds for the assumed geometry.",
-              "Geometry (tilt, tip height and radius, rod size), pressure and the contact conductance are assumptions or estimates from photographs.",
-              "The 3-D library uses coarse grids (24 cells): surface speeds and mixing times are not grid-converged.",
-              "The mixing time is a lower bound from chaotic stirring; homogenisation is limited by the unmelted skull. The stepping period and the rod diameter do not enter the reduced models.",
-              "The liquid emissivity (0.25-0.36) is read from a figure of one study; no tabulated value exists.",
-              "The reduced model's own error against the 3-D runs (results/design/README.md) is shown on the cards where it is known; the ranges cover the unknown inputs only."]
+    limits = ["Geometry is the main unknown. The model puts the rod axes on a ring 2.5 mm from the button centre, where the four arc feet merge into one hot region; the AlloyBot photographs show four separate arcs. The electrode positions are estimated, not published.",
+              "Hot spot and Al loss: the reduced model's spot temperature and Al loss are lower bounds for the assumed geometry (the resolved 3-D runs stay near boiling, 3502-3547 K). A conflict with the measured Al retention of the Ti-6Al-4V button is not established, because its melt history and mass are not published: the '5 cycles x 2 min at 4 x 115 A' of the AlloyBot preprint is the Ti80Al20 vapour-lid test.",
+              "The effective Nusselt number of the reduced model absorbs model discrepancy: the 3-D runs fit 3, the assumed-history facts push it to a median near 18. It is not a measured stirring rate.",
+              "Gas thrust: the split law (1/N) cos(tilt) holds where the channels are separate; its 3-D test (momentum flux at the melt, 4 x 115 A against one 460 A arc) is pending.",
+              "Arc fields are being recomputed; no arc field is shown and arc numbers here are closed-form estimates. The arc oscillation is a provisional numerical observation, not grid converged, with an open mechanism.",
+              "The arc heat per ampere (from the arc model), the anode share of the power and the hot-spot excess are not measured on AlloyBot; with the contact conductances they set most of the uncertainty.",
+              "The 3-D library uses coarse grids (24 cells): surface speeds and mixing times are not grid-converged. The mixing time is a lower bound; homogenisation is limited by the unmelted skull, and melts to homogeneity is a placeholder estimate capped at 20.",
+              "The stepping period and the rod diameter do not enter the reduced models. The liquid emissivity (0.25-0.36) is read from a figure of one study.",
+              "The reduced model's own error against the 3-D runs is shown on the cards with and without the 4 mm button; the intervals cover the unknown inputs only."]
     return dict(banner=banner, docs=docs, limitations=limits, built=time.strftime("%Y-%m-%d"), commit=commit or "unknown",
                 )
 

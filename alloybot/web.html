@@ -349,7 +349,7 @@ function stripDraw(pts,lo,hi){const svg=$("strip"),X=h=>50+420*Math.log(h/lo)/Ma
 function drawVs(){const o=R.outputs,rows=[["gas thrust on the melt",o.F_four.value,o.F_one.value,"mN"],["Lorentz stirring speed",o.u_L.value,o.u_L_one.value,"m/s"]],c4=cmap(ARC,0.55),c1=cmap(INFERNO,0.75);
   $("vs").replaceChildren(...rows.map(([lab,a,b,u])=>{const m=Math.max(a,b)||1;return el("div",{class:"vs"},el("span",{text:`${lab}, split over the electrodes`}),el("div",{class:"b",style:`width:${Math.max(8,100*a/m)}%;background:${c4}`,text:`${fmt(a)} ${u}`}),
     el("span",{text:"one arc, same total"}),el("div",{class:"b",style:`width:${Math.max(8,100*b/m)}%;background:${c1}`,text:`${fmt(b)} ${u}`}),el("small",{text:`ratio ${fmt(a/b,2)}`}))}),
-    el("p",{style:"font-size:12px;color:var(--mute);margin:6px 0 0",text:"Thrust: merged-channel estimate with spots on the arc-foot ring and a 3.7 mm merged column (manuscript Sec. III); in units of μ0I²/4π about 0.23 for four merged arcs, 0.30 for four separate arcs and 1.2 for one arc at 4 × 115 A. Stirring: merged-spot estimate; the 3-D runs give 0.63-0.80 of one spot."}))}
+    el("p",{style:"font-size:12px;color:var(--mute);margin:6px 0 0",text:"Thrust: separate channels, (1/N) cos(tilt) of one arc of the same total current; merging downstream cannot add axial momentum; the 3-D test is pending. Stirring: merged spots in the melt, 0.65-0.9 of one spot by the second-moment formula, 0.63-0.80 in the 3-D runs."}))}
 let MAPD=null,CYCPLOT=null;
 function drawMap(){if(!hasPlotly()){$("opmap").innerHTML=PLOTNOTE();return}
   const xs=Array.from({length:9},(_,i)=>20*10**(i/8)),ys=Array.from({length:9},(_,j)=>0.5*100**(j/8)),cur=[P.I1,P.I2,P.I3,P.I4].reduce((a,b)=>a+b)/4;$("maphv").textContent="computing…";

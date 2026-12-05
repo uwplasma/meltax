@@ -77,7 +77,7 @@ UNKNOWN = {
     "j_max": (1.2e8, 6e7, 2.4e8, "cathode current density", "A/m2", "Hsu et al. 1983; assumption for 3.2 mm rods (results/arc/ASSUMPTIONS.md)"),
     "sigma_j": (*M.P["sigma_j"][:3], "anode current radius", "m", M.P["sigma_j"][3]),
     "arc_period_115": (2.0e-3, 1.78e-3, 2.07e-3, "period of the furnace arc cycle at 115 A per electrode", "s",
-                       "time-marched 4 x 115 A arc model: 2.07, 1.92, 1.78 ms on 0.4, 0.3, 0.2 mm grids, about 1/I (3.0 ms at 4 x 80 A); results/arc/README.md"),
+                       "time-marched 4 x 115 A arc model: 2.07, 1.92, 1.78 ms on 0.4, 0.25, 0.2 mm grids, not converged; about 1/I from two currents (3.0 ms at 4 x 80 A); results/arc/README.md"),
 }
 # output: label, unit, display scale from SI, provenance, preliminary, formula (text), formula (TeX), group, sparkline input
 G_ARC, G_HEAT, G_MELT, G_FLOW, G_EVAP = "Arc", "Heat to the button", "Melt", "Flow and mixing", "Evaporation"
@@ -86,10 +86,10 @@ OUTPUTS = {
     "a_col": ("Column radius, largest current", "mm", 1e3, "formula", False, "channel that carries the current at that field (theory.column_radius)", r"a=\sqrt{I_{\max}/(\pi\sigma E)}", G_ARC, "scale"),
     "p_pinch": ("Pinch pressure at the cathode", "Pa", 1.0, "formula", True, "exponential cathode current profile (theory.pinch_pressure_exponential)", r"p_c=\left(\ln 2-\tfrac12\right)\frac{\mu_0 I_{\max} j_{\max}}{2\pi}", G_ARC, "scale"),
     "u_jet": ("Cathode jet speed", "m/s", 1.0, "formula", True, "Maecker jet from the pinch pressure, gas density at the peak arc temperature (theory.jet_speed)", r"v=\sqrt{2p_c/\rho(T_{\rm jet})}", G_ARC, "scale"),
-    "F_four": ("Gas thrust of the arcs, merged on the foot ring", "mN", 1e3, "formula", False, "spots on the arc-foot ring merging into one 3.7 mm column (theory.merged_ring_thrust)", r"F=\frac{\mu_0I^2}{4\pi}\Big[\ln\frac{a_m}{R_r}-\frac14+\frac1N\Big(\ln\frac{R_r}{a_c}+\frac14\Big)-\frac{\ln N}{N}\Big]", G_ARC, "scale"),
-    "F_one": ("Gas thrust of one arc carrying all the current", "mN", 1e3, "formula", False, "the same total current through one electrode (theory.merged_ring_thrust, N = 1)", r"F_1=\frac{\mu_0I^2}{4\pi}\ln\frac{a_m}{a_c(I)}", G_ARC, "scale"),
+    "F_four": ("Vertical gas thrust of the arcs, separate channels", "mN", 1e3, "formula", True, "each arc generates its jet where its channel is still separate (cathode spots 8.5 mm apart, about 1 mm wide), so arc k gives mu0 I_k^2 Lambda_F/(4 pi) along its rod, projected on the vertical (theory.split_thrust_ratio): (1/N) cos(tilt) of one arc for N equal arcs, 0.20 for 4 at 35 deg. Merging downstream cannot add axial momentum, so this is an upper bound; Lambda_F = ln(a/a_c) with a uniform spot at j_max is the upper end of 0.43-1.2. The 3-D test of the gas thrust (momentum flux at the melt, 4 x 115 A against one 460 A arc) is pending", r"F=\cos\theta\sum_k\frac{\mu_0I_k^2}{4\pi}\Lambda_F,\ \Lambda_F=\ln\frac{a}{a_c}", G_ARC, "scale"),
+    "F_one": ("Gas thrust of one arc carrying all the current", "mN", 1e3, "formula", True, "the same total current through one electrode, along its axis: self-field thrust of a channel widening from the cathode spot (uniform at j_max) to the radiation-limited column (theory.jet_thrust); the reference of the split ratio", r"F_1=\frac{\mu_0I^2}{4\pi}\ln\frac{a(I)}{a_c(I)}", G_ARC, "scale"),
     "arc_period": ("Arc voltage oscillation period (provisional)", "ms", 1e3, "3-D arc model", True,
-                   "provisional: the time-marched four-arc model settles into a bounded cycle, about 0.5 kHz, period about 1/I, unchanged by domain, time step and anode temperature but absent with first-order upwinding; finer grids are running (results/arc/README.md). Measurable as the voltage spectrum of each supply; runs only near a 5 mm gap (steady at 3 mm, 15 ms at 8 mm)",
+                   "provisional, mechanism open: the time-marched four-arc model settles into a bounded cycle, 2.07 / 1.92 / 1.78 ms on 0.4 / 0.25 / 0.2 mm grids (not converged), voltage swing 7.6 to 37.6 V depending on the run, period roughly 1/I from two currents, steady at a 3 mm gap and with first-order advection (results/arc/README.md). A line near 0.5 kHz overlaps mains-rectifier harmonics: it is tested by f proportional to I over three or more currents, its absence with one or two arcs, and phase offsets between electrodes",
                    r"\tau\approx\tau_{115}\,(115\,{\rm A}/\bar I)", G_ARC, "scale"),
     "volts": ("Arc voltage, current-weighted", "V", 1.0, "reduced model", True, "anode heat per ampere over the anode share eta (design.arc)", r"V=\frac{Q(I)}{\eta I}", G_ARC, "scale"),
     "P_anode": ("Arc heat at the anode, all electrodes", "W", 1.0, "reduced model", True, "fit to the arc-model anode heat, q115 (I/115 A)^b (gap/5 mm)^g x qa (design.arc_fit)", r"Q=\sum_k I_k\,q_{115}(I_k/115)^{b}(g/5\,{\rm mm})^{\gamma}q_a", G_HEAT, "scale"),
@@ -104,15 +104,15 @@ OUTPUTS = {
     "skull": ("Skull at arc-off", "mm", 1e3, "reduced model", False, "solid layer left on the hearth (design.column)", r"s=\sum(1-f_i)\Delta z", G_MELT, "h_contact"),
     "superheat": ("Mean liquid superheat at arc-off", "K", 1.0, "reduced model", True, "liquid-weighted temperature over the liquidus (design.column)", r"\bar T_\ell-T_{\rm liq}", G_MELT, "scale"),
     "T_top": ("Melt surface temperature at arc-off", "K", 1.0, "reduced model", True, "top cell of the column (design.column)", r"T_{\rm top}", G_MELT, "scale"),
-    "T_spot": ("Hot-spot temperature at arc-off (lower bound)", "K", 1.0, "reduced model", True, "surface plus the boundary-layer spot excess, held at the boiling point (design.column). A lower bound for the assumed geometry: the resolved 3-D runs keep the hot spot near boiling (3502, 3542, 3547 K)", r"T_s=\min(T+\chi_s\Delta T,\,T_b)", G_MELT, "scale"),
+    "T_spot": ("Hot-spot temperature at arc-off (lower bound)", "K", 1.0, "reduced model", True, "surface plus the boundary-layer spot excess of four separate spots, held at the boiling point (design.column). A lower bound for the assumed geometry: the resolved 3-D runs, with the feet merged on the 2.5 mm ring, stay near boiling (3502, 3542, 3547 K). A conflict with the measured Al retention is not established: the melt history of the Ti-6Al-4V button is assumed, not published", r"T_s=\min(T+\chi_s\Delta T,\,T_b)", G_MELT, "scale"),
     "T_cool10": ("Surface 10 s after arc-off", "K", 1.0, "reduced model", False, "cooling of the top cell (design.summarize)", r"T_{\rm top}(t_{\rm off}+10\,{\rm s})", G_MELT, "volume"),
     "T_cool30": ("Surface 30 s after arc-off", "K", 1.0, "reduced model", False, "cooling of the top cell (design.summarize)", r"T_{\rm top}(t_{\rm off}+30\,{\rm s})", G_MELT, "volume"),
     "u_L": ("Lorentz speed in the melt", "m/s", 1.0, "formula", True, "the larger of the merged-column and the separate-spot estimate (theory.lorentz_speed_ring, as in design.predict)", r"u_L=\frac{I}{2\pi a_{\rm eff}}\sqrt{\mu_0/\rho},\ a_{\rm eff}^2=\sigma_j^2+r_f^2/2", G_FLOW, "scale"),
     "u_L_one": ("Lorentz speed, one arc carrying all the current", "m/s", 1.0, "formula", True, "the same total current through one spot (theory.lorentz_speed)", r"u_1=\frac{I}{2\pi\sigma_j}\sqrt{\mu_0/\rho}", G_FLOW, "scale"),
     "u_M": ("Marangoni surface speed", "m/s", 1.0, "formula", False, "thermocapillary flow under the peak heat flux (theory.marangoni_speed, as in design.summarize)", r"u_M=\sqrt{|\gamma_T|\,q\sqrt{\alpha\nu}/(\mu k)}", G_FLOW, "scale"),
     "t_mix": ("Mixing time of the liquid, lower bound", "s", 1.0, "formula", False, "chaotic stirring at the Marangoni speed over the liquid size (design.summarize); homogenisation is limited by the skull, not by this", r"t\ge\frac{L}{2u}\ln\frac{uL}{D}", G_FLOW, "scale"),
-    "flips": ("Melts to homogeneity (compartment estimate)", "melts", 1.0, "reduced model", True, "each melt mixes melt fraction x (1 - exp(-t_liquid/t_mix)); melts to bring the unmixed part below 1 % (design.summarize); the 3-D flip sequence is pending", r"n=\ln 0.01/\ln(1-f(1-e^{-t_\ell/t_m}))", G_FLOW, "volume"),
-    "al_mg": ("Al lost per melt (lower bound, not yet credible)", "mg", 1.0, "reduced model", True, "evaporation through the argon film, integrated over the cycle (design.summarize); a lower bound for the assumed geometry, since the resolved 3-D runs keep the hot spot near boiling; evaporation law under review", r"\int\dot m_{\rm Al}\,dt", G_EVAP, "pressure"),
+    "flips": ("Melts to homogeneity (placeholder, capped at 20)", "melts", 1.0, "reduced model", True, "placeholder compartment estimate: each melt mixes melt fraction x (1 - exp(-t_liquid/t_mix)); melts to bring the unmixed part below 1 %, reported as 20 (the cap, design.FLIP_CAP) when more are needed or nothing mixes (design.summarize); the 3-D flip-and-remelt runs are pending", r"n=\ln 0.01/\ln(1-f(1-e^{-t_\ell/t_m}))", G_FLOW, "volume"),
+    "al_mg": ("Al lost per melt (lower bound, not yet credible)", "mg", 1.0, "reduced model", True, "evaporation through the argon film, integrated over the cycle (design.summarize); a lower bound for the assumed geometry, since the resolved 3-D runs keep the hot spot near boiling; the comparison with the measured Al retention rests on an assumed melt history; evaporation law under review", r"\int\dot m_{\rm Al}\,dt", G_EVAP, "pressure"),
     "d_al_wt": ("Al change per melt (not yet credible)", "wt.%", 1.0, "reduced model", True, "Al lost minus 6 % of the total mass lost, over the button mass (design.summarize); evaporation law under review", r"100\,(m_{\rm Al}-0.06\,m)/M", G_EVAP, "pressure"),
 }
 GREY = ("al_mg", "d_al_wt")
@@ -168,24 +168,18 @@ def gas(T):
     return {k: (np.exp if k in log else float)(np.interp(T, Tg, tab[:, j])) for j, k in enumerate(keys)}
 
 
-A_MERGED = 3.7e-3  # radius of the merged column, manuscript Sec. III (thrust of the jet)
 WT_AL = 0.06  # Al mass fraction of Ti-6Al-4V
 
 
-def thrusts(Itot, Imax, nact, r_f, j_max):
-    """Gas thrust of the N arcs and of one arc carrying all the current. The merged-ring formula holds for a_c < R_r < a_m:
-    the ring radius is held in that range, and the merged value is not taken below the separate-arc limit
-    N mu0 (I/N)^2/(4 pi) ln(a_m/a_c(I/N)) (manuscript Eq. split_sep, uniform spots), which applies alone when the ring is
-    wider than the merged column. The merged formula turns negative as R_r nears a_m, an artefact of its axial projection."""
+def thrusts(I, tilt, j_max, sigma, emission):
+    """Vertical gas thrust of the arcs and axial thrust of one arc carrying their total current (theory.split_thrust_ratio):
+    one channel widens from a uniform cathode spot at j_max to the radiation-limited column, so Lambda_F = ln(a/a_c) is the
+    same for every current; separate channels add mu0 I_k^2 Lambda_F/(4 pi) cos(tilt)."""
+    Itot = float(np.sum(I))
     if Itot < 1e-9:
         return 0.0, 0.0
-    a_c = lambda I_: np.sqrt(I_ / (np.pi * j_max))
-    n = max(nact, 1)
-    one = T.merged_ring_thrust(Itot, 1, a_c(Itot), a_c(Itot), A_MERGED)
-    sep = n * T.jet_thrust(Itot / n, a_c(Itot / n), A_MERGED)
-    if r_f >= A_MERGED:
-        return sep, one
-    return max(T.merged_ring_thrust(Itot, n, max(r_f, a_c(Imax)), a_c(Imax), A_MERGED), sep), one
+    one = T.jet_thrust(Itot, np.sqrt(Itot / (np.pi * j_max)), T.column_radius(Itot, sigma, emission))
+    return float(one * T.split_thrust_ratio(I, tilt)), float(one)
 
 
 @lru_cache(maxsize=1)
@@ -225,10 +219,10 @@ def reduced(s, u):
     E = T.column_field(gc["sigma"], gc["nec"])
     r_f = abs(s["r_tip"] - s["gap"] * np.tan(s["tilt"]))  # arc foot: the rod axis continued to the melt (design.foot_radius)
     p_c = T.pinch_pressure_exponential(Imax, u["j_max"])
-    F4, F1 = thrusts(Itot, Imax, nact, r_f, u["j_max"])
+    F4, F1 = thrusts(I, s["tilt"], u["j_max"], gc["sigma"], gc["nec"])
     d["t_full_raw"], d["t_full"] = d["t_full"], d["t_full_or_ton"]
     d["t_mix"] = d["t_mix"] if math.isfinite(d["t_mix"]) else 0.0  # no arc, no stirring
-    d["flips"] = min(d["flips"], 1e4) if math.isfinite(d["flips"]) else 1e4  # no mixing at all: shown as at least 10 000 melts  # design.summarize: inf when the button never melts through
+    d["flips"] = d["flips"] if math.isfinite(d["flips"]) else Dm.FLIP_CAP  # design.summarize: inf beyond the cap or when nothing mixes
     d["al_clamped"], d["boiling"] = bool(d["loss_capped"]), bool(d["boils"])
     if Itot < 1e-9:  # no arc
         return dict(d, E_col=0.0, a_col=0.0, p_pinch=0.0, u_jet=0.0, F_four=0.0, F_one=0.0, u_L=0.0, u_L_one=0.0, arc_period=0.0, boils=bool(d["boils"]))

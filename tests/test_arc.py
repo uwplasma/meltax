@@ -200,11 +200,19 @@ def test_enthalpy_is_the_integral_of_the_specific_heat_including_ionisation(name
     assert 30e6 < h15 < 38e6
 
 
-def test_merged_ring_thrust_reduces_to_one_channel_and_splitting_lowers_it():
-    from alloybot.theory import jet_thrust, merged_ring_thrust
-    assert merged_ring_thrust(460.0, 1, 1e-3, 1e-3, 5e-3) == pytest.approx(jet_thrust(460.0, 1e-3, 5e-3), rel=1e-12)
+def test_split_thrust_and_merged_ring_validity():
+    from alloybot.theory import MU0, jet_thrust, merged_ring_thrust, split_thrust_ratio
     a_c = lambda i: np.sqrt(i / (np.pi * 1.2e8))  # equivalent radius of the tip-plane current
-    assert merged_ring_thrust(460.0, 4, 2.5e-3, a_c(115.0), 5e-3) < merged_ring_thrust(460.0, 1, a_c(460.0), a_c(460.0), 5e-3)
+    a = lambda i: 3.7e-3 * np.sqrt(i / 460.0)  # radiation-limited column, a proportional to sqrt(I)
+    # four separate channels from jet_thrust itself, against the closed ratio and the manuscript's 0.20 at 35 deg
+    four = 4 * jet_thrust(115.0, a_c(115.0), a(115.0)) * np.cos(np.deg2rad(35.0)) / jet_thrust(460.0, a_c(460.0), a(460.0))
+    assert split_thrust_ratio([115.0] * 4, np.deg2rad(35.0)) == pytest.approx(four, rel=1e-12)
+    assert round(float(four), 2) == 0.20 and split_thrust_ratio([460.0, 0, 0, 0], 0.0) == 1.0
+    # merged-ring law: reduces to one channel; the appendix's brackets 0.23 (2.5 mm ring) and nan where R_r > a_m (6 mm)
+    assert merged_ring_thrust(460.0, 1, 1e-3, 1e-3, 5e-3) == pytest.approx(jet_thrust(460.0, 1e-3, 5e-3), rel=1e-12)
+    unit = MU0 * 460.0**2 / (4 * np.pi)
+    assert float(merged_ring_thrust(460.0, 4, 2.5e-3, a_c(115.0), 3.7e-3)) / unit == pytest.approx(0.23, abs=0.01)
+    assert np.isnan(merged_ring_thrust(460.0, 4, 6e-3, a_c(115.0), 3.7e-3))
 
 
 @pytest.mark.slow

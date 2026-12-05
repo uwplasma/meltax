@@ -50,14 +50,31 @@ def jet_speed(current, radius_cathode, rho, j_max=None):
     return np.sqrt(2 * p_c / rho)
 
 
+def split_thrust_ratio(currents, tilt):
+    """Vertical thrust of separate arcs over the axial thrust of one arc carrying their total current (Sec. III, Eq. split_sep).
+
+    Each channel obeys jet_thrust with the same Lambda_F (a / a_c does not depend on current when j_max and the column
+    field do not), so arc k gives mu0 I_k^2 Lambda_F / (4 pi) along its rod; projected on the vertical with the rod tilt
+    (radians) the ratio is cos(tilt) sum I_k^2 / (sum I_k)^2: cos(tilt) / N for N equal arcs (0.20 for 4 arcs at 35 deg).
+    Holds where the channels are separate at the cathode, where the jet is generated; merging downstream redistributes
+    axial momentum but cannot add to it, so this is an upper bound for the momentum reaching the melt."""
+    I = np.asarray(currents, dtype=float)
+    return np.cos(tilt) * np.sum(I**2) / np.sum(I) ** 2
+
+
 def merged_ring_thrust(current, n, ring_radius, radius_cathode, radius_merged):
     """Axial self-field force of n channels of current/n each, from cathode radius a_c on a ring of radius R_r, merging
-    into one column of radius a_m (manuscript Eq. 31): from the magnetic energy per unit length, with
+    into one column of radius a_m (manuscript appendix, Eq. split_merged): from the magnetic energy per unit length, with
     prod_{j != i} d_ij = n R_r^(n-1) for n currents on a ring,
     mu0 I^2 / (4 pi) [(ln(R_r / a_c) + 1/4) / n + ln(a_m / R_r) - 1/4 - ln(n) / n].
-    n = 1 gives jet_thrust, mu0 I^2 / (4 pi) ln(a_m / a_c)."""
-    return MU0 * current**2 / (4 * np.pi) * ((np.log(ring_radius / radius_cathode) + 0.25) / n + np.log(radius_merged / ring_radius)
-                                             - 0.25 - np.log(n) / n)
+    n = 1 gives jet_thrust, mu0 I^2 / (4 pi) ln(a_m / a_c).
+
+    Applies only when the channels start inside the column they merge into, R_r < a_m; elsewhere it returns nan (the
+    bracket turns negative, which is not a thrust). In the furnace the cathode spots lie on the 6 mm tip circle, outside
+    a 3.7 mm merged column, so it does not apply there: use split_thrust_ratio."""
+    f = MU0 * current**2 / (4 * np.pi) * ((np.log(ring_radius / radius_cathode) + 0.25) / n + np.log(radius_merged / ring_radius)
+                                          - 0.25 - np.log(n) / n)
+    return np.where((n == 1) | (np.asarray(ring_radius) < radius_merged), f, np.nan)
 
 
 def jet_thrust(current, radius_cathode, radius_column):
