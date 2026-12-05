@@ -966,6 +966,7 @@ def remelt(name, button="3.4drop", alloy=("Ti", "Nb"), c_layer=0.3, layer=1 / 3,
 
 
 REMELTS = {f"{b}_{p}_t{t:g}": dict(button=b, pattern=p, t_on=t) for b in ("3.4drop", "10drop") for p, ts in (("steady", (30.0, 60.0, 120.0)), ("stepped", (60.0,))) for t in ts}
+REMELTS["3.4drop_steady_t30_reduced"] = dict(button="3.4drop", pattern="steady", t_on=30.0, t_off=20.0, melts=3, top=8.0)  # first result, n 24
 
 
 def piece(name, alloy=("Ti", "Ta"), side=2e-3, where="bottom", t_pre=20.0, t_run=90.0, button="3.4drop", n=32, top=16.0):
