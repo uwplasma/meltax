@@ -4,6 +4,7 @@ import sys
 import time
 from pathlib import Path
 
+import jax
 import jax.numpy as jnp
 import numpy as np
 from scipy.optimize import brentq
@@ -278,10 +279,34 @@ def gradients(n=16, t_end=10.0, h_contact=1e4, flow=1.0, eps=0.02, chunk=100, bu
 
 def arcmap(stem):
     """Path of an arc-model anode-map file: results/arc, then results/arc/earlier, then ../arcmaps."""
+    if isinstance(stem, tuple):  # ("mean", widen): the time-mean production map, see mean_map
+        stem = mean_map(widen=stem[1])
     for d in (OUT.parent / "arc", OUT.parent / "arc" / "earlier", Path(__file__).parent.parent / "arcmaps"):
         if (d / f"{stem}.npz").exists():
             return str(d / f"{stem}.npz")
     raise FileNotFoundError(stem)
+
+
+MEAN_MAP = "alloybot_4x115_200um_t_anode2500"  # production time-accurate arc run, time-mean anode maps (results/arc/README.md (e))
+
+
+def mean_map(stem=MEAN_MAP, widen=1.0):
+    """Write ../arcmaps/<stem>_w<widen>.npz in the layout ``pool.anode_maps`` reads, from the time-mean map in
+    results/design/arc_maps (keys anode_q_mean, anode_jz_mean). ``widen`` > 1 convolves both maps with a Gaussian of
+    radius 0.9 mm sqrt(widen^2 - 1): the 0.9 mm core of the spot (results/design/arc_fit.md) becomes 0.9 widen mm, with
+    the current and the heat unchanged. Returns the stem of the written file."""
+    from scipy.ndimage import gaussian_filter
+    d = np.load(OUT.parent / "design" / "arc_maps" / f"{stem}.npz")
+    dx = float(np.diff(d["x"]).mean())
+    s = 0.9e-3 * np.sqrt(max(widen**2 - 1, 0.0)) / dx
+    pad = int(np.ceil(4 * s)) + 1
+    x = np.concatenate([d["x"][0] - dx * np.arange(pad, 0, -1), d["x"], d["x"][-1] + dx * np.arange(1, pad + 1)])
+    sm = lambda a: gaussian_filter(np.pad(a, pad), s, mode="constant") if s > 0 else np.pad(a, pad)
+    out = Path(__file__).parent.parent / "arcmaps"
+    out.mkdir(exist_ok=True)
+    name = f"{stem}_w{widen:g}"
+    np.savez(out / f"{name}.npz", x=x, y=x, anode_q_mean=sm(d["anode_q_mean"]), anode_jz=sm(d["anode_jz_mean"]))
+    return name
 
 
 SINGLE = dict(arc_efficiency=1.0, arc_voltage=4856.7 / 460.0, sigma_q=np.sqrt(4856.7 / (2 * np.pi * 1.47e8)))  # arc-model anode heat of 4 x 115 A, peak 147 W/mm2 of one 460 A arc
@@ -324,6 +349,10 @@ def furnace_cases():
     runs["foot2.5_lowpower_3.4drop"] = dict(f25, arc_efficiency=0.75 * 4.7e3 / (460.0 * M.V["arc_voltage"]))  # design prior low end: 0.75 x 4.7 kW
     for x in (3.0, 9.0):  # enhanced (eddy) viscosity and conductivity, x times molecular
         runs[f"foot2.5_mix{x:g}_3.4drop"] = dict(f25, k_liq=x * M.V["k_liq"], mu=x * M.V["mu"])
+    for w in (1, 2):  # time-mean production arc map, and the footprint doubled (the arc model's spot is narrower than measured)
+        for vol, t in (("3.4drop", 30.0), ("25drop", 120.0)):
+            runs[f"mean_w{w}_{vol}"] = dict(two, button=vol, maps=("mean", w), t_melt=t, t_mix=2.0)
+    runs["foot2.5_les_3.4drop"] = dict(f25, les=1)  # WALE eddy viscosity, Kays turbulent Prandtl number (pool.WALE_C, KAYS)
     return runs
 
 
@@ -332,6 +361,114 @@ def latest_map(stem="alloybot_4x115_"):
     results/arc/earlier/ when none is there. Runs record the file they used ('source' in their JSON)."""
     new = sorted((OUT.parent / "arc").glob(f"{stem}*.npz"), key=lambda f: f.stat().st_mtime)
     return new[-1].stem if new else f"{stem}250um"
+
+
+def turbulence(name="foot2.5_gauss_3.4drop", n=32, top=24.0, t_spin=10.0, t_rec=10.0, every=10, les=0):
+    """Time-accurate statistics of the furnace case ``name`` after ``t_spin`` s: every ``every`` steps for ``t_rec`` s, sums of
+    U, T, U T, U^2, T^2 in every cell and the surface temperature and speed at four probes, plus the hot spot and the maximum
+    surface speed. Writes turbulence_<name>[_les]_n<n>.json: time mean and rms of the surface fields, the turbulent heat
+    flux u'T', the effective diffusivity it implies, -<u'T'>.grad<T>/|grad<T>|^2 averaged over the liquid, as a ratio to the
+    molecular k/(rho c_p), and the frequency spectra of the probe series."""
+    kw = dict(furnace_cases()[name])
+    if les:
+        kw["les"] = 1
+    R, H = BUTTONS[kw.pop("button")] if isinstance(kw["button"], str) else kw.pop("button")
+    t0 = time.time()
+    pool = P.Pool(R, H, P.electrodes(H, n=kw.pop("nel"), **(kw.pop("el_kw", None) or {})), kw.pop("cur"), n=int(n), top=float(top),
+                  **{k: v for k, v in kw.items() if k not in ("t_melt", "t_mix")})
+    s = pool.run(pool.init(300.0), float(t_spin))
+    g, c = pool.g, int(n) // 2
+    probes = [(c, c), (c + int(n) // 8, c), (c, c + int(n) // 4), (c + int(n) // 4, c + int(n) // 4)]
+    sums = dict(U=0.0, T=0.0, UT=0.0, UU=0.0, TT=0.0, w=0.0)
+    series = []
+
+    @jax.jit
+    def sample(s):
+        T, f = pool.thermo(s["h"], s["c"])
+        Ts = pool.surface(T, pool.conductivity(T, f, s["U"]), s["t"], c=s["c"])[0]
+        sp = jnp.sqrt((s["U"][:2, :, :, -1] ** 2).sum(0))
+        return T, f, Ts, sp
+
+    end = float(s["t"]) + float(t_rec)
+    while float(s["t"]) < end:
+        s = pool.march(s, int(every), end, pool.dt_scale)
+        T, f, Ts, sp = (np.asarray(a) for a in sample(s))
+        dt = float(s["t"]) - (series[-1][0] if series else float(t_spin))
+        U = np.asarray(s["U"])
+        sums["U"] = sums["U"] + dt * U; sums["T"] = sums["T"] + dt * T; sums["UT"] = sums["UT"] + dt * U * T
+        sums["UU"] = sums["UU"] + dt * U**2; sums["TT"] = sums["TT"] + dt * T**2; sums["w"] += dt
+        on = (f[..., -1] > 0.99) & (np.asarray(pool.metal[..., -1]) > 0)
+        series.append([float(s["t"]), float(Ts[on].max()), float(sp[on].max()), float(Ts[on].mean())] + [float(Ts[i, j]) for i, j in probes] + [float(sp[i, j]) for i, j in probes])
+    w = sums["w"]
+    Um, Tm = sums["U"] / w, sums["T"] / w
+    flux = sums["UT"] / w - Um * Tm  # <u'T'>, per component
+    urms, Trms = np.sqrt(np.maximum(sums["UU"] / w - Um**2, 0)), np.sqrt(np.maximum(sums["TT"] / w - Tm**2, 0))
+    gT = np.stack([np.gradient(Tm, pool.d[0], axis=0), np.gradient(Tm, pool.d[1], axis=1), np.gradient(Tm, g["z"], axis=2)])
+    f = np.asarray(pool.thermo(s["h"], s["c"])[1]) > 0.99
+    dV = np.asarray(pool.d[0] * pool.d[1] * pool.d[2]) * np.ones_like(Tm)
+    alpha = M.V["k_liq"] / (M.V["rho"] * M.V["cp_liq"])
+    ratio = float(-(flux * gT).sum(0)[f].dot(dV[f]) / ((gT**2).sum(0)[f].dot(dV[f]) * alpha))
+    ser = np.array(series)
+    tu = np.linspace(ser[0, 0], ser[-1, 0], len(ser))
+    spectra = {}
+    for k, col in (("T_probe_centre", 4), ("T_probe_mid", 5), ("u_probe_mid", 9), ("T_surf_max", 1)):
+        y = np.interp(tu, ser[:, 0], ser[:, col]); y = y - y.mean()
+        P_ = np.abs(np.fft.rfft(y * np.hanning(len(y)))) ** 2
+        fr = np.fft.rfftfreq(len(y), tu[1] - tu[0])
+        edges = np.geomspace(max(fr[1], 0.1), fr[-1], 25)  # log-binned power spectral density
+        spectra[k] = [(float(np.sqrt(a * b)), float(P_[(fr >= a) & (fr < b)].mean())) for a, b in zip(edges[:-1], edges[1:]) if ((fr >= a) & (fr < b)).any()]
+    st = lambda col: dict(mean=float(ser[:, col].mean()), rms=float(ser[:, col].std()), min=float(ser[:, col].min()), max=float(ser[:, col].max()))
+    topm = f[..., -1]
+    res = dict(case=name, les=bool(les), n=int(n), top=float(top), dx_mm=float(np.ravel(pool.d[0])[0]) * 1e3, dz_top_mm=float(np.ravel(pool.d[2])[-1]) * 1e3, t_spin=float(t_spin), t_rec=float(t_rec),
+               samples=len(ser), wall_s=time.time() - t0, T_surf_max=st(1), u_surf_max=st(2), T_surf_mean=st(3),
+               probes=dict(T=[st(4 + i) for i in range(4)], u=[st(8 + i) for i in range(4)]),
+               u_rms_fluct_liquid=float(np.sqrt((urms**2).sum(0)[f].dot(dV[f]) / dV[f].sum())), T_rms_fluct_liquid=float(np.sqrt((Trms**2)[f].dot(dV[f]) / dV[f].sum())),
+               u_rms_fluct_surface=float(np.sqrt((urms[..., -1] ** 2).sum(0)[topm].mean())) if topm.any() else 0.0,
+               uT_flux_max=float(np.sqrt((flux**2).sum(0))[f].max()), effective_diffusivity_ratio=ratio,
+               mean_surface_speed_max=float(np.sqrt((Um[:2, :, :, -1] ** 2).sum(0))[topm].max()) if topm.any() else 0.0,
+               melt_fraction=float((np.asarray(pool.thermo(s["h"], s["c"])[1]) * dV).sum() / (np.asarray(pool.metal) * dV).sum()),
+               al_loss_end_mg_s=float(pool.diagnose(s)["al_loss_kg_s"] * 1e6), spectra=spectra, series=ser[:: max(1, len(ser) // 2000)].tolist())
+    (OUT / f"turbulence_{name}{'_les' if les else ''}_n{int(n)}.json").write_text(json.dumps(res, indent=1))
+    print(f"turbulence {name} les={les} n={n}: Ts max {res['T_surf_max']} u {res['u_surf_max']} ratio {ratio:.3g} wall {res['wall_s']:.0f} s", flush=True)
+
+
+def depression(cases=("furnace_foot2.5_gauss_3.4drop_n32", "furnace_foot6_gauss_3.4drop_n32", "furnace_foot2.5_mix3_3.4drop_n32", "furnace_foot2.5_mix9_3.4drop_n32"),
+               pressure_map="alloybot_4x115_250um_conducting_cathode1"):
+    """Surface depression of the pool from the linearised pressure balance (rho g - gamma lap) zeta = p_arc + p_recoil, with
+    p_recoil = 0.54 p_sat(T) (Knight 1979; p_sat the summed Ti + Al partial pressures of metal.VAPOUR) on the top cells of
+    each run's final state and p_arc the anode-pressure map of the arc model; zeta is solved by FFT on a box three button
+    diameters wide (pressure zero outside the button), referred to its mean over the button (the volume is fixed).
+    Writes depression.json with the largest depression, the largest elevation and the pool depth under the deepest point."""
+    rows = []
+    for case in cases:
+        z = np.load(OUT / f"{case}.npz")
+        js = json.loads((OUT / f"{case}.json").read_text())
+        R, H, x = js["R"], js["H"], z["x"]
+        n, dx = len(x), float(x[1] - x[0])
+        X, Y = np.meshgrid(x, x, indexing="ij")
+        on = np.hypot(X, Y) <= R
+        Ttop = z["T"][..., -1].astype(float)
+        pv = sum(act * 101325.0 * 10.0 ** (A + B / np.maximum(Ttop, 300.0)) for A, B, mm, act in M.VAPOUR.values())
+        g = dict(X=X[..., None], Y=Y[..., None], metal=on[..., None], R=R)
+        parc = P.anode_maps(arcmap(pressure_map), g, P.electrodes(H))["pressure"] if pressure_map else 0 * X
+        out = {}
+        for label, p in (("arc", parc), ("recoil", 0.54 * pv * on), ("both", parc + 0.54 * pv * on)):
+            N = 3 * n
+            pp = np.zeros((N, N)); pp[n : 2 * n, n : 2 * n] = p
+            k = 2 * np.pi * np.fft.fftfreq(N, dx)
+            K2 = k[:, None] ** 2 + k[None, :] ** 2
+            zeta = np.real(np.fft.ifft2(np.fft.fft2(pp) / (M.V["rho"] * M.G + M.V["gamma"] * K2)))[n : 2 * n, n : 2 * n]
+            zeta = zeta - zeta[on].mean()
+            out[label] = dict(depression_mm=float(zeta[on].max() * 1e3), elevation_mm=float(-zeta[on].min() * 1e3), p_max_Pa=float(p.max()))
+        f = z["f"]
+        i, j = np.unravel_index(np.argmax(np.where(on, Ttop, 0)), Ttop.shape)
+        col = f[i, j]
+        depth = float(H - z["z"][np.argmax(col > 0.5)]) if col[-1] > 0.5 else 0.0
+        rows.append(dict(case=case, T_top_max=float(Ttop[on].max()), pool_depth_at_hot_spot_mm=depth * 1e3, pool_depth_max_mm=float(max(
+            (H - z["z"][np.argmax(f[a, b] > 0.5)]) for a, b in zip(*np.nonzero(on)) if f[a, b, -1] > 0.5) * 1e3), **out))
+    (OUT / "depression.json").write_text(json.dumps(rows, indent=1))
+    for r in rows:
+        print(r["case"], "T %.0f" % r["T_top_max"], "depth %.2f mm" % r["pool_depth_max_mm"], {k: round(r[k]["depression_mm"], 3) for k in ("arc", "recoil", "both")})
 
 
 def furnace(name, n=32, top=4.0, tag=""):
@@ -966,6 +1103,8 @@ def remelt(name, button="3.4drop", alloy=("Ti", "Nb"), c_layer=0.3, layer=1 / 3,
 
 
 REMELTS = {f"{b}_{p}_t{t:g}": dict(button=b, pattern=p, t_on=t) for b in ("3.4drop", "10drop") for p, ts in (("steady", (30.0, 60.0, 120.0)), ("stepped", (60.0,))) for t in ts}
+for B, cl in (("Ta", 0.3), ("Al", 0.12)):  # large density and melting-point contrast (Ta); solutal Marangoni (Al lowers gamma)
+    REMELTS[f"3.4drop_Ti{B}_t30"] = dict(button="3.4drop", pattern="steady", t_on=30.0, t_off=20.0, melts=3, alloy=("Ti", B), c_layer=cl)
 REMELTS["3.4drop_steady_t30_reduced"] = dict(button="3.4drop", pattern="steady", t_on=30.0, t_off=20.0, melts=3, top=8.0)  # first result, n 24
 
 
@@ -1144,6 +1283,10 @@ if __name__ == "__main__":
         gradients(int(sys.argv[2]), *(float(a) for a in sys.argv[3:6]))
     elif cmd == "furnace":  # python run_pool.py furnace NAME [n] [top]
         furnace(sys.argv[2], *sys.argv[3:6])
+    elif cmd == "turbulence":  # python run_pool.py turbulence NAME n top t_spin t_rec every les
+        turbulence(sys.argv[2], *(float(x) for x in sys.argv[3:9]))
+    elif cmd == "depression":
+        depression()
     elif cmd == "furnace_list":
         print("\n".join(furnace_cases()))
     elif cmd == "weld":  # python run_pool.py weld CURRENT VOLTAGE SIGMA_Q_MM [n] [t_end] [sulphur wt.% or -] [top] [key=value ...]

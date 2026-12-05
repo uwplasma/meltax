@@ -215,3 +215,25 @@ def test_march_skips_rounding_remainders_and_honours_the_step_scale():
     dt = pool.timestep(s)
     assert float(pool.march(s, 1, 1.0, 0.5)["t"]) == pytest.approx(0.5 * dt, rel=1e-12)
     assert float(pool.march(s, 1, 1.0, 1.0)["t"]) == pytest.approx(dt, rel=1e-12)
+
+
+def test_wale_vanishes_in_pure_shear_and_matches_a_closed_form_in_plane_strain_plus_rotation():
+    # Nicoud & Ducros (1999): the WALE operator is zero for pure shear (u = a z). For u = (a x - w y, w x - a y, 0),
+    # G^2 = (a^2 - w^2) diag(1, 1, 0), so Sd = (a^2 - w^2) diag(1/3, 1/3, -2/3), Sd:Sd = (2/3)(a^2 - w^2)^2, S:S = 2 a^2.
+    n, d = 6, 1e-3
+    x = (np.arange(n) - n / 2 + 0.5) * d
+    X, Y, Z = np.meshgrid(x, x, x, indexing="ij")
+    nut = P.wale(jnp.asarray(np.stack([3.0 * Z, 0 * Z, 0 * Z])), (d, d, np.full(n, d)), jnp.asarray(x))
+    assert float(jnp.abs(nut).max()) < 1e-20
+    a, w = 2.0, 1.0
+    nut = P.wale(jnp.asarray(np.stack([a * X - w * Y, w * X - a * Y, 0 * Z])), (d, d, np.full(n, d)), jnp.asarray(x))
+    DD, SS = (2 / 3) * (a**2 - w**2) ** 2, 2 * a**2
+    assert np.allclose(nut, (P.WALE_C * d) ** 2 * DD**1.5 / (SS**2.5 + DD**1.25), rtol=1e-10)
+
+
+def test_eddy_conductivity_follows_kays_pr_t_and_vanishes_without_eddies():
+    nu, Pr = 1e-6, 0.11
+    for r in (0.5, 10.0, 1e4):  # Pr_t = 0.85 + 0.7/Pe_t; -> 0.85 at large Pe_t
+        nut = r * nu
+        assert P.eddy_conductivity(nut, nu, Pr, 1.0) == pytest.approx(nut / (0.85 + 0.7 / (Pr * r)), rel=1e-12)
+    assert P.eddy_conductivity(0.0, nu, Pr, 1.0) == 0.0

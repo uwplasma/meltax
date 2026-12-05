@@ -367,6 +367,31 @@ def zdiffusion(kf, dz):
     return jnp.concatenate([z, kf], -1) / dz, jnp.concatenate([kf, z], -1) / dz
 
 
+# WALE eddy viscosity (Nicoud & Ducros, Flow Turb. Combust. 62, 183 (1999)): C_w^2 = 10.6 C_s^2 (their Eq. 14 calibration)
+# with Lilly's C_s = 0.17 gives C_w = 0.55. Turbulent Prandtl number for low-Prandtl fluids, Kays, J. Heat Transfer 116,
+# 284 (1994): Pr_t = 0.85 + 0.7/Pe_t with Pe_t = (nu_t/nu) Pr.
+WALE_C = 0.55
+KAYS = (0.85, 0.7)
+
+
+def wale(U, d, z):
+    """WALE eddy viscosity (C_w Delta)^2 (Sd:Sd)^(3/2) / ((S:S)^(5/2) + (Sd:Sd)^(5/4)), Delta = cell-volume cube root,
+    from cell-centred velocities on the graded grid (cell centres ``z`` along the last axis)."""
+    G = jnp.stack([jnp.stack([jnp.gradient(U[i], d[0], axis=0), jnp.gradient(U[i], d[1], axis=1), jnp.gradient(U[i], z, axis=2)]) for i in range(3)])
+    S = 0.5 * (G + G.transpose(1, 0, 2, 3, 4))
+    G2 = jnp.einsum("ik...,kj...->ij...", G, G)
+    Sd = 0.5 * (G2 + G2.transpose(1, 0, 2, 3, 4)) - jnp.eye(3)[:, :, None, None, None] * jnp.trace(G2) / 3
+    SS, DD = (S**2).sum((0, 1)), (Sd**2).sum((0, 1))
+    delta = (d[0] * d[1] * d[2]) ** (1 / 3)
+    return (WALE_C * delta) ** 2 * DD**1.5 / (SS**2.5 + DD**1.25 + 1e-30)
+
+
+def eddy_conductivity(nut, nu, Pr, rho_cp):
+    """rho c_p nu_t / Pr_t with Kays' Pr_t = a + b/Pe_t, Pe_t = Pr nu_t/nu, written to stay finite as nu_t -> 0."""
+    a, b = KAYS
+    return rho_cp * nut**2 * Pr / (a * nut * Pr + b * nu)
+
+
 def ssprk3(euler, s, dt):
     """Shu-Osher third-order step of a pytree state with the forward-Euler map ``euler``."""
     mix = lambda a, x, b, y: jax.tree.map(lambda p, q: a * p + b * q, x, y)
@@ -405,7 +430,7 @@ class Pool:
     """
 
     def __init__(self, R, H, el, currents, n=40, tau=None, flow=True, D=5e-9, margin=1.1, frozen=False, sweeps=2, top=1.0,
-                 forces=("lorentz", "marangoni", "buoyancy", "shear"), maps=None, film=1e-3, ny=None, slip_y=False, walls=None, maps_period=None, alloy=None, **over):
+                 forces=("lorentz", "marangoni", "buoyancy", "shear"), maps=None, film=1e-3, ny=None, slip_y=False, walls=None, maps_period=None, alloy=None, les=None, **over):
         v = self.v = {**M.V, **over}
         if "emissivity" in over and "emissivity_liquid" not in over:  # one value given: use it for both phases
             v["emissivity_liquid"] = over["emissivity"]
@@ -443,7 +468,7 @@ class Pool:
         self.side = jnp.asarray(edge * (np.pi / 4) / g["d"][0])  # area per volume; pi/4 undoes the staircase
         self.hs = v["cp_sol"] * v["T_sol"]
         self.hl = self.hs + v["latent"] + 0.5 * (v["cp_sol"] + v["cp_liq"]) * (v["T_liq"] - v["T_sol"])
-        self.alloy = alloy
+        self.alloy, self.les = alloy, bool(les)
         if alloy:  # lens tabulated in temperature between the two melting points, as mass fractions of B
             Tt = np.linspace(*sorted(M.ELEMENTS[e][0] for e in alloy), 801)[1:-1]
             mass = lambda x: x * M.ELEMENTS[alloy[1]][2] / (x * M.ELEMENTS[alloy[1]][2] + (1 - x) * M.ELEMENTS[alloy[0]][2])
@@ -486,7 +511,11 @@ class Pool:
         uf = (jnp.zeros((n[0] + 1, n[1], n[2])), jnp.zeros((n[0], n[1] + 1, n[2])), jnp.zeros((n[0], n[1], n[2] + 1)))
         return dict(U=jnp.zeros((3, *n)), uf=uf, p=z, h=self.enthalpy(T0 + z), c=z, t=jnp.zeros(()))
 
-    def force(self, T, f, t, par=None, c=None):
+    def eddy(self, U, f):
+        """Eddy viscosity (WALE) in the liquid, m^2/s; zero without ``les``."""
+        return wale(U, self.d, jnp.asarray(self.g["z"])) * (f > 0.99) if self.les else 0.0 * f
+
+    def force(self, T, f, t, par=None, c=None, U=None):
         """Lorentz, buoyancy and surface-stress force density, N/m^3, and its parts: Lorentz, buoyancy, Marangoni and gas
         shear (the last two as force densities on the top cells)."""
         v, (dx, dy, dz), on = self.v, (self.d[0], self.d[1], self.d[2][-1]), self.on
@@ -494,7 +523,7 @@ class Pool:
         ph = self.phase(t)
         lor = on["lorentz"] * jnp.cross(jnp.tensordot(I, self.Jb[ph], 1), jnp.tensordot(I, self.Bb[ph], 1), axis=0)
         buo = on["buoyancy"] * v["rho"] * v.get("gravity", M.G) * v["beta"] * (T - v["T_liq"]) * f
-        Ts, gT = self.surface(T, self.conductivity(T, f), t, par=par, c=c)[0], on["marangoni"] * v["dgamma_dT"] * (1.0 if par is None else par["dgamma_dT"])
+        Ts, gT = self.surface(T, self.conductivity(T, f, U), t, par=par, c=c)[0], on["marangoni"] * v["dgamma_dT"] * (1.0 if par is None else par["dgamma_dT"])
         if v.get("sulphur") is not None:  # temperature-dependent d gamma/dT of a sulphur-bearing steel (Sahoo et al. 1988)
             gT = gT / v["dgamma_dT"] * M.dgamma_dT_sahoo(Ts, v["sulphur"])
         mar = jnp.stack([gT * jnp.gradient(Ts, dx, axis=0), gT * jnp.gradient(Ts, dy, axis=1)])
@@ -513,10 +542,14 @@ class Pool:
         """Implicit Darcy factor: 1 in the liquid, 0 in the solid and outside the button."""
         return 1 / (1 + dt * self.v["darcy"] * (1 - f) ** 2 / (f**3 + 1e-3) / self.v["rho"])
 
-    def conductivity(self, T, f):
+    def conductivity(self, T, f, U=None):
+        """Molecular conductivity; with ``les`` and a velocity, plus the eddy conductivity of the WALE viscosity."""
         v = self.v
         ks = v["k_300"] + (v["k_sol"] - v["k_300"]) * jnp.clip((T - 300) / (v["T_sol"] - 300), 0, 1)
-        return jnp.where(self.metal > 0, ks + f * (v["k_liq"] - ks), 0.0)
+        k = jnp.where(self.metal > 0, ks + f * (v["k_liq"] - ks), 0.0)
+        if self.les and U is not None:
+            k = k + eddy_conductivity(self.eddy(U, f), v["mu"] / v["rho"], v["mu"] * v["cp_liq"] / v["k_liq"], v["rho"] * v["cp_liq"])
+        return k
 
     def vapour(self, c):
         """Vapour table (metal.VAPOUR layout) of the top cells: the alloy's own species with the local activities (Raoult,
@@ -610,7 +643,7 @@ class Pool:
         v, d, df = self.v, self.d, self.df
         rho, nu = v["rho"], v["mu"] / v["rho"]
         T, f = self.thermo(s["h"], s["c"])
-        k = self.conductivity(T, f)
+        k = self.conductivity(T, f, s["U"])
         par = s.get("par")
         q = diffuse(T, k, d, df, (0, 1))  # vertical conduction and the top and base fluxes: implicit, conduct_z
         if self.walls is not None:  # walls x = -L, +L held at the given temperatures (side-heated cavity)
@@ -618,14 +651,18 @@ class Pool:
         q = q - self.side * M.radiation(T, v)
         U, uf, p = s["U"], s["uf"], s["p"]
         if self.flow:
-            F, _ = self.force(T, f, s["t"], par, s["c"])
+            F, _ = self.force(T, f, s["t"], par, s["c"], U)
+            nut = self.eddy(U, f)
             bcs = [((-1.0, -1.0),) * 2 + ((-1.0, 1.0),)] * 2 + [((-1.0, -1.0),) * 3]
             # free-slip, impermeable walls normal to the axes in ``slip``
             bcs = [tuple((1.0, 1.0) if (ax in self.slip and i != ax) else b for ax, b in enumerate(bcs[i])) for i in range(3)]
-            Us = [U[i] + dt * (-advect(U[i], uf, d) + nu * laplacian(U[i], bcs[i], d, df, (0, 1)) + (F[i] - _cavg(_fgrad(p, i, df[i]), i)) / rho) for i in range(3)]
-            lo, hi = zdiffusion(1 / df[2], d[2])  # vertical viscous term implicit; ghost = bc * edge value on the two faces
+            # eddy part of the viscous term in the simple form div(nu_t grad U) (no-flux faces; the molecular part keeps the wall ghosts)
+            Us = [U[i] + dt * (-advect(U[i], uf, d) + nu * laplacian(U[i], bcs[i], d, df, (0, 1)) + (diffuse(U[i], nut, d, df, (0, 1)) if self.les else 0.0)
+                               + (F[i] - _cavg(_fgrad(p, i, df[i]), i)) / rho) for i in range(3)]
+            nuf = nu + (0.5 * (nut[..., :-1] + nut[..., 1:]) if self.les else 0.0)
+            lo, hi = zdiffusion(nuf / df[2], d[2])  # vertical viscous term implicit; ghost = bc * edge value on the two faces
             ends = lambda b: (1 - b[0]) * (jnp.arange(len(d[2])) == 0) / d[2][0] ** 2 + (1 - b[1]) * (jnp.arange(len(d[2])) == len(d[2]) - 1) / d[2][-1] ** 2
-            Us = zsolve(jnp.stack(Us), -dt * nu * lo, 1 + dt * nu * (lo + hi + jnp.stack([ends(bcs[i][2]) for i in range(3)])[:, None, None]), -dt * nu * hi)  # one batched solve
+            Us = zsolve(jnp.stack(Us), -dt * lo, 1 + dt * (lo + hi + (nu + nut) * jnp.stack([ends(bcs[i][2]) for i in range(3)])[:, None, None]), -dt * hi)  # one batched solve
             damp = self.damping(f, dt)
             gate = [_fmin(damp, i) for i in range(3)]
             Us = Us * damp
@@ -682,13 +719,14 @@ class Pool:
     def _dt(self, s, cfl=0.3):
         v, dm = self.v, min(self.d[0], self.d[1])  # vertical diffusion is implicit: only the horizontal widths limit
         T, f = self.thermo(s["h"], s["c"])
-        F, (lor, buo, mar, gas) = self.force(T, f, s["t"], c=s["c"])
+        F, (lor, buo, mar, gas) = self.force(T, f, s["t"], c=s["c"], U=s["U"])
+        nu_max = v["mu"] / v["rho"] + jnp.max(self.eddy(s["U"], f))  # explicit horizontal eddy viscosity and conduction
         # acceleration from rest: body forces per cell width; the surface stress acts through the implicit viscous term, so
         # it is spread over a layer dx thick (on a uniform grid this is the stress on the top cell)
         body = jnp.max(jnp.abs(F - jnp.zeros_like(F).at[:2, :, :, -1].set(mar + gas)) * (f > 0) / jnp.stack([jnp.asarray(x) + 0 * T for x in self.d]))
         a = jnp.maximum(body, jnp.max(jnp.abs(mar + gas)) * self.d[2][-1] / dm**2) / v["rho"] + 1e-9
         rate = sum(jnp.max(jnp.abs(s["U"][i]) / self.d[i]) for i in range(3)) + 1e-6
-        return jnp.minimum(jnp.minimum(cfl / rate, jnp.sqrt(cfl / a)), min(0.1 * dm**2 * v["rho"] * v["cp_liq"] / v["k_liq"], 0.1 * dm**2 * v["rho"] / v["mu"]))
+        return jnp.minimum(jnp.minimum(cfl / rate, jnp.sqrt(cfl / a)), jnp.minimum(0.1 * dm**2 * v["rho"] * v["cp_liq"] / (v["k_liq"] + (nu_max - v["mu"] / v["rho"]) * v["rho"] * v["cp_liq"] / KAYS[0]), 0.1 * dm**2 / nu_max))
 
     def timestep(self, s, cfl=0.3):
         """Step allowed by advection, by the acceleration from rest, and by explicit diffusion."""
@@ -743,8 +781,8 @@ class Pool:
         speed = jnp.sqrt((s["U"] ** 2).sum(0))
         cm = jnp.sum(s["c"] * liq) / jnp.maximum(jnp.sum(liq), 1)
         leak = max(float(jnp.max(jnp.abs(s["uf"][i]) * (_fmin(f, i) < 1e-6))) for i in range(3))
-        P = [float(x.sum() * self.d[0] * self.d[1]) for x in self.fluxes(T, self.conductivity(T, f), s["t"], c=s["c"])]
-        Ts = self.surface(T, self.conductivity(T, f), s["t"], c=s["c"])[0]
+        P = [float(x.sum() * self.d[0] * self.d[1]) for x in self.fluxes(T, self.conductivity(T, f, s["U"]), s["t"], c=s["c"])]
+        Ts = self.surface(T, self.conductivity(T, f, s["U"]), s["t"], c=s["c"])[0]
         newton_residual = float(self._newton_residual)  # relative residual of the face balance before the last Newton step
         dV = self.d[0] * self.d[1] * self.d[2]
         P_side = float((self.side * M.radiation(T, self.v) * dV).sum())
