@@ -1,4 +1,4 @@
-"""README film of the AlloyBot twin: furnace, arcs, anode loads, melt, flip and remelt, stepped currents, cooling.
+"""README film of the AlloyBot furnace model: furnace, arcs, anode loads, melt, flip and remelt, stepped currents, cooling.
 
     python scripts/make_movie.py --arc ARC.npz --arc-snap FULL.npz --arc-stir ARC_STIR.npz --pool POOL.npz --pool-stir POOL_STIR.npz \
         --remelt REMELT.json [--frames DIR] [--workers 3] [--out docs/media] [--only SEGMENT] [--every N]
@@ -921,13 +921,15 @@ def seg_closing(i, n, out):
              ("four arcs", "4 x 115 A on a 0.2 mm grid: the arcs oscillate with a period of 1.5-2.2 ms (0.4 to 0.1 mm grids); 6.5 kW reaches the "
                            "anode plane, 79 % of it inside the button."),
              ("melt model", "Surface-speed limit 0.48 m/s against the closed form 0.48 m/s; tin melting 0.588-0.599 against 0.6; spot-weld depth "
-                            "2 to 6 times shallower than measured."),
+                            "matched with the original authors' effective transport (2.4-3.0 mm against 2.4 mm at 100 A, 4.1-4.5 mm against "
+                            "4.4 mm at 150 A), 47-83 % too shallow with molecular transport. Doubling the anode heat-flux width lowers the "
+                            "hot spot from 3581 to 2895 K."),
              ("mixing", "One flip homogenises a 3.4 cm3 Ti-Nb button (spread 0.141 → 0.056 → 0.001); 10 cm3 needs 3-4 melts. Stepping the "
                         "currents every 0.2-5 s changes the melt fraction by less than 0.005."),
              ("gas", "Argon transport properties within 10 % of Murphy and Arundell (1994) up to 15 kK.")]
     for k, (kind, text) in enumerate(items):
         a = smooth((i - 8 * k) / 12)
-        y = 0.83 - 0.135 * k
+        y = 0.85 - [0, 0.12, 0.24, 0.42, 0.54][k]
         fig.text(0.05, y, kind, fontsize=22, weight="bold", color="#4fc3f7", alpha=a, va="top")
         fig.text(0.19, y, textwrap.fill(text, 98), fontsize=21, alpha=a, va="top", linespacing=1.35)
     save(fig, out)
