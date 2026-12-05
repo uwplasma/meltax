@@ -319,6 +319,11 @@ def furnace_cases():
         runs[f"two_stepped_{vol}"] = dict(two, button=vol, cur=rotating(1.0, 460.0 / 140.0))  # published pattern, 1 s period, 460 A
     for r in (2.5, 4.0, 6.0):  # radius of the ring of arc feet (mm): the main geometric unknown
         runs[f"foot{r:g}_gauss_3.4drop"] = dict(two, button="3.4drop", cur=lambda t: jnp.full(4, 115.0), el_kw=dict(foot=r * 1e-3), t_melt=60.0)
+    f25 = runs["foot2.5_gauss_3.4drop"]
+    runs["foot2.5_wide_3.4drop"] = dict(f25, sigma_q=5e-3)  # heat-flux width doubled, same power
+    runs["foot2.5_lowpower_3.4drop"] = dict(f25, arc_efficiency=0.75 * 4.7e3 / (460.0 * M.V["arc_voltage"]))  # design prior low end: 0.75 x 4.7 kW
+    for x in (3.0, 9.0):  # enhanced (eddy) viscosity and conductivity, x times molecular
+        runs[f"foot2.5_mix{x:g}_3.4drop"] = dict(f25, k_liq=x * M.V["k_liq"], mu=x * M.V["mu"])
     return runs
 
 
@@ -724,47 +729,61 @@ def mixing_placements(case, n=32, t_run=4.0, t_start=40.0, top=4.0, tag=""):
 ALLOYBOT_CORRECTION = "CORRECTION (2026-12-04): resolving the thermocapillary layer does not lower the hot spot. 3.4 cm3, 4 x 115 A Gaussian spots, h 1e4: 3502 / 3542 / 3547 K at top cells of 165 / 40 / 27 um, while the surface speed rises 0.36 -> 0.65 m/s (surface_layer.md). The conflict between the 3-D hot spots and AlloyBot's Al retention is therefore not a resolution artefact; the 1-D balance that passes the checks assumes four separate 2.5 mm spots on a 2100 K bulk, which the 3-D runs with feet on a 2.5 mm ring do not have."
 
 
-def alloybot_checks(cycles=5, cycle_s=120.0):
-    """Pass/fail of the three AlloyBot observations against the sessile-drop balance (results/pool/alloybot_checks.md).
+def alloybot_checks(t_hot=3550.0, bound_wt=0.7):
+    """AlloyBot facts against the sessile-drop balance (results/pool/alloybot_checks.md).
 
-    (a) Ti-6Al-4V, 6.5 wt.% Al weighed, 6.4 measured by EDX (+-1 at.%, about +-0.6 wt.% Al; preprint Table 2); about 11 g
-        (2.6 cm3, SI as read by the coordinator, not opened here). Melting protocol not stated for this alloy: taken as the
-        Ti80Al20 demonstration, 5 cycles of 2 min at 4 x 115 A (preprint Fig. 6 caption). Pass: Al lost <= 0.1 wt.% (central)
-        or <= 0.7 wt.% (measurement bound).
-    (b) a 25 cm3 Ti-6Al-4V button was made (Fig. 6d): pass if the balance melts it (melt fraction >= 0.95).
-    (c) Ti80Al20 under the vapour lid, same protocol: Al vapour deposited visibly. Pass if more than 1 mg Al leaves
-        (threshold assumed); button volume taken as 3.4 cm3, Ti and Al ideal except the Al activity coefficient.
-    Power = anode fraction x 460 A x 12.0 V (arc-model voltage); peak flux scaled from 9.5e7 W/m2 at 4.70 kW.
+    (a) Ti-6Al-4V (preprint Table 2): 6.5 wt.% Al weighed, 6.4 measured by EDX (+-1 at.%, about +-0.6 wt.% Al), "no
+        significant evaporative losses". Its melt history and mass are NOT published, so this is not a pass/fail case: the
+        table gives the total arc-on time after which the model's Al loss exceeds ``bound_wt`` (0.1 wt.% measured drop plus
+        the 0.6 wt.% EDX uncertainty), for 2.6 and 3.4 cm3, with the four hot spots either at the thermocapillary
+        boundary-layer excess of the 1-D balance or at ``t_hot`` (near boiling, as in the resolved 3-D runs, surface_layer.md).
+    (b) a 25 cm3 Ti-6Al-4V button was made (Fig. 6d): melt fraction of the balance.
+    (c) The published evaporation case is the Ti80Al20 vapour-lid test (Fig. 6 caption: 5 cycles of 2 min at 4 x 115 A;
+        Al deposited visibly on the lid and exhaust channels; vapour "effectively contained"). No mass loss was published:
+        the table gives the model's Al loss in those 600 s for both hot-spot assumptions (3.4 cm3 assumed; Ti and Al ideal
+        except the Al activity coefficient). Weighing the lid deposit would turn this into a quantitative test.
+    Power = anode fraction x 460 A x 12.0 V (arc-model voltage); peak flux scaled from 9.5e7 W/m2 at 4.70 kW; spots of
+    radius sigma_q (2.5 mm).
     """
-    rows, t_arc = [], cycles * cycle_s
+    rows = []
     ti80al20 = {"Al": (M.VAPOUR["Al"][0], M.VAPOUR["Al"][1], M.M_AL, M.V["gamma_Al"] * 0.2), "Ti": (M.VAPOUR["Ti"][0], M.VAPOUR["Ti"][1], 47.867e-3, 0.8)}
     for fa in (0.6, 0.7, 0.8, 0.88):
         P_in = fa * 460.0 * 12.0
         q = 9.5e7 * P_in / 4700.0
         for film in (3e-4, 1e-3, 3e-3):
-            for hs in (1e3, 3e3, 6e3, 1e4):
+            al = lambda T, sp=None: float(M.evaporation(T, film, species=sp)[0]["Al"])
+            for hs in (1e3, 3e3, 1e4):
                 for hl in (1e4, 3e4, 1e5):
-                    a = P.drop_balance(2.6e-6, P_in, hs, film=film, q_peak=q, h_liquid=hl)
-                    b = P.drop_balance(25e-6, P_in, hs, film=film, q_peak=q, h_liquid=hl)
+                    r = dict(anode_fraction=fa, power=P_in, film=film, h_solid=hs, h_liquid=hl)
+                    for vol in (2.6e-6, 3.4e-6):
+                        a = P.drop_balance(vol, P_in, hs, film=film, q_peak=q, h_liquid=hl)
+                        As = min(4 * np.pi * M.V["sigma_q"] ** 2, a["free_area"])
+                        hot = a["al_loss_kg_s"] + (al(t_hot) - al(a["T_peak"])) * As
+                        lim = bound_wt / 100 * vol * 4430.0
+                        r.update({f"T_peak_{vol * 1e6:g}": a["T_peak"], f"melt_{vol * 1e6:g}": a["melt_fraction"],
+                                  f"t_bound_s_{vol * 1e6:g}": lim / max(a["al_loss_kg_s"], 1e-30), f"t_bound_s_hot_{vol * 1e6:g}": lim / max(hot, 1e-30)})
+                    r["melt_25"] = P.drop_balance(25e-6, P_in, hs, film=film, q_peak=q, h_liquid=hl)["melt_fraction"]
                     c = P.drop_balance(3.4e-6, P_in, hs, film=film, q_peak=q, h_liquid=hl, vapour=ti80al20)
-                    loss_wt = a["al_loss_kg_s"] * t_arc / (2.6e-6 * 4430.0) * 100
-                    rows.append(dict(anode_fraction=fa, power=P_in, film=film, h_solid=hs, h_liquid=hl, al_loss_wt_pct=float(loss_wt), T_peak_26=float(a["T_peak"]),
-                                     melt_26=float(a["melt_fraction"]), melt_25=float(b["melt_fraction"]), ti80al20_al_mg=float(c["al_loss_kg_s"] * t_arc * 1e6),
-                                     pass_a_central=bool(loss_wt <= 0.1), pass_a_bound=bool(loss_wt <= 0.7), pass_b=bool(b["melt_fraction"] >= 0.95),
-                                     pass_c=bool(c["al_loss_kg_s"] * t_arc * 1e6 > 1.0)))
+                    As = min(4 * np.pi * M.V["sigma_q"] ** 2, c["free_area"])
+                    r["ti80al20_al_mg"] = c["al_loss_kg_s"] * 600.0 * 1e6
+                    r["ti80al20_al_mg_hot"] = (c["al_loss_kg_s"] + (al(t_hot, ti80al20) - al(c["T_peak"], ti80al20)) * As) * 600.0 * 1e6
+                    rows.append({k: (float(v) if not isinstance(v, bool) else v) for k, v in r.items()})
     (OUT / "alloybot_checks.json").write_text(json.dumps(rows, indent=1))
-    ok = [r for r in rows if r["pass_a_bound"] and r["melt_26"] > 0.95]
-    out = ["# AlloyBot observations as validation cases (alloybot_checks.json)", "", ALLOYBOT_CORRECTION, "", alloybot_checks.__doc__.split("Power")[0].strip(), "",
+    rng = lambda k: f"{min(r[k] for r in rows):.3g}-{max(r[k] for r in rows):.3g}"
+    out = ["# AlloyBot facts against the sessile-drop balance (alloybot_checks.json)", "", ALLOYBOT_CORRECTION, "", alloybot_checks.__doc__.split("Power")[0].strip(), "",
            f"{len(rows)} combinations of anode fraction (0.6-0.88), film (0.3-3 mm), solid and liquid contact conductance.", "",
-           f"- (a) Al loss within the 0.7 wt.% bound and button fully molten: {len(ok)} of {len(rows)}; within 0.1 wt.%: {sum(r['pass_a_central'] and r['melt_26'] > 0.95 for r in rows)}.",
-           f"- (b) 25 cm3 fully molten: {sum(r['pass_b'] for r in rows)} of {len(rows)}; largest melt fraction {max(r['melt_25'] for r in rows):.2f}.",
-           f"- (c) Ti80Al20 loses more than 1 mg Al: {sum(r['pass_c'] for r in rows)} of {len(rows)}.", "",
-           "| anode fraction | film (mm) | h solid | h liquid | Al loss (wt.%) | T peak (K) | 2.6 cm3 melt | 25 cm3 melt | Ti80Al20 Al (mg) |", "|---|---|---|---|---|---|---|---|---|"]
+           f"- (a) arc-on time to exceed {bound_wt} wt.% Al loss, 2.6 cm3: {rng('t_bound_s_2.6')} s with boundary-layer spots, {rng('t_bound_s_hot_2.6')} s with spots at {t_hot:.0f} K;",
+           f"  3.4 cm3: {rng('t_bound_s_3.4')} s and {rng('t_bound_s_hot_3.4')} s.",
+           f"- (b) 25 cm3 melt fraction: {rng('melt_25')}.",
+           f"- (c) Ti80Al20, 5 x 2 min: Al lost {rng('ti80al20_al_mg')} mg with boundary-layer spots, {rng('ti80al20_al_mg_hot')} mg with spots at {t_hot:.0f} K (no published mass).", "",
+           "| anode fraction | film (mm) | h solid | h liquid | T peak 2.6 (K) | t to bound 2.6 cm3 (s) | same, hot spots | t to bound 3.4 cm3 (s) | same, hot spots | 25 cm3 melt | Ti80Al20 Al (mg) | same, hot spots |",
+           "|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for r in rows:
-        if r["film"] == 1e-3 and r["h_liquid"] in (1e4, 1e5):
-            out.append(f"| {r['anode_fraction']} | {r['film'] * 1e3:g} | {r['h_solid']:g} | {r['h_liquid']:g} | {r['al_loss_wt_pct']:.3g} | {r['T_peak_26']:.0f} | {r['melt_26']:.2f} | {r['melt_25']:.2f} | {r['ti80al20_al_mg']:.3g} |")
+        if r["film"] == 1e-3 and r["h_liquid"] == 3e4:
+            out.append(f"| {r['anode_fraction']} | {r['film'] * 1e3:g} | {r['h_solid']:g} | {r['h_liquid']:g} | {r['T_peak_2.6']:.0f} | {r['t_bound_s_2.6']:.3g} | {r['t_bound_s_hot_2.6']:.3g} | "
+                       f"{r['t_bound_s_3.4']:.3g} | {r['t_bound_s_hot_3.4']:.3g} | {r['melt_25']:.2f} | {r['ti80al20_al_mg']:.3g} | {r['ti80al20_al_mg_hot']:.3g} |")
     (OUT / "alloybot_checks.md").write_text("\n".join(out) + "\n")
-    print("\n".join(out[:12]))
+    print("\n".join(out[:16]))
 
 
 def tables():
