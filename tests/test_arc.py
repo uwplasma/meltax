@@ -154,6 +154,15 @@ def test_tip_plane_current_follows_hsu_and_nothing_flows_above_the_plane():
     em = fields(cfg, geo, jnp.full(cfg.shape, 12000.0), jnp.zeros(cfg.shape))  # hot everywhere: only the rule keeps the upper gas dead
     j = np.linalg.norm(np.asarray(em["J"]), axis=0)
     assert j[(Z > 0.0105) & (np.asarray(geo["gasmask"]) > 0)].max() < 1e-3 * j.max()
+    # plane_face=1: the cell-centred J of a layer cell is the mean of the prescribed flux j_max exp(-b r) through its top
+    # face and the computed flux through its bottom face
+    cfg1 = Arc(edges=cfg.edges, cathode="plane", plane_face=1.0)
+    geo1 = setup(cfg1)
+    em1 = fields(cfg1, geo1, jnp.full(cfg.shape, 12000.0), jnp.zeros(cfg.shape))
+    i, k = int(np.argmin(np.abs(geo["x"]))), int(np.argmax(np.where(used.any((0, 1)), np.arange(cfg.shape[2]), -1)))
+    rc = np.hypot(geo["x"][i], geo["y"][i])
+    top, bottom = 1.2e8 * np.exp(-b * rc), float(em1["Jf"][2][i, i, k])
+    assert float(em1["J"][2][i, i, k]) == pytest.approx(0.5 * (top + bottom), rel=0.03)
 
 
 def test_thermionic_surface_splits_the_current_and_balances_its_energy():

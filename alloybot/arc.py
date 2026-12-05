@@ -89,6 +89,7 @@ class Arc:
     anode_profile: tuple = ()  # ((r, T), ...) in m and K: anode temperature against distance from the z axis, instead of t_anode
     t_ambient: float = 1000.0  # K, gas entering through the open faces
     sigma_floor: float = 1.0  # S/m, lower bound of the gas conductivity
+    plane_face: float = 0.0  # 1: the "plane" current enters through the top face of the sink layer (Hsu's DA flux) in the cell-centred J
     work_function: float = 4.5  # V, anode
     gravity: float = 9.81  # m/s^2 along -z
     t_init: float = 12000.0  # K on the axis of the initial hot channel
@@ -280,7 +281,7 @@ def setup(cfg: Arc):
         dist = np.linalg.norm(pts - root - f[..., None] * (tip - root), axis=-1)
         t0 = np.maximum(t0, cfg.t_ambient + (cfg.t_init - cfg.t_ambient) * np.exp(-((dist / cfg.r_init) ** 2)))
     held, above = np.zeros(n, bool), np.zeros(n, bool)  # rod cells at the prescribed temperature; gas that carries no current
-    j_rod = np.zeros(n + (3,))  # current that closes each prescribed cathode sink through its rod, for the magnetic field only
+    j_rod, plane_j = np.zeros(n + (3,)), np.zeros(n + (3,))  # current that closes each prescribed cathode sink through its rod, for the magnetic field only
     for body, tip, axis, current in zip(bodies, np.array(cfg.tips), np.array(cfg.axes), cfg.currents):
         if current == 0.0:
             continue
@@ -305,7 +306,11 @@ def setup(cfg: Arc):
             layer = (s <= 0) & (s > -dz) & (r < rc) & ~solid
             if not layer.any():
                 raise ValueError("no gas cell under the tip plane: refine the grid near the tip")
-            sink += current * layer * np.exp(-b * r) / np.sum(layer * np.exp(-b * r) * vol)
+            here = current * layer * np.exp(-b * r) / np.sum(layer * np.exp(-b * r) * vol)
+            sink += here
+            # The prescribed density is a flux through the plane, the top face of the layer: the face average that gives the
+            # cell-centred current of a layer cell (for J x B and B) includes it, half of sink * dz along the rod.
+            plane_j += (0.5 * cfg.plane_face * here * dz)[..., None] * axis
             above |= s > 0
         else:  # on the faces of the cone: "cone" per area normal to the rod, "surface" per area of the cone
             wet, reach = np.zeros(n), np.zeros(n)  # per gas cell: weighted cathode face area, and that area times half-width
@@ -349,7 +354,7 @@ def setup(cfg: Arc):
     sectors = np.array([near == k for k in range(len(cfg.tips))], float)
     return dict(path=jnp.asarray(path), anode_T=jnp.asarray(anode), axis_cells=jnp.asarray(lines), sink_peak=int(np.argmax(np.abs(sink))), held=jnp.asarray(held, jnp.float64), off_axis=jnp.asarray(off_axis),
         dead=jnp.asarray(above & ~solid, jnp.float64),
-        j_rod=jnp.asarray(np.moveaxis(j_rod, -1, 0)), boundary=_boundary_kernel(cfg, x, y, z),
+        j_rod=jnp.asarray(np.moveaxis(j_rod, -1, 0)), plane_j=jnp.asarray(np.moveaxis(plane_j, -1, 0)), boundary=_boundary_kernel(cfg, x, y, z),
         planes=planes, sectors=jnp.asarray(sectors), area=jnp.asarray(np.outer(w[0], w[1])),
         x=x, y=y, z=z, gasmask=jnp.asarray(~solid, jnp.float64), sink=jnp.asarray(sink),
         b_ext=jnp.asarray(np.moveaxis(b_ext + np.asarray(cfg.b_uniform), -1, 0)),
@@ -462,7 +467,7 @@ def fields(cfg, geo, T, phi0):
     w, sigma = widths(cfg), _sigma(cfg, geo, geo["gas"](T), T)
     op, phi, iterations = _elliptic(geo["op_phi"], geo["fd_phi"], sigma, -_volume(w) * geo["sink"], phi0, cfg, _volume(w), True)
     Jf = tuple(-f for f in _gradient_flux(op, PHI_ENDS, phi))
-    J = jnp.stack([_centre(Jf[ax], ax) for ax in range(3)])
+    J = jnp.stack([_centre(Jf[ax], ax) for ax in range(3)]) + geo["plane_j"]
     joule = 0.0
     for ax in range(3):  # each face dissipates J times the potential jump, shared by its two cells (a boundary face: one cell)
         e = np.ones(T.shape[ax] + 1)
