@@ -10,6 +10,7 @@
 (f) one arc of I against N arcs of I/N: tip pressure ratio 1/N, total thrust ratio 1/N
 """
 import json
+import os
 from pathlib import Path
 
 import numpy as np
@@ -18,12 +19,12 @@ from alloybot.properties import load as load_gas
 from alloybot.theory import column_field, column_radius, jet_thrust
 
 MU0 = 4e-7 * np.pi
-RES = Path("results/arc")
+RES = Path(os.environ.get("ARC_RES", "results/arc"))
 
 
 def rows(stem):
     s = json.loads((RES / f"{stem}.json").read_text())["scalars"]
-    return s, s["electrodes"]
+    return s, s.get("electrodes", [])
 
 
 def main():
@@ -36,7 +37,8 @@ def main():
     for f in sorted(RES.glob("*.json")):
         if f.stem in ("benchmark",) or not f.stem.startswith(("hsu", "haddad", "single", "lowke")):
             continue
-        s, e = rows(f.stem)
+        s = json.loads(f.read_text())["scalars"]
+        e = s.get("electrodes", [])  # absent in runs that stopped on a divergence
         if len(e) != 1:
             continue
         e, cfg = e[0], s["config"]
@@ -59,6 +61,9 @@ def main():
         data = []
         for f in pairs:
             s, e = rows(f.stem)
+            if not e:  # diverged run
+                w(f"| {f.stem} | diverged | | | | | | |")
+                continue
             d = abs(s["config"]["tips"][1][0] - s["config"]["tips"][0][0]) * 1e3
             inward = -np.sign(s["config"]["tips"][0][0]) * e[0]["displacement"][0] * 1e3  # toward the other arc, electrode 0
             force = -np.sign(s["config"]["tips"][0][0]) * e[0]["lorentz_lateral"][0] * 1e3

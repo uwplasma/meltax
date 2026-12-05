@@ -9,12 +9,13 @@ number was read (page images rendered with pdftoppm at 300-400 dpi, curves locat
   Lowke, Morrow and Haidar, J. Phys. D 30, 2033 (1997): Sec. 3 and 4.1 (pp. 2036-2037, printed values, 200 A, 5 mm).
 """
 import json
+import os
 import sys
 from pathlib import Path
 
 import numpy as np
 
-RES = Path("results/arc")
+RES = Path(os.environ.get("ARC_RES", "results/arc"))  # ARC_RES: a tree with the full fields (run on the cluster)
 TABLE_II = {  # d = 10 mm, column (a) of Table II, p. 1297: T_max K, u_max m/s, phi_D V, j_anode A/m2, mdot(10 kK) mg/s, p_cathode Pa, p_anode Pa
     100: (18400, 173, 11.2, 1.96e6, 36.9, 410, 71.9), 200: (21200, 294, 13.3, 3.10e6, 68.8, 842, 394),
     300: (23100, 395, 15.2, 4.71e6, 105, 1290, 869)}  # 300 A mdot: printed one column to the left, on the (a) row
@@ -227,17 +228,17 @@ def anode_measurements(w):
         w(f"| {f.stem} | {I} | {gap:.1f} | {gaussian_sigma(maps):.2f} | {ref_sigma:.2f} | {maps['anode_pressure'][ix, iy]:.0f} | {ref_p:.0f} |")
 
 
-def ladder(w, where=RES / "perlmutter"):
+def ladder(w, where=RES / "perlmutter" if (RES / "perlmutter").is_dir() else RES):
     """Table II against the tip-refined grid series from the json scalars alone (no full fields needed)."""
     keys = (("t_max", 0), ("u_max", 1), ("volts_axis", 2), ("jz_anode_max", 3), (None, 4), ("p_tip", 5), ("p_anode_max", 6))
-    for prefix, current, anode in (("hsu100anode", 100, "measured"), ("hsu200anode", 200, "measured"), ("hsu200", 200, "1000 K"),
-                                   ("hsu300anode", 300, "measured")):
-        stems = {int(f.stem.split("_")[1][:-2]): f.stem for f in sorted(where.glob(f"{prefix}_*um{LOCAL}.json"))}
+    for prefix, current, anode, tag in (("hsu100anode", 100, "measured", ""), ("hsu200anode", 200, "measured", ""), ("hsu200", 200, "1000 K", ""),
+                                        ("hsu300anode", 300, "measured", ""), ("hsu300anode", 300, "measured, time-accurate", "_local_time0")):
+        stems = {int(f.stem.split("_")[1][:-2]): f.stem for f in sorted(where.glob(f"{prefix}_*um{LOCAL}{tag}.json"))}
         if not stems:
             continue
         hs = sorted(stems, reverse=True)
         runs = {h: json.loads((where / f"{stems[h]}.json").read_text()) for h in hs}
-        ok = {h: converged(f"{where.name}/{stems[h]}") for h in hs}
+        ok = {h: converged(str((where / stems[h]).relative_to(RES))) for h in hs}
         w(f"\n## {current} A, 10 mm, anode {anode}: Hsu et al. Table II against the tip-refined series ({where.name}/, json only)\n")
         w("| quantity | Table II | " + " | ".join(f"{h} um" + ("" if ok[h] else " (not converged)") for h in hs) + " | finest / reference | grid convergence |")
         w("|" + "---|" * (len(hs) + 4))
