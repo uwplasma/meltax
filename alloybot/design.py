@@ -63,7 +63,7 @@ PRIOR = {
     "film": (0.3e-3, 3e-3, "log", "argon diffusion film over the melt, m [assumed, order of magnitude; metal.evaporation]"),
     "spot": (0.8, 1.25, "lin", "spot superheat over the boundary-layer closure theory.marangoni_superheat [assumed +-20 %]; the 3-D 1.2-1.7 came from an under-resolved surface"),
     "h_liquid": (1e4, 1e5, "log", "liquid-contact conductance W/m2K (no skull): 1e4-1e5 liquid on a cold metal substrate, Wang & Matthys OSTI 462604 [abstract]"),
-    "nu": (3.0, 30.0, "log", "liquid conductivity multiplier for convection: 4 fitted to the 3-D runs, whose surface layer is under-resolved (weak Marangoni); the well-mixed limit is large [assumed range]"),
+    "nu": (3.0, 30.0, "log", "effective liquid conductivity multiplier: 3 fits the 3-D runs; it also absorbs model discrepancy (no separate discrepancy term) [assumed range]"),
     "chi": (0.3, 0.8, "lin", "share of the non-anode arc power that reaches the electrode cooling water [assumed]"),
 }
 NAMES = tuple(PRIOR)

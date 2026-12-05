@@ -110,27 +110,35 @@ def calibrate():
     D.NU_FILE.write_text(json.dumps(dict(nu=nu, cost=dict(zip(nus.tolist(), cost)), fitted_on="furnace_edge_base_n24")))
     D.NU = D.NOMINAL["nu"] = nu
     D.column.clear_cache()
-    rows, err = [], {}
+    rows, err, err4 = [], {}, {}
     for c in cs:
         for k, r, t in compare(c):
             rel = (r - t) / max(abs(t), 0.05 if "melt" in k else 0.1 if "skull" in k else 1e-12)
             if c[0] != "edge_base_n24":
                 err.setdefault(k, []).append(rel)
+                if "small_button" not in c[0]:
+                    err4.setdefault(k, []).append(rel)
             rows.append([c[0], k, "%.3g" % r, "%.3g" % t, "%+.0f %%" % (100 * rel)])
-    summ = [[k, len(v), "%+.0f %%" % (100 * np.median(v)), "%.0f %%" % (100 * np.sqrt(np.mean(np.square(v)))), "%.0f %%" % (100 * np.max(np.abs(v)))] for k, v in err.items()]
+    rms = lambda v: float(np.sqrt(np.mean(np.square(v))))
+    summ = [[k, len(v), "%+.0f %%" % (100 * np.median(v)), "%.0f %%" % (100 * rms(v)), "%.0f %%" % (100 * np.max(np.abs(v))),
+             "%.0f %%" % (100 * rms(err4[k])), "%.0f %%" % (100 * np.max(np.abs(err4[k])))] for k, v in err.items()]
     txt = ["# Reduced model against the 3-D pool runs", "",
            f"Liquid conductivity multiplier Nu = {nu:g}, the best of {nus.tolist()} on furnace_edge_base_n24 (melt history, skull, hearth power); "
            "every other row is a prediction. Inputs per run: its landed power, peak flux, number of spots, contact conductance, emissivity 0.30 "
            "(the 3-D runs predate the change to 0.39), 1 mm film. Melt-fraction and skull errors are relative to max(value, 0.05) and "
            "max(value, 0.1 mm). Error summary over the runs other than the fitted one:", "",
-           table(["output", "runs", "median error", "rms error", "max |error|"], summ), "",
-           "T surface max and Al loss compare the spot superheat estimate (times 1.45, itself read from the 3-D runs) with 3-D values that are "
+           table(["output", "runs", "median error", "rms error", "max |error|", "rms without the 4 mm button", "max without it"], summ), "",
+           "The 4 mm button (edge_small_button_n24) is the one large outlier: the 3-D run melted it at 4400 K with the evaporation law of that "
+           "time, which had no boiling pin; the reduced model uses the current law, pins the surface at boiling and does not melt it through. "
+           "Both error sets are given; neither is preferred.", "",
+           "T surface max and Al loss compare the boundary-layer spot estimate with 3-D values that are "
            "artefacts of the old evaporation law and under-resolved surface layer; they are listed, not validated.", "",
            table(["run", "output", "reduced", "3-D", "error"], rows)]
     write("validation.md", "\n".join(txt))
     json.dump(dict(nu=nu, note="reduced model against the 3-D pool runs; relative errors (melt and skull against max(value, 0.05) / 0.1 mm)", errors={k: dict(median=float(np.median(v)), rms=float(np.sqrt(np.mean(np.square(v))))) for k, v in err.items()}), open(OUT / "validation.json", "w"), indent=1)
-    (OUT / "model_error.json").write_text(json.dumps({k: dict(rms=float(np.sqrt(np.mean(np.square(v)))), median=float(np.median(v)), max_abs=float(np.max(np.abs(v))), runs=len(v))
-                                                      for k, v in err.items()}, indent=1))
+    (OUT / "model_error.json").write_text(json.dumps({k: dict(rms=rms(v), median=float(np.median(v)), max_abs=float(np.max(np.abs(v))), runs=len(v),
+                                                              rms_without_4mm_button=rms(err4[k]), max_abs_without_4mm_button=float(np.max(np.abs(err4[k]))),
+                                                              runs_without_4mm_button=len(err4[k])) for k, v in err.items()}, indent=1))
 
 
 def model_error():
@@ -161,7 +169,7 @@ FULL = D.FULL  # melt fraction counted as a full melt
 N_CYCLES, AL_SIGMA = 5, 0.6  # Ti-6Al-4V melts per button (assumed: the 5 x 2 min of the Fig. 6c test); EDX +-1 at.% ~ +-0.6 wt.% Al
 
 
-def facts(o34, o25, o26):
+def facts(o34, o25, o26, o26t=None):
     """Soft likelihoods of AlloyBot's published observations (reference/Selvaraj_Kube_2026_AlloyBot_preprint.pdf).
     F1: a 3.4 cm3 button is made (fully melts within a 2-min melt at 4 x 115 A; Fig. 6d).
     F3: Ti-6Al-4V weighed 6.5 wt.% Al, measured 6.4 by EDX (+-1 at.%) after melting (Table 2): the Al lost over N_CYCLES
@@ -173,42 +181,77 @@ def facts(o34, o25, o26):
     s = lambda x: 1 / (1 + np.exp(-x))
     loss = N_CYCLES * o26["d_al_wt"]
     mass = N_CYCLES * o26["mass_mg"] / (1e6 * D.V["rho"] * 2.6e-6)
-    return dict(F1=s((o34["melt_max"] - FULL) / 0.005), F3=np.exp(-0.5 * ((loss - 0.1) / AL_SIGMA) ** 2) * s((0.02 - mass) / 0.003),
+    out = {}
+    if o26t is not None:  # same observation, total arc time unknown (one melt of 20-600 s stands for the whole history)
+        mt = o26t["mass_mg"] / (1e6 * D.V["rho"] * 2.6e-6)
+        out["F3t"] = np.exp(-0.5 * ((o26t["d_al_wt"] - 0.1) / AL_SIGMA) ** 2) * s((0.02 - mt) / 0.003)
+        out["F3t_al_only"] = np.exp(-0.5 * ((o26t["d_al_wt"] - 0.1) / AL_SIGMA) ** 2)
+    return dict(out, F3_al_only=np.exp(-0.5 * ((loss - 0.1) / AL_SIGMA) ** 2),
+                F1=s((o34["melt_max"] - FULL) / 0.005), F3=np.exp(-0.5 * ((loss - 0.1) / AL_SIGMA) ** 2) * s((0.02 - mass) / 0.003),
                 F2a=s((o25["melt_max"] - FULL) / 0.005), F2b=s((FULL - o25["melt_max"]) / 0.005))
+
+
+FACTS = [  # name, what, source, status
+    ("F1", "a 3.4 cm3 button melts through at 4 x 115 A within a 2-min melt", "preprint Fig. 6d (3.4 cm3 button in the basic crucible)",
+     "published observation; 'within 2 min at 4 x 115 A' assumed"),
+    ("F3", "Ti-6Al-4V weighed 6.5 wt.% Al, measured 6.4 by EDX (+-1 at.%, about +-0.6 wt.%)", "preprint Table 2",
+     "composition published; button mass 2.6 cm3 from the SI as read by the coordinator; melt history NOT published: 5 x 2 min at 4 x 115 A is "
+     "the Ti80Al20 vapour-lid test of the Fig. 6 caption, assumed here for Ti-6Al-4V"),
+    ("F3 mass", "the button keeps its mass to within 2 % over its melts", "none", "assumed (inferred from metallic constituents matching to +-1 at.%)"),
+    ("F2a / F2b", "25 cm3 is the practical limit, read as melts / does not melt through in one 2-min pass", "preprint Sec. 2.3, Fig. 6d",
+     "published statement, interpretation assumed; scenarios only, not used"),
+]
 
 
 def ensemble():
     u, P = sample()
     t0 = time.time()
     O = {v: run(P, volume=x) for v, x in VOLS.items()}
+    ut = qmc.Sobol(1, seed=7).random(len(u))[:, 0]  # total arc time of the Table 2 button, unknown: 20-600 s
+    t_arc = 20.0 + 580.0 * ut
+    f = jax.jit(jax.vmap(lambda p, t: D.predict(p, currents=(115.0,) * 4, t_on=t, volume=2.6e-6, t_end=610.0)))
+    ot = [f({k: v[i:i + 256] for k, v in P.items()}, jnp.asarray(t_arc[i:i + 256])) for i in range(0, len(u), 256)]
+    O26t = {k: np.concatenate([np.asarray(o[k]) for o in ot]) for k in ("d_al_wt", "mass_mg", "T_spot")}
     print("ensemble %.0f s" % (time.time() - t0))
-    L = facts(O["3.4"], O["25"], O["2.6"])
-    np.savez_compressed(OUT / "ensemble.npz", u=u, **{f"{v}_{k}": x for v, o in O.items() for k, x in o.items()}, **{f"w_{k}": x for k, x in L.items()})
-    w = L["F1"] * L["F3"]
-    post = {k: dict(zip(("p05", "p16", "p50", "p84", "p95"), map(float, wq(np.asarray(P[k]), w, [0.05, 0.16, 0.5, 0.84, 0.95])))) for k in D.NAMES}
-    json.dump(dict(ensemble="F1 + F3 (used below)", effective_samples=float(w.sum() ** 2 / (w**2).sum()), params=post,
+    L = facts(O["3.4"], O["25"], O["2.6"], O26t)
+    np.savez_compressed(OUT / "ensemble.npz", u=u, t_arc=t_arc, **{f"{v}_{k}": x for v, o in O.items() for k, x in o.items()}, **{f"w_{k}": x for k, x in L.items()})
+    q5 = lambda k, w: dict(zip(("p05", "p16", "p50", "p84", "p95"), map(float, wq(np.asarray(P[k]), w, [0.05, 0.16, 0.5, 0.84, 0.95]))))
+    ess = lambda w: float(w.sum() ** 2 / (w**2).sum())
+    removed = lambda w: int((w < 0.05).sum())
+    sets = {"F1 + F3 (used below)": L["F1"] * L["F3"], "F1 only (no assumed-history Al fact)": L["F1"],
+            "F1 + F3 with arc time unknown (20-600 s)": L["F1"] * L["F3t"], "F1 + F3 Al only (no mass fact)": L["F1"] * L["F3_al_only"]}
+    facts_block = [dict(name=n, what=wh, source=src, status=st,
+                        members_removed_of=len(u), members_removed=removed({"F1": L["F1"], "F3": L["F3_al_only"], "F3 mass": L["F3"] / np.maximum(L["F3_al_only"], 1e-300)}[n]) if n != "F2a / F2b" else None)
+                   for n, wh, src, st in FACTS]
+    json.dump(dict(ensemble="F1 + F3 (used below)", effective_samples=ess(sets["F1 + F3 (used below)"]), params={k: q5(k, sets["F1 + F3 (used below)"]) for k in D.NAMES},
+                   variants={lab: dict(effective_samples=ess(w), params={k: q5(k, w) for k in ("h", "h_liquid", "nu", "qa", "film")}) for lab, w in sets.items()},
+                   facts=facts_block,
+                   nu_note="the effective Nusselt number absorbs model discrepancy: the 3-D runs fit 3, the observations push it to a median near 18, and no "
+                           "separate discrepancy term is modelled",
                    units=dict(h="W/m2K, solid contact", h_liquid="W/m2K, liquid contact", film="m", pressure="Pa", gap="m", r_tip="m", tilt="deg"),
-                   observations="F1 3.4 cm3 melts; F3 Al 6.5 -> 6.4 wt.% (EDX +-0.6 wt.%) and mass kept to 2 % over 5 x 2 min of a 2.6 cm3 button",
                    source="scripts/design_study.py ensemble"), open(OUT / "posterior.json", "w"), indent=1)
     rows = []
-    for lab, w in (("prior", np.ones(len(u))), ("F1 (3.4 cm3 melts)", L["F1"]), ("F3 (Al 6.5 -> 6.4 wt.%)", L["F3"]), ("F1 + F3 (used below)", L["F1"] * L["F3"]),
-                   ("F1 + F3 + F2a (25 cm3 melts in one pass)", L["F1"] * L["F3"] * L["F2a"]), ("F1 + F3 + F2b (25 cm3 does not)", L["F1"] * L["F3"] * L["F2b"])):
-        ess = w.sum() ** 2 / (w**2).sum()
+    for lab, w in [("prior", np.ones(len(u))), ("F1 (3.4 cm3 melts)", L["F1"]), ("F3 (Al 6.5 -> 6.4 wt.%, assumed 5 x 2 min, mass kept)", L["F3"])] + list(sets.items()) + [
+            ("F1 + F3 + F2a (25 cm3 melts in one pass)", L["F1"] * L["F3"] * L["F2a"]), ("F1 + F3 + F2b (25 cm3 does not)", L["F1"] * L["F3"] * L["F2b"])]:
         q = lambda k, f=1.0: " / ".join("%.2g" % (f * x) for x in wq(np.asarray(P[k]), w, [0.05, 0.5, 0.95]))
-        rows.append([lab, "%.0f" % ess, q("h"), q("qa"), q("eta"), q("film", 1e3), "%.2g" % wq(N_CYCLES * O["2.6"]["d_al_wt"], w, 0.5), q("h_liquid"), q("nu"),
+        rows.append([lab, "%.0f" % ess(w), q("h"), q("qa"), q("eta"), q("film", 1e3), "%.2g" % wq(N_CYCLES * O["2.6"]["d_al_wt"], w, 0.5), q("h_liquid"), q("nu"),
                      " / ".join("%.0f" % x for x in wq(O["2.6"]["T_spot"], w, [0.05, 0.5, 0.95]))])
-    write("ensemble.md", "\n".join(["# What AlloyBot's published observations imply", "",
-                                    f"{N_ENS} Sobol points of the prior (alloybot/design.py PRIOR); each member run for 3.4, 10 and 25 cm3 at 4 x 115 A for 120 s, "
-                                    "and weighted by soft likelihoods of the published observations (scripts/design_study.py facts). Cells: 5 / 50 / 95 % of the "
-                                    "weighted ensemble. qa multiplies the arc-model anode heat; eta is the anode share of the electrical power (it only enters "
-                                    "the voltage and electrode-water predictions, so the facts cannot move it).", "",
+    frows = [[d["name"], d["what"], d["source"], d["status"], "-" if d["members_removed"] is None else f"{d['members_removed']} of {len(u)}"] for d in facts_block]
+    write("ensemble.md", "\n".join(["# What AlloyBot's observations imply, and which of them are published", "",
+                                    table(["fact", "what", "source", "status", "members it removes (weight < 0.05)"], frows), "",
+                                    "History: F3 was used for Al only in the first round; the mass condition was added in the second. F2a (25 cm3 melts in one "
+                                    "pass) leaves fewer than 10 of 2048 members and is reported as a scenario, not used.", "",
+                                    f"{N_ENS} Sobol points of the prior (alloybot/design.py PRIOR); each member run for 2.6, 3.4, 10 and 25 cm3 at 4 x 115 A for "
+                                    "120 s, and for 2.6 cm3 also with a total arc time drawn from 20-600 s (the unknown history of the Table 2 button). Cells: "
+                                    "5 / 50 / 95 % of the weighted ensemble. qa multiplies the arc-model anode heat; eta (anode share of the electrical power) only "
+                                    "enters the voltage and electrode-water predictions.", "",
                                     table(["observations used", "effective samples", "h solid contact (W/m2K)", "qa", "eta", "film (mm)", f"Al lost over {N_CYCLES} melts, median (wt.%)",
                                            "h liquid contact (W/m2K)", "Nu", "spot T at arc-off, 2.6 cm3 (K)"], rows), "",
-                                    "AlloyBot's Al retention bounds the spot temperature at about 2460-2900 K (coordinator, from the same EDX number); compare the last "
-                                    "column. h is the solid-contact (skull) value, h_liquid the liquid-contact value used once the bottom is molten.", "",
-                                    "The Al observation is weak: EDX has +-1 at.% uncertainty, about +-0.6 wt.% of Al, so it removes only members that lose more "
-                                    "than about 1 wt.% in five melts. The button size and the number of melts of the Table 2 alloy are not published (assumed 3.4 cm3, "
-                                    "5 x 2 min). The film thickness and pressure are not constrained by these facts."]))
+                                    "The effective Nusselt number absorbs model discrepancy: the 3-D runs fit Nu = 3, the Al and mass conditions push it to a median "
+                                    "near 18, and no separate discrepancy term is modelled. Read a high Nu as 'the reduced model runs too hot for these facts', not as "
+                                    "a measured stirring rate. Without the assumed-history Al fact (row 'F1 only') Nu is not constrained.", "",
+                                    "AlloyBot's Al retention bounds the spot temperature at about 2460-2900 K (coordinator, from the same EDX number and the same assumed "
+                                    "history). EDX has +-1 at.% uncertainty, about +-0.6 wt.% of Al."]))
 
 
 def load_ensemble():
