@@ -279,7 +279,7 @@ stop near 0.95); ranges show the plain numbers. Exports keep the full values.
 
 **Large buttons.** The current per electrode for a full melt of 25 cm3 (`design.current_for_full_melt`, `design_study.py
 sizes`) falls with arc time up to 20-30 s and is then constant, because the reduced model reaches its steady melt fraction
-within tens of seconds; the 3-D run of 25 cm3 is at 0.33 after 120 s and still rising (the reduced model: 0.62). The page
+within tens of seconds; the 3-D run of 25 cm3 is at 0.33 after 120 s with Gaussian spots of 4.0 kW and at 0.86 with the anode maps of the arc model, so it depends on the heat input (the reduced model: 0.62). The page
 states this beside the 25 cm3 figure.
 
 **Gas thrust.** `theory.split_thrust_ratio`: separate channels give cos(tilt) sum I_k^2 / I^2 of one arc carrying the
