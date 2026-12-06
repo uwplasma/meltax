@@ -29,7 +29,7 @@ after the arcs are switched off. Inputs and commands for each segment are in [do
 
 <https://rogeriojorge.github.io/alloybot-arc-confinement/> runs the reduced model in the browser, with no login. A
 visitor sets the four currents, the geometry, the button and the hearth inputs and reads the predictions with their
-ranges; `P` or the Present button starts a guided tour, and Share copies a link that restores the inputs. The page is
+ranges. `P` or the Present button starts a guided tour, and Share copies a link that restores the inputs. The page is
 rebuilt from this repository on every push to `main`. To run it locally, with coarse 3-D runs of your own inputs,
 start `python -m alloybot.web` and open <http://localhost:8765>. Details are in [docs/web.md](docs/web.md).
 
@@ -41,9 +41,9 @@ tip circle are estimated from its photographs and the other dimensions are assum
 
 | Quantity | Value | Basis | Source |
 |---|---|---|---|
-| Electrodes | 4 tungsten rods, evenly spaced, pointing diagonally down; one TIG supply each | published | Selvaraj et al. |
+| Electrodes | 4 tungsten rods, evenly spaced, pointing diagonally down, one TIG supply each | published | Selvaraj et al. |
 | Current | up to 115 A per electrode, 4 x 115 A in the vapour-lid test | published | Selvaraj et al. |
-| Ti80Al20 vapour-lid test | 5 melts of 2 min at 4 x 115 A; aluminium deposited visibly on the lid and in the exhaust channels | published | Selvaraj et al. Fig. 6 caption |
+| Ti80Al20 vapour-lid test | 5 melts of 2 min at 4 x 115 A, aluminium deposited visibly on the lid and in the exhaust channels | published | Selvaraj et al. Fig. 6 caption |
 | Ti-6Al-4V button (Table 2) | 6.5 wt.% Al weighed, 6.4 measured (EDX, +-1 at.%), reported with "no significant evaporative losses" of Al | published | Selvaraj et al. Table 2 |
 | Melt history and mass of that Ti-6Al-4V button | 5 melts of 2 min at 4 x 115 A, about 11 g | assumed (not published) | [HANDOFF](results/pool/HANDOFF.md) |
 | Unequal-current demonstration | labels 50/20/30/40 A clockwise from top left (Fig. 5(i)), and the caption describes a 20 A base with a 50 A peak | published, internally inconsistent | Selvaraj et al. Fig. 5(i) |
@@ -63,7 +63,7 @@ tip circle are estimated from its photographs and the other dimensions are assum
 ## How the model is built
 
 The arc model supplies the heat, current and pressure that reach the button, and the pool model turns them into
-melting, flow and evaporation; the closed forms check both, and the reduced model replaces the pool model where
+melting, flow and evaporation. The closed forms check both, and the reduced model replaces the pool model where
 thousands of evaluations are needed.
 
 ```mermaid
@@ -112,16 +112,16 @@ The single arc gets temperatures and mass flow right and the jet momentum about 
 do not reach a steady state in the simulations. Three electrodes run at 22.1-22.6 V with an rms swing of 8.2-8.6 V and the fourth at
 10.5 +- 1.3 V, and the dominant period, 1.68 ms on the 0.2 mm grid, ranges from 1.5 to 2.2 ms in the shorter records from 0.4
 to 0.1 mm ([furnace.md](results/arc/furnace.md)). The period over a 45 ms record at 0.2 mm is
-1.67 +- 0.04 ms on three electrodes (about 27 cycles) and the fourth has no regular cycle; the run reached Mach 1.3 at the open
+1.67 +- 0.04 ms on three electrodes (about 27 cycles) and the fourth has no regular cycle. The run reached Mach 1.3 at the open
 top face after 52.9 ms. At 0.14 mm the period is 1.64 +- 0.03 ms on three electrodes in a 30 ms record, and the voltage mean over
 the four electrodes is 20.2 V on both grids. At 4 x 80 A the period is 2.34 ms (22 cycles) and at 4 x 150 A about 1.19 ms
-(19 ms record), so period times current is constant within 7 %; with the minmod advection limiter the period at 0.2 mm is 1.73 ms
+(19 ms record), so period times current is constant within 7 %. With the minmod advection limiter the period at 0.2 mm is 1.73 ms
 ([arc README](results/arc/README.md)). The period at 0.1 mm has not been determined. Where the channels are separate, four arcs at 35 deg deliver at most 0.20 of the vertical gas thrust
 of one arc of the same total current. The time-averaged downward momentum flux of the four arcs over that of one 460 A arc
 is 0.24 / 0.42 / 1.27 at 25 / 50 / 75 % of the tip height on the 0.2 mm grid and 0.03 / 0.09 / 0.28 on the 0.14 mm grid.
 The ratios change several-fold with the grid, so the simulations do not decide whether the bound holds. Counting the tip-plane
 current through the top face of the first cell (`Arc.plane_face`, not the default) raises the tip pressure from 487 to
-556 Pa and the jet speed from 167 to 178 m/s at 200 A; the deficit against Hsu remains 36-45 % and is not explained. A
+556 Pa and the jet speed from 167 to 178 m/s at 200 A. The deficit against Hsu remains 36-45 % and is not explained. A
 Bennett-pinch test reproduces the analytic pressure within 2 %. The anode heat-flux width is set by the spread of the
 current at the anode (arc README).
 
@@ -134,7 +134,7 @@ current at the anode (arc README).
 | Anode heat per ampere, fit to five runs | q(I) = 12.75 V (I/115 A)^0.26 (gap/5 mm)^0.08, 9 % rms ([arc_fit.md](results/design/arc_fit.md)) |
 
 With the assumed geometry the rod axes meet the melt on a 2.5 mm ring, so the four heat spots merge into one. Stepped
-20/50/40/30 A currents give a nearly steady flow and 1.34 kW; at an 8 mm gap only 37 % of the current enters the
+20/50/40/30 A currents give a nearly steady flow and 1.34 kW. At an 8 mm gap only 37 % of the current enters the
 button ([furnace.md](results/arc/furnace.md)). These maps inherit the narrow heat flux of the arc model.
 
 ### 3. The melt
@@ -154,7 +154,7 @@ the hot spot is 3420 K and the loss 0.095 wt.% per 2-min melt. Resolved flow fro
 with a resolved turbulent diffusivity of 0.7-1.0 % of molecular), and the WALE closure changes the hot spot by 4 K or less (3578 K at 32 cells, 3524 K at 48 cells, and weld depths
 1.10 / 1.92 mm without sulphur, equal to molecular) ([turbulence.md](results/pool/turbulence.md)). A tantalum cube at the bottom is 90 %
 dissolved after 16 s against an 18.5 s mass-transfer estimate. The arc pressure alone depresses the free surface by 10 % of
-the pool depth; recoil near boiling depresses it by more than the depth, so the flat-surface model fails wherever the surface
+the pool depth. Recoil near boiling depresses it by more than the depth, so the flat-surface model fails wherever the surface
 nears boiling ([depression.json](results/pool/depression.json)). One flip homogenises a 3.4 cm^3 Ti-Nb button (composition sd 0.053 to
 0.001), 10 cm^3 needs four 60 s melts ([remelt.md](results/pool/remelt.md)), and a 25 cm^3 button is 0.33 molten after
 120 s with the hearth taking 3.0 of 4.0 kW ([two_state.md](results/pool/two_state.md)).
