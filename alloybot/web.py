@@ -436,7 +436,7 @@ def cases():
 
 def case_payload(name):
     stem = cases()[name]
-    a, j = np.load(stem.with_suffix(".npz")), json.loads(stem.with_suffix(".json").read_text())
+    a, j = np.load(f"{stem}.npz"), json.loads(Path(f"{stem}.json").read_text())
     src = f"precomputed: results/{name}.npz" + (" (superseded: see results/arc/superseded/README.md)" if "superseded" in name else "")
     if name.startswith("pool/"):
         x, z = a["x"], a["z"]

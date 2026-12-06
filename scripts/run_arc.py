@@ -95,7 +95,8 @@ if __name__ == "__main__":
     case, um = sys.argv[1], int(sys.argv[2]) if len(sys.argv) > 2 else 200
     steps = int(sys.argv[3]) if len(sys.argv) > 3 else 3000
     extra = {k: v if k in ("start", "cathode", "gas", "anode_field") else float(v) for k, v in (a.split("=") for a in sys.argv[4:])}
-    extra.update({k: int(extra[k]) for k in ("local_time", "upwind", "em_every") if k in extra})
+    extra.update({k: int(extra[k]) for k in ("upwind", "em_every") if k in extra})
+    extra.update({k: bool(int(extra[k])) for k in ("local_time", "plane_face") if k in extra})
     start = extra.pop("start", None)  # full-field file of an earlier run to start from
     tag = "".join(f"_{v.replace('argon_lte_1atm_', '')}" if k in ("cathode", "gas") else f"_{k}{Path(v).stem}" if isinstance(v, str)
                   else f"_{k}{v:g}" for k, v in extra.items())

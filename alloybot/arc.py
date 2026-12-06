@@ -441,12 +441,14 @@ def _sigma(cfg, geo, pr, T):
     rod = 1.0 / (5.3e-8 + 3.0e-10 * (T - 300.0)) if cfg.cathode == "thermionic" else cfg.sigma_floor
     sig = pr["sigma"]
     if cfg.anode_diffusion > 0.0:  # non-LTE electron diffusion across the cold anode boundary layer (Sansonnens et al. 2000)
-        m = min(len(geo["z"]), int(np.searchsorted(geo["z"], 4.0 * cfg.anode_diffusion) + 1))
-        z = jnp.asarray(geo["z"][:m])
+        ez = np.asarray(cfg.edges[2])
+        zc = 0.5 * (ez[:-1] + ez[1:])
+        m = min(len(zc), int(np.searchsorted(zc, 4.0 * cfg.anode_diffusion) + 1))
+        z = jnp.asarray(zc[:m])
         dz = z[None, :] - z[:, None]
         amb = jnp.max(sig[:, :, None, :m] * jnp.where(dz >= 0.0, jnp.exp(-dz / cfg.anode_diffusion), 0.0)[None, None], axis=-1)
-        kx = jnp.exp(-0.5 * ((jnp.asarray(geo["x"])[:, None] - jnp.asarray(geo["x"])[None, :]) / cfg.anode_diffusion) ** 2)
-        ky = jnp.exp(-0.5 * ((jnp.asarray(geo["y"])[:, None] - jnp.asarray(geo["y"])[None, :]) / cfg.anode_diffusion) ** 2)
+        kx = jnp.exp(-0.5 * ((geo["x"][:, None] - geo["x"][None, :]) / cfg.anode_diffusion) ** 2)
+        ky = jnp.exp(-0.5 * ((geo["y"][:, None] - geo["y"][None, :]) / cfg.anode_diffusion) ** 2)
         amb = jnp.einsum("ij,kl,jlm->ikm", kx / kx.sum(1, keepdims=True), ky / ky.sum(1, keepdims=True), amb)
         sig = sig.at[:, :, :m].set(jnp.maximum(sig[:, :, :m], amb))
     gas = jnp.where(geo["dead"] > 0, cfg.sigma_floor, jnp.maximum(sig, cfg.sigma_floor))  # no current above the tip plane

@@ -106,6 +106,9 @@ def test_cone_apex_has_no_open_axis_pinhole_and_unsteady_step_conserves_mass():
     assert float(em_amb["volts"]) < 0.5 * float(em0["volts"])
     assert float(jnp.max(jnp.abs(em_amb["Jf"][2][:, :, 0]))) < float(jnp.max(jnp.abs(em_narrow["Jf"][2][:, :, 0])))
     assert float(jnp.abs(em_amb["Jf"][2][0, 0, 0])) < 0.35 * float(jnp.abs(em0["Jf"][2][0, 0, 0]))
+    from alloybot.arc import advance
+    s_jit, _ = advance(cfg_amb, geo_amb, initial(geo_amb), 1)
+    assert np.all(np.isfinite(np.asarray(s_jit.T)))
 
 
 def test_projection_balances_a_bennett_pinch_in_a_hot_column():
