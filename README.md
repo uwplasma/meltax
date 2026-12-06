@@ -116,9 +116,11 @@ to 0.1 mm ([furnace.md](results/arc/furnace.md)). The period over a 45 ms record
 top face after 52.9 ms. At 0.14 mm the period is 1.64 +- 0.03 ms on three electrodes in a 30 ms record, and the voltage mean over
 the four electrodes is 20.2 V on both grids. At 4 x 80 A the period is 2.34 ms (22 cycles) and at 4 x 150 A about 1.19 ms
 (19 ms record), so period times current is constant within 7 %. With the minmod advection limiter the period at 0.2 mm is 1.73 ms
-([arc README](results/arc/README.md)). The period at 0.1 mm has not been determined. Where the channels are separate, four arcs at 35 deg deliver at most 0.20 of the vertical gas thrust
+([arc README](results/arc/README.md)). At 0.1 mm a 44 ms record gives 1.63 ms on three electrodes, so the period is
+1.67 / 1.64 / 1.63 ms on the 0.2 / 0.14 / 0.1 mm grids and changes by less than 3 % with refinement. Where the channels are separate, four arcs at 35 deg deliver at most 0.20 of the vertical gas thrust
 of one arc of the same total current. The time-averaged downward momentum flux of the four arcs over that of one 460 A arc
-is 0.24 / 0.42 / 1.27 at 25 / 50 / 75 % of the tip height on the 0.2 mm grid and 0.03 / 0.09 / 0.28 on the 0.14 mm grid.
+is 0.24 / 0.42 / 1.27 at 25 / 50 / 75 % of the tip height on the 0.2 mm grid, 0.03 / 0.09 / 0.28 on the 0.14 mm grid and
+0.13 / 0.29 / 0.94 on the 0.1 mm grid.
 The ratios change several-fold with the grid, so the simulations do not decide whether the bound holds. Counting the tip-plane
 current through the top face of the first cell (`Arc.plane_face`, not the default) raises the tip pressure from 487 to
 556 Pa and the jet speed from 167 to 178 m/s at 200 A. The deficit against Hsu remains 36-45 % and is not explained. A
@@ -152,12 +154,20 @@ sits near the 3585 K boiling point (3581 K). Moving the feet to 4 and 6 mm rings
 ([foot_ring.md](results/pool/foot_ring.md)), as does doubling the heat-spot width (0.032 wt.%). At 0.75 of the arc power
 the hot spot is 3420 K and the loss 0.095 wt.% per 2-min melt. Resolved flow from 32 to 96 cells is close to steady (hot spot 3579 / 3528 / 3504 / 3490 K at 32 / 48 / 64 / 96 cells, 6-18 K rms,
 with a resolved turbulent diffusivity of 0.7-1.0 % of molecular), and the WALE closure changes the hot spot by 4 K or less (3578 K at 32 cells, 3524 K at 48 cells, and weld depths
-1.10 / 1.92 mm without sulphur, equal to molecular) ([turbulence.md](results/pool/turbulence.md)). A tantalum cube at the bottom is 90 %
-dissolved after 16 s against an 18.5 s mass-transfer estimate. The arc pressure alone depresses the free surface by 10 % of
+1.10 / 1.92 mm without sulphur, equal to molecular) ([turbulence.md](results/pool/turbulence.md)). A 2 mm tantalum cube at the bottom is 90 %
+dissolved after 16 s against an 18.5 s mass-transfer estimate. A niobium cube at the bottom takes 14 s against 7.9 s and a tantalum
+cube at the top 5 s against 18.6 s, so the estimate is a guide to the order of magnitude. The arc pressure alone depresses the free surface by 10 % of
 the pool depth. Recoil near boiling depresses it by more than the depth, so the flat-surface model fails wherever the surface
 nears boiling ([depression.json](results/pool/depression.json)). One flip homogenises a 3.4 cm^3 Ti-Nb button (composition sd 0.053 to
-0.001), 10 cm^3 needs four 60 s melts ([remelt.md](results/pool/remelt.md)), and a 25 cm^3 button is 0.33 molten after
+0.001 at 32 cells, 0.048 to 0.003 at 48 cells), 10 cm^3 needs four 60 s melts ([remelt.md](results/pool/remelt.md)). With the two-state
+contact a 10 cm^3 button is 0.91 molten after 30 s and loses 0.032 wt.% Al in a 2-min melt, and a 25 cm^3 button is 0.33 molten after
 120 s with the hearth taking 3.0 of 4.0 kW ([two_state.md](results/pool/two_state.md)).
+
+These runs use four Gaussian heat spots of 4.0 kW in total (0.67 x 13 V x 460 A). The arc model's own time-mean anode maps land
+5.3 kW on a 3.4 cm^3 button and 6.5 kW on a 25 cm^3 button. With them the 25 cm^3 button is 0.86 molten after 120 s, and the 3.4 cm^3
+button is within 10 % of the boiling point over 28-31 % of its top and loses 4-5 wt.% Al in 30 s, about fifty times the measured drop. The arc model's
+anode heat is therefore too concentrated to drive the melt directly, as its narrow heat-flux width already suggests
+([pool README](results/pool/README.md), Round 7).
 
 ### 4. Calibration and design
 
@@ -168,7 +178,7 @@ temperature and the Al loss over button size and current (figure, [results/desig
 The observations constrain only the solid contact conductance (350 / 1400 / 6500 W/(m^2 K) at 5 / 50 / 95 %) and infer
 Nu = 4.8 / 14 / 28. A 3.4 cm^3 button at 4 x 115 A melts through in 7.5 s (5.4-10.2 s, 16-84 %), and the largest button
 that melts through in 120 s is 9.3 cm^3 (5.6-14.2 cm^3, 16-84 %). A 25 cm^3 button does not melt through in 2 min at
-4 x 115 A (3-D: melt fraction 0.33 at 120 s) ([predictions.md](results/design/predictions.md),
+4 x 115 A (3-D: melt fraction 0.33 at 120 s with the Gaussian spots, 0.86 with the arc model's anode maps) ([predictions.md](results/design/predictions.md),
 [optimise.md](results/design/optimise.md)). Against 30 3-D runs it has an rms error of 26 % in final melt fraction.
 With the two-state contact its 1-D column underestimates the hearth power by 80-90 % and melts 0.63 of a 25 cm^3
 button where the 3-D run melts 0.33 ([model_error.json](results/design/model_error.json),
@@ -181,12 +191,12 @@ button where the 3-D run melts 0.33 ([model_error.json](results/design/model_err
   pressure 60-70 % lower than measured, and the axis is 3-4 kK too cold near the tip. Anode maps and gas thrust are
   therefore the least reliable outputs.
 - The 3-D simulations do not decide whether the gas-thrust bound (1/N) cos(tilt) = 0.20 holds (time-averaged ratios
-  0.24 / 0.42 / 1.27 at 0.2 mm, 0.03 / 0.09 / 0.28 at 0.14 mm). The closed-form estimate of how far neighbouring arcs
+  0.24 / 0.42 / 1.27 at 0.2 mm, 0.03 / 0.09 / 0.28 at 0.14 mm, 0.13 / 0.29 / 0.94 at 0.1 mm). The closed-form estimate of how far neighbouring arcs
   bend fails for simulated pairs ([scaling.md](results/arc/scaling.md)). The property table has no Ar2+ and is invalid
   above about 22 kK (Ar2+ is 7 % of Ar+ there), and the peak temperature of the four-arc run exceeds 20 kK in 28 % of its
   samples.
-- The four-arc flow does not reach a steady state in the simulations. Its dominant period is 1.67 ms at 0.2 mm and
-  1.64 ms at 0.14 mm and has not been determined at 0.1 mm, and it is 2.34 / 1.67 / about 1.19 ms at 80 / 115 / 150 A.
+- The four-arc flow does not reach a steady state in the simulations. Its dominant period is 1.67 / 1.64 / 1.63 ms at
+  0.2 / 0.14 / 0.1 mm, converged with the grid to about 3 %, and it is 2.34 / 1.67 / about 1.19 ms at 80 / 115 / 150 A.
   The cycle disappears with first-order upwinding. The downward momentum flux ratios of these records differ by up to a
   factor of 8 between grids and currents.
 - In the spot-weld benchmark on 304 steel, the melt model matches the measured weld depths only with the effective
@@ -197,13 +207,15 @@ button where the 3-D run melts 0.33 ([model_error.json](results/design/model_err
   the authors' fitted value.
 - The hot spot is as sensitive to the anode heat-flux width as to transport. Doubling the Gaussian width at molecular
   transport gives 2895 K, 13 % of the top above 2650 K and 0.032 wt.% Al per 2-min melt instead of 0.21
-  ([foot_ring.md](results/pool/foot_ring.md)), and the arc model's width is 10-55 % narrower than measured.
+  ([foot_ring.md](results/pool/foot_ring.md)), and the arc model's width is 10-55 % narrower than measured. Driven by the
+  arc model's own anode maps, the 3.4 cm^3 melt is near boiling over 28-31 % of its top and loses about fifty times the measured Al,
+  so the melt runs use the Gaussian source, whose power and width are assumed. The melt fraction of a 25 cm^3 button after one
+  2-min melt is 0.33 with that source and 0.86 with the arc maps.
 - The assumed inputs are the electrode tilt, tip circle (from photographs), tip height (assumed), 1 atm, rod size and
   cathode current density, and the melt history and mass of the Ti-6Al-4V button. Whether the computed Al loss
   conflicts with the device depends on that history.
 - The model omits metal vapour in the arc, the return current through the hearth, electrode layers outside LTE, surface
-  deformation, and back-coupling of the melt to the arc. A 10 cm^3 two-state button and dense pieces other than one
-  tantalum cube were not simulated.
+  deformation, and back-coupling of the melt to the arc. Resolved melt flow was simulated up to 96 cells.
 - The reduced model's Nusselt number absorbs model discrepancy and is not independently measured. Its spot
   temperature and Al loss assume four separate spots and are lower bounds for the assumed geometry.
 
