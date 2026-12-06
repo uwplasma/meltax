@@ -32,6 +32,8 @@ from functools import lru_cache
 from typing import NamedTuple
 
 import jax
+
+jax.config.update("jax_enable_x64", True)
 import jax.numpy as jnp
 import numpy as np
 from solvax import fast_diagonal, flux_form_operator, pcg
@@ -90,6 +92,7 @@ class Arc:
     t_ambient: float = 1000.0  # K, gas entering through the open faces
     sigma_floor: float = 1.0  # S/m, lower bound of the gas conductivity
     plane_face: float = 0.0  # 1: the "plane" current enters through the top face of the sink layer (Hsu's DA flux) in the cell-centred J
+    anode_diffusion: float = 0.0  # m, ambipolar electron diffusion length across the cold anode layer (Sansonnens et al. 2000; 0: pure LTE)
     work_function: float = 4.5  # V, anode
     gravity: float = 9.81  # m/s^2 along -z
     t_init: float = 12000.0  # K on the axis of the initial hot channel
@@ -185,9 +188,10 @@ def _upwind(q, flux, w, ax, lo=None, hi=None, order=2):
         if order == 3:
             return jnp.where(a * b > 0, jnp.sign(a) * jnp.minimum(jnp.abs(a), jnp.abs(b)), 0.0)
         return jnp.where(a * b > 0, 2 * a * b / jnp.where(a * b > 0, a + b, 1.0), 0.0) * (order > 1)
-    left = _cut(qp, ax, 1, n + 2) + 0.5 * _cut(wp, ax, 1, n + 2) * slope(gm, g0)
-    right = _cut(qp, ax, 2, n + 3) - 0.5 * _cut(wp, ax, 2, n + 3) * slope(gp, g0)
-    return jnp.where(flux > 0, left, right)
+    ql, qr = _cut(qp, ax, 1, n + 2), _cut(qp, ax, 2, n + 3)
+    left = ql + 0.5 * _cut(wp, ax, 1, n + 2) * slope(gm, g0)
+    right = qr - 0.5 * _cut(wp, ax, 2, n + 3) * slope(gp, g0)
+    return jnp.clip(jnp.where(flux > 0, left, right), jnp.minimum(ql, qr), jnp.maximum(ql, qr))
 
 
 def _advection(q, F, w, ghost=None, order=2):
@@ -262,12 +266,15 @@ def setup(cfg: Arc):
     off_axis = np.full(n, np.inf)  # distance from the nearest rod axis
     path = np.zeros(n)  # per sink cell: mean half-width between its centre and the cathode faces, over their area
     alpha, mirror, core = np.deg2rad(cfg.cone_half_angle), np.array([1.0, 1.0, -1.0]), 0.25 * min(v.min() for v in w)
+    d_tip = float(min(np.min(w[0]), np.min(w[1])))
     bodies = []
     for tip, axis, current in zip(np.array(cfg.tips), np.array(cfg.axes), cfg.currents):
         axis = axis / np.linalg.norm(axis)
         s = (pts - tip) @ axis
         r = np.sqrt(np.maximum(np.sum((pts - tip) ** 2, -1) - s**2, 0.0))
-        bodies.append((s >= 0) & (r <= np.minimum(cfg.rod_radius, cfg.tip_radius + s * np.tan(alpha))))
+        # Seal the sub-cell cone apex sliver (0 <= s < 1.5 d_tip) so gas cannot vent through the solid rod axis when tip_radius = 0
+        r_cone = np.maximum(cfg.tip_radius + s * np.tan(alpha), 0.75 * d_tip * (s < 1.5 * d_tip))
+        bodies.append((s >= 0) & (r <= np.minimum(cfg.rod_radius, r_cone)))
         off_axis = np.minimum(off_axis, r)
         solid |= bodies[-1]
         top = tip + cfg.lead_length * axis
@@ -393,10 +400,10 @@ def _boundary_kernel(cfg, x, y, z, block=8):
 
 
 def _boundary_rhs(cfg, bk, Jv):
-    """Right-hand side terms 2 g / w^2 that impose the Biot-Savart values g of A on the Dirichlet faces."""
+    """Right-hand side terms 2 g / w^2 and face values g that impose Biot-Savart values of A on the Dirichlet faces."""
     w = widths(cfg)
     Jb = [jax.ops.segment_sum(Jv[i].ravel(), bk["block_id"], bk["centre"].shape[0]) for i in range(3)]
-    out = [jnp.zeros(Jv.shape[1:]) for _ in range(3)]
+    out, fg = [jnp.zeros(Jv.shape[1:]) for _ in range(3)], {}
     c, ci = bk["centre"], bk["centre"] * jnp.array([1.0, 1.0, -1.0])  # block centres and their images below the anode
     Jb = jnp.stack(Jb, -1)
 
@@ -406,30 +413,43 @@ def _boundary_rhs(cfg, bk, Jv):
     for (ax, end), P in zip(FACES, bk["faces"]):
         # points in batches, so the kernel never holds more than ~2^20 entries (the full point-by-block array grows as N^(5/3))
         g = jax.lax.map(values, P.reshape(-1, 3), batch_size=max(1, 2**20 // c.shape[0])).reshape(P.shape)
+        fg[(ax, end)] = g
         idx = [slice(None)] * 3
         idx[ax] = end
         for i in range(3):
             out[i] = out[i].at[tuple(idx)].add(2.0 * g[..., i] / w[ax][end] ** 2)
-    return out
+    return out, fg
 
 
 def magnetic_field(cfg, geo, J):
     """B of the gas current J (3, nx, ny, nz) and of the rods: the current closed through each rod inside the domain, A from
     Biot-Savart values on the outer faces (images below the anode), the rod beyond the domain as a filament."""
     J = J + geo["j_rod"]
-    vol = _volume(widths(cfg))
-    g = _boundary_rhs(cfg, geo["boundary"], J * vol)
+    w = widths(cfg)
+    g, fg = _boundary_rhs(cfg, geo["boundary"], J * _volume(w))
     A = [geo["fd_axy"].solve(MU0 * J[0] + g[0]), geo["fd_axy"].solve(MU0 * J[1] + g[1]), geo["fd_az"].solve(MU0 * J[2] + g[2])]
 
-    def dA(i, ax):  # A_x and A_y are odd in z about the anode, A_z is even; A = 0 on the other faces
-        return _ddx(A[i], ax, widths(cfg), ("odd" if i < 2 else None) if ax == 2 else "odd", "odd")
+    def dA(i, ax):  # A_x and A_y are odd in z about the anode, A_z is even; A = fg on the five outer Dirichlet faces
+        lo = ("odd" if i < 2 else None) if ax == 2 else 2.0 * jnp.expand_dims(fg[(ax, 0)][..., i], ax) - _cut(A[i], ax, 0, 1)
+        hi = 2.0 * jnp.expand_dims(fg[(ax, -1)][..., i], ax) - _cut(A[i], ax, A[i].shape[ax] - 1, 0)
+        return _ddx(A[i], ax, w, lo, hi)
     return jnp.stack([dA(2, 1) - dA(1, 2), dA(0, 2) - dA(2, 0), dA(1, 0) - dA(0, 1)]) + geo["b_ext"]
 
 
 def _sigma(cfg, geo, pr, T):
     """Conductivity: the gas value above the floor; in a conducting cathode, tungsten, 1 / (5.3e-8 + 3.0e-10 (T - 300)) S/m."""
     rod = 1.0 / (5.3e-8 + 3.0e-10 * (T - 300.0)) if cfg.cathode == "thermionic" else cfg.sigma_floor
-    gas = jnp.where(geo["dead"] > 0, cfg.sigma_floor, jnp.maximum(pr["sigma"], cfg.sigma_floor))  # no current above the tip plane
+    sig = pr["sigma"]
+    if cfg.anode_diffusion > 0.0:  # non-LTE electron diffusion across the cold anode boundary layer (Sansonnens et al. 2000)
+        m = min(len(geo["z"]), int(np.searchsorted(geo["z"], 4.0 * cfg.anode_diffusion) + 1))
+        z = jnp.asarray(geo["z"][:m])
+        dz = z[None, :] - z[:, None]
+        amb = jnp.max(sig[:, :, None, :m] * jnp.where(dz >= 0.0, jnp.exp(-dz / cfg.anode_diffusion), 0.0)[None, None], axis=-1)
+        kx = jnp.exp(-0.5 * ((jnp.asarray(geo["x"])[:, None] - jnp.asarray(geo["x"])[None, :]) / cfg.anode_diffusion) ** 2)
+        ky = jnp.exp(-0.5 * ((jnp.asarray(geo["y"])[:, None] - jnp.asarray(geo["y"])[None, :]) / cfg.anode_diffusion) ** 2)
+        amb = jnp.einsum("ij,kl,jlm->ikm", kx / kx.sum(1, keepdims=True), ky / ky.sum(1, keepdims=True), amb)
+        sig = sig.at[:, :, :m].set(jnp.maximum(sig[:, :, :m], amb))
+    gas = jnp.where(geo["dead"] > 0, cfg.sigma_floor, jnp.maximum(sig, cfg.sigma_floor))  # no current above the tip plane
     return jnp.where(geo["gasmask"] > 0, gas, rod)
 
 
@@ -501,17 +521,17 @@ def step(cfg: Arc, geo, s: State, em):
     """One pseudo-time step at fixed electromagnetic fields `em`; returns the new state and monitoring scalars."""
     w, g, gas = widths(cfg), geo["gasmask"], geo["gas"]
     pr = gas(s.T)
-    rho, speed = pr["rho"], sum(jnp.abs(s.u[ax]) / _r(w[ax], ax) for ax in range(3))
+    rho0, speed = pr["rho"], sum(jnp.abs(s.u[ax]) / _r(w[ax], ax) for ax in range(3))
     inv_d2 = sum(2.0 / _r(w[ax], ax) ** 2 for ax in range(3))
-    drift = 2.5 * KB / QE * sum(jnp.abs(em["J"][ax]) / _r(w[ax], ax) for ax in range(3)) / (rho * pr["cp"])
-    dt = cfg.cfl / jnp.max(g * (speed + inv_d2 * pr["mu"] / rho))
+    drift = 2.5 * KB / QE * sum(jnp.abs(em["J"][ax]) / _r(w[ax], ax) for ax in range(3)) / (rho0 * pr["cp"])
+    dt = cfg.cfl / jnp.max(g * (speed + inv_d2 * pr["mu"] / rho0))
     terms = energy_terms(cfg, geo, s.T, s.F, em, pr)
-    rate = sum(terms.values()) / (rho * pr["cp"])
-    dt_T = cfg.cfl / (speed + drift + inv_d2 * pr["k"] / (rho * pr["cp"]))  # local pseudo-time step of each cell
+    rate = sum(terms.values()) / (rho0 * pr["cp"])
+    dt_T = cfg.cfl / (speed + drift + inv_d2 * pr["k"] / (rho0 * pr["cp"]))  # local pseudo-time step of each cell
     # Time-accurate (local_time=False): T takes the flow step, except in the few cells whose own explicit limit is shorter
     dt_T = dt_T if cfg.local_time else jnp.minimum(dt_T, dt)
     # At a held current the Joule heating falls as sigma rises with T; that feedback is taken implicitly.
-    stiff = terms["joule"] * jnp.log(_sigma(cfg, geo, gas(s.T + 50.0), s.T + 50.0) / _sigma(cfg, geo, pr, s.T)) / 50.0 / (rho * pr["cp"])
+    stiff = terms["joule"] * jnp.log(_sigma(cfg, geo, gas(s.T + 50.0), s.T + 50.0) / _sigma(cfg, geo, pr, s.T)) / 50.0 / (rho0 * pr["cp"])
     rate = rate / (1.0 + dt_T * jnp.maximum(stiff, 0.0))
     dt_T = jnp.minimum(dt_T, cfg.dT_max / jnp.maximum(jnp.abs(rate), 1e-30))
     T = jnp.where(g > 0, jnp.clip(s.T + dt_T * rate, gas.t0, gas.t0 + gas.dt * (gas.table.shape[0] - 1)), cfg.t_cathode)
@@ -519,6 +539,7 @@ def step(cfg: Arc, geo, s: State, em):
         heat = sum(terms.values()) * cfg.cfl / (inv_d2 * 174.0 * (s.T / 300.0) ** -0.28)
         T = jnp.where(g > 0, T, jnp.where(geo["held"] > 0, cfg.t_rod, s.T + jnp.clip(heat, -cfg.dT_max / 4, cfg.dT_max / 4)))
     rho = gas(T)["rho"]
+    drho_dt = 0.0 if cfg.local_time else g * (rho - rho0) / dt  # unsteady mass continuity div(rho u) + drho/dt = 0
     mu, rho_inf = jnp.where(g > 0, pr["mu"], BIG), gas(jnp.asarray(cfg.t_ambient))["rho"]
     div_u = sum(_ddx(s.u[ax], ax, w, "odd" if ax == 2 else None, None) for ax in range(3))
     u_hat = []
@@ -529,7 +550,7 @@ def step(cfg: Arc, geo, s: State, em):
         rhs = rhs - (rho - rho_inf) * cfg.gravity * (i == 2)
         u_hat.append(g * (s.u[i] + dt * rhs / rho))
     F_hat = [_to_faces(rho * u_hat[ax], w, ax) * (_centre(_pad(g, ax, 0.0 if ax == 2 else None), ax) >= 1.0) for ax in range(3)]
-    op, p, iterations = _elliptic(geo["op_p"], geo["fd_p"], jnp.maximum(g, 1e-8), -_volume(w) * _divergence(F_hat, w) / dt, s.p, cfg, _volume(w), False)
+    op, p, iterations = _elliptic(geo["op_p"], geo["fd_p"], jnp.maximum(g, 1e-8), -_volume(w) * (_divergence(F_hat, w) + drho_dt) / dt, s.p, cfg, _volume(w), False)
     F = tuple(f_hat - dt * f for f_hat, f in zip(F_hat, _gradient_flux(op, P_ENDS, p)))
     u = []
     for ax in range(3):  # cell pressure gradient from face values: the gas-side value at a wall, p = 0 on open faces

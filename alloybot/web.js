@@ -155,8 +155,8 @@
     const topLoss = (Tt, spt) => { const l = losses(Tt, spt); return l[0] + l[1]; };
     const kf = new Float64Array(n), r = new Float64Array(n), a = new Float64Array(n), b = new Float64Array(n), c = new Float64Array(n), cp = new Float64Array(n), dp = new Float64Array(n), dT = new Float64Array(n);
     const trial = new Float64Array(n), best = new Float64Array(n), k = new Float64Array(n), h0 = new Float64Array(n);
-    let hc = p.h, spt = null;
-    const baseFlux = T0 => (T0 - Tw) / (1 / hc + Rseat + 0.5 * dz / k[0]);
+    let spt = null;
+    const baseFlux = T0 => (T0 - Tw) / (1 / hcon(T0) + Rseat + 0.5 * dz / k[0]);
     function res(T, dt, on, out) { let side = 0;
       for (let i = 0; i < n; i++) { const Ti = T[i], s = rad(Ti) * 2 * dz / R; out[i] = rho * dz * (en(Ti) - h0[i]) / dt + s; side += s; }
       for (let i = 0; i < n - 1; i++) { const F = -kf[i] * (T[i + 1] - T[i]) / dz; out[i] += F; out[i + 1] -= F; }
@@ -167,13 +167,15 @@
       const on = Math.min(Math.max((tOn - t) / dt, 0), 1);
       for (let i = 0; i < n; i++) { k[i] = kcell(T[i]); h0[i] = en(T[i]); }
       for (let i = 0; i < n - 1; i++) kf[i] = 2 * k[i + 1] * k[i] / (k[i + 1] + k[i]);
-      hc = hcon(T[0]); spt = spots(T[n - 1]);
+      spt = spots(T[n - 1]);
       const Tn = Float64Array.from(T);
       for (let it = 0; it < 6; it++) {
         res(Tn, dt, on, r); let rm = 0; for (let i = 0; i < n; i++) rm = Math.max(rm, Math.abs(r[i]));
         if (rm === 0) break;
         for (let i = 0; i < n; i++) { b[i] = rho * dz * den(Tn[i]) / dt + drad(Tn[i]) * 2 * dz / R + (i > 0 ? kf[i - 1] / dz : 0) + (i < n - 1 ? kf[i] / dz : 0); a[i] = i > 0 ? -kf[i - 1] / dz : 0; c[i] = i < n - 1 ? -kf[i] / dz : 0; }
-        const e = 1e-3; b[n - 1] += (topLoss(Tn[n - 1] + e, spt) - topLoss(Tn[n - 1] - e, spt)) / (2 * e); b[0] += 1 / (1 / hc + Rseat + 0.5 * dz / k[0]);
+        const e = 1e-3, hc0 = hcon(Tn[0]), Rb0 = 1 / hc0 + Rseat + 0.5 * dz / k[0];
+        b[n - 1] += (topLoss(Tn[n - 1] + e, spt) - topLoss(Tn[n - 1] - e, spt)) / (2 * e);
+        b[0] += 1 / Rb0 + (Tn[0] - Tw) * dmf(Tn[0]) * (hLiq - p.h) / ((Rb0 * hc0) ** 2);
         cp[0] = c[0] / b[0]; dp[0] = r[0] / b[0]; for (let i = 1; i < n; i++) { const m = b[i] - a[i] * cp[i - 1]; cp[i] = c[i] / m; dp[i] = (r[i] - a[i] * dp[i - 1]) / m; }
         dT[n - 1] = dp[n - 1]; for (let i = n - 2; i >= 0; i--) dT[i] = dp[i] - cp[i] * dT[i + 1];
         let bv = Infinity;

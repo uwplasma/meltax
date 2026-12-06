@@ -76,10 +76,22 @@ def test_gradient_matches_central_difference():
 
 
 def test_time_to_full_melt_does_not_depend_on_arc_time():
-    a, b = run(t_on=20.0), run(t_on=30.0)
+    a, b = run(t_on=20.0, n=32), run(t_on=30.0, n=32)  # D.FULL = 0.965 is the 32-cell threshold (at most one bottom cell solid)
     assert a["melts_fully"] == 1.0 and abs(a["t_full"] - b["t_full"]) < 1e-9
     never = run(currents=(115.0, 0.0, 0.0, 0.0), geometry=(25e-3, 12.7e-3))
     assert never["melts_fully"] == 0.0 and np.isinf(never["t_full"])
+
+
+def test_two_state_contact_is_smooth_and_chatter_free():
+    """Implicit two-state contact settles smoothly at intermediate bottom melt fraction without period-2 hearth-power chattering
+    or chaotic 1e-9 switching."""
+    a = D.arc((115.0,) * 4, NOM, GEO[0])
+    H = dict(zip(D.KEYS, np.asarray(D.column(*GEO, a["landed"], a["q_peak"], 4, D.spread_fit()["s1"], 30.0, NOM, t_end=30.0, n=16)).T))
+    assert np.max(np.abs(np.diff(H["P_hearth"][-6:]))) < 50.0  # smooth steady approach, not multi-kW period-2 switching
+    assert H["residual"].max() < 1e-2
+    m0 = run()["melt"]
+    m1 = run(dict(h=jnp.asarray(float(NOM["h"]) * (1.0 + 1e-9))))["melt"]
+    assert abs(m1 - m0) < 1e-7
 
 
 def test_physical_bounds():

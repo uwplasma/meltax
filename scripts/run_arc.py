@@ -127,7 +127,15 @@ if __name__ == "__main__":
     if stats:  # time-accurate run: mean and rms of the anode maps over the second half of the record
         maps.update({f"anode_{k}_{m}": v[m] for k, v in stats["maps"].items() for m in ("mean", "rms")})
         scalars["statistics"] = dict(monitors=stats["monitors"], updates=stats["updates"])
-    maps["T_plane_y0"], maps["T_plane_diagonal"] = fields["T"][:, cfg.shape[1] // 2, :], np.array([fields["T"][i, i, :] for i in range(min(cfg.shape[:2]))])
+    iy0, mxy = cfg.shape[1] // 2, min(cfg.shape[:2])
+    iz_mid = int(np.argmin(np.abs(fields["z"] - 0.5 * min(t[2] for t in cfg.tips))))
+    maps["T_plane_y0"], maps["T_plane_diagonal"] = fields["T"][:, iy0, :], np.array([fields["T"][i, i, :] for i in range(mxy)])
+    for k in ("u", "J", "B", "p", "phi", "solid"):
+        v = fields[k]
+        maps[f"{k}_plane_y0"] = v[..., :, iy0, :]
+        maps[f"{k}_plane_diagonal"] = np.moveaxis(np.array([v[..., i, i, :] for i in range(mxy)]), 0, -2)
+    for k in ("T", "u", "J", "B", "p"):
+        maps[f"{k}_plane_zmid"] = fields[k][..., :, :, iz_mid]
     np.savez_compressed(out / f"{case}_{um}um{tag}.npz", **{k: np.asarray(v, np.float32) for k, v in maps.items()})
     name.write_text(json.dumps(dict(scalars=scalars, history=history), indent=1))
     print(json.dumps({k: v for k, v in scalars.items() if k != "config"}, indent=1))

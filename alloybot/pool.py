@@ -609,14 +609,17 @@ class Pool:
         # contact conductance: the solid-contact value, rising to ``h_liquid`` where the bottom cell is molten; in series
         # with the crucible seat (``R_seat`` m2K/W) and half the bottom cell
         f0 = jnp.clip((T[..., 0] - v["T_sol"]) / (v["T_liq"] - v["T_sol"]), 0.0, 1.0)
+        dh = ((T[..., 0] > v["T_sol"]) & (T[..., 0] < v["T_liq"])) * (v.get("h_liquid", v["h_contact"]) - v["h_contact"]) / (v["T_liq"] - v["T_sol"])
+        s_h = 1.0 if par is None else par["h_contact"]
         h = v["h_contact"] + f0 * (v.get("h_liquid", v["h_contact"]) - v["h_contact"])
-        Rb = 1 / (h * (1.0 if par is None else par["h_contact"])) + v.get("R_seat", 0.0) + 0.5 * self.d[2][0] / jnp.maximum(k[..., 0], 1e-9)
+        Rb = 1 / (h * s_h) + v.get("R_seat", 0.0) + 0.5 * self.d[2][0] / jnp.maximum(k[..., 0], 1e-9)
         base = (T[..., 0] - v["T_water"]) / Rb * self.metal[..., 0]
         if not slopes:
             return arc, rad, base
         # the face balance Ts = T_top + (arc - loss(Ts)) c gives d(gain)/d T_top = -L'/(1 + L' c), L' = d loss/d Ts
-        h, Lp = 0.5 * self.d[2][-1] / jnp.maximum(k[..., -1], 1e-9), jax.jvp(lambda x: self.loss(x, c), (Ts,), (jnp.ones_like(Ts),))[1]
-        return arc, rad, base, -Lp / (1 + Lp * h) * self.metal[..., -1], self.metal[..., 0] / Rb
+        c_top, Lp = 0.5 * self.d[2][-1] / jnp.maximum(k[..., -1], 1e-9), jax.jvp(lambda x: self.loss(x, c), (Ts,), (jnp.ones_like(Ts),))[1]
+        dB = (1 / Rb + (T[..., 0] - v["T_water"]) * dh * s_h / (Rb * h * s_h) ** 2) * self.metal[..., 0]
+        return arc, rad, base, -Lp / (1 + Lp * c_top) * self.metal[..., -1], dB
 
     newton = 2  # Newton iterations of the implicit vertical conduction (tridiagonal Jacobian in each column)
 

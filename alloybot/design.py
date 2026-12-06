@@ -308,11 +308,11 @@ def column(R, H, power, q_peak, n_spots, a_spot, t_on, p, t_end=150.0, n=32, T0=
 
     hcon = lambda T: p["h"] + jnp.clip(melt_fraction(T[0]), 0, 1) * (p.get("h_liquid", p["h"]) - p["h"])  # two-state contact (pool.Pool)
 
-    def rhs(T, k, on, hc, sp):  # net heat into each cell per unit top area, W/m2; k and the contact state hc lagged one step
+    def rhs(T, k, on, sp):  # net heat into each cell per unit top area, W/m2; k lagged one step, contact state hcon(T) implicit
         kf = 2 * k[1:] * k[:-1] / (k[1:] + k[:-1])
         F = -kf * (T[1:] - T[:-1]) / dz  # upward flux through internal faces
         top, ev, *_ = losses(T, sp)
-        base = (T[0] - Tw) / (1 / hc + p.get("R_seat", V.get("R_seat", 0.0)) + 0.5 * dz / k[0])
+        base = (T[0] - Tw) / (1 / hcon(T) + p.get("R_seat", V.get("R_seat", 0.0)) + 0.5 * dz / k[0])
         side = rad(T) * 2 * dz / R
         net = jnp.concatenate([-F, jnp.zeros(1)]) + jnp.concatenate([jnp.zeros(1), F]) - side
         return net.at[-1].add(on * power / A - top - ev).at[0].add(-base), base, side
@@ -322,8 +322,8 @@ def column(R, H, power, q_peak, n_spots, a_spot, t_on, p, t_end=150.0, n=32, T0=
     def step(carry, dt):
         T0_, t = carry
         on = jnp.clip((t_on - t) / dt, 0.0, 1.0)  # share of the step with the arc on (differentiable in t_on)
-        k, h0, hc, sp = kcell(T0_), enthalpy(T0_), hcon(T0_), spots(T0_)
-        res = lambda T: rho * dz * (enthalpy(T) - h0) / dt - rhs(T, k, on, hc, sp)[0]
+        k, h0, sp = kcell(T0_), enthalpy(T0_), spots(T0_)
+        res = lambda T: rho * dz * (enthalpy(T) - h0) / dt - rhs(T, k, on, sp)[0]
         def newton(_, T):  # one Newton sweep with a three-point backtracking on the largest residual
             cols = jnp.stack([jax.jvp(res, (T,), ((idx % 3 == c).astype(float),))[1] for c in range(3)])
             pick = lambda off: cols[(idx + off) % 3, idx]  # J[i, i+off] sits in the column coloured (i+off) % 3
@@ -334,7 +334,7 @@ def column(R, H, power, q_peak, n_spots, a_spot, t_on, p, t_end=150.0, n=32, T0=
         T = jax.lax.fori_loop(0, NEWTON, newton, T0_)
         err = jnp.max(jnp.abs(res(T))) * dt / (rho * dz * V["cp_liq"])  # left-over residual in kelvin
         f = jnp.clip(melt_fraction(T), 0, 1)
-        _, base, side = rhs(T, k, on, hc, sp)
+        _, base, side = rhs(T, k, on, sp)
         rad, ev, al, mt, _ = losses(T, sp)
         Tp = spots(T)[4]
         out = jnp.stack([t + dt, jnp.mean(f), jnp.sum(1 - f) * dz, T[-1], Tp, rad * A, ev * A, base * A, jnp.sum(side) * A, al * A, mt * A,

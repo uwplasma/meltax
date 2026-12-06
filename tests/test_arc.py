@@ -72,6 +72,40 @@ def test_field_of_a_uniform_current_column_matches_ampere():
     inside, outside = (r > 1e-3) & (r < 2.5e-3), (r > 3.5e-3) & (r < 6e-3)
     assert np.max(np.abs(b_theta[inside] / (MU0 * current * r[inside] / (2 * np.pi * a**2)) - 1)) < 0.05
     assert np.max(np.abs(b_theta[outside] / (MU0 * current / (2 * np.pi * r[outside])) - 1)) < 0.05
+    # Outer boundary cells must also match Ampere's law (verifies Biot-Savart Dirichlet face stencil in curl A, not A = 0):
+    iy = cfg.shape[1] // 2
+    assert float(B[1, -1, iy]) == pytest.approx(MU0 * current / (2 * np.pi * geo["x"][-1]), rel=0.03)
+    assert float(-B[1, 0, iy]) == pytest.approx(MU0 * current / (2 * np.pi * abs(geo["x"][0])), rel=0.03)
+
+
+def test_cone_apex_has_no_open_axis_pinhole_and_unsteady_step_conserves_mass():
+    from alloybot.arc import initial, step
+    xy = graded(-0.012, 0.012, 2.5e-4, -3e-3, 3e-3, 1e-3)
+    cfg = Arc(edges=(xy, xy, graded(0.0, 0.013, 2.5e-4, 8e-3, 11e-3, 1e-3)), local_time=False)
+    geo, w = setup(cfg), widths(cfg)
+    ix, iy = int(np.argmin(np.abs(geo["x"]))), int(np.argmin(np.abs(geo["y"])))
+    above_tip = np.where(geo["z"] > 0.010)[0]
+    assert np.all(np.asarray(geo["gasmask"])[ix, iy, above_tip] == 0.0)  # solid cone seals the rod axis right from the tip
+    s0 = initial(geo)
+    em = fields(cfg, geo, s0.T, s0.phi)
+    s1, mon = step(cfg, geo, s0, em)
+    vol, g, gas = _volume(w), geo["gasmask"], geo["gas"]
+    dM_dt = float(jnp.sum(g * (gas(s1.T)["rho"] - gas(s0.T)["rho"]) * vol) / mon["dt"])
+    outflow = float(jnp.sum((s1.F[0][-1] - s1.F[0][0]) * np.outer(w[1], w[2]))
+                    + jnp.sum((s1.F[1][:, -1] - s1.F[1][:, 0]) * np.outer(w[0], w[2]))
+                    + jnp.sum(s1.F[2][:, :, -1] * np.outer(w[0], w[1])))
+    assert abs(dM_dt) > 1e-4 and dM_dt + outflow == pytest.approx(0.0, abs=1e-6 * abs(dM_dt))
+    # Ambipolar anode diffusion bridges a cooled anode thermal boundary layer without leaking current into the cold far field
+    cfg_amb = Arc(edges=cfg.edges, t_anode=500.0, anode_diffusion=1.2e-3)
+    cfg_narrow = Arc(edges=cfg.edges, t_anode=500.0, anode_diffusion=8e-4)
+    geo_amb = setup(cfg_amb)
+    T_cooled = geo_amb["T0"].at[:, :, :2].set(2500.0)  # cooled thermal boundary layer next to the anode
+    em0 = fields(Arc(edges=cfg.edges, t_anode=500.0), geo_amb, T_cooled, jnp.zeros(cfg.shape))
+    em_narrow = fields(cfg_narrow, geo_amb, T_cooled, jnp.zeros(cfg.shape))
+    em_amb = fields(cfg_amb, geo_amb, T_cooled, jnp.zeros(cfg.shape))
+    assert float(em_amb["volts"]) < 0.5 * float(em0["volts"])
+    assert float(jnp.max(jnp.abs(em_amb["Jf"][2][:, :, 0]))) < float(jnp.max(jnp.abs(em_narrow["Jf"][2][:, :, 0])))
+    assert float(jnp.abs(em_amb["Jf"][2][0, 0, 0])) < 0.35 * float(jnp.abs(em0["Jf"][2][0, 0, 0]))
 
 
 def test_projection_balances_a_bennett_pinch_in_a_hot_column():
