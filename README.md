@@ -7,12 +7,12 @@ estimates, and carries the uncertain inputs through a fast reduced model calibra
 together with an assumed melting history. It finds that splitting the current among four arcs cuts the gas thrust on
 the melt to at most 0.20 of one arc of the same total current. The 3-D simulations do not confirm this bound: the
 time-averaged downward momentum flux of four arcs is 0.24, 0.42 and 1.27 of that of one 460 A arc at 25, 50 and 75 % of
-the tip height. The stirring of the liquid falls only to 0.63-0.80, because the four currents merge in the melt. With
+the tip height on the 0.2 mm grid and 0.03, 0.09 and 0.28 on the 0.14 mm grid. The stirring of the liquid falls only to 0.63-0.80, because the four currents merge in the melt. With
 molecular transport, the computed melt surface approaches boiling, and the solid skull limits homogenisation and button
 size more than stirring does. Neither the resolved flow nor a standard eddy-viscosity closure supplies the 8-9 times
 transport that the weld match needs. The hearth contact and the anode heat are the inputs that a few device measurements would
-fix. The four-arc flow does not reach a steady state in the simulations, and its dominant period (1.5-2.2 ms across
-grids) is not grid-converged.
+fix. The four-arc flow does not reach a steady state in the simulations; its dominant period is 1.67 ms at 0.2 mm and
+1.64 ms at 0.14 mm, and it varies as the inverse of the current.
 Each number below links to the results file it comes from; the state of every component is in
 [results/STATUS.md](results/STATUS.md), and the paper is [preprint/alloybot_arc_mhd_preprint.pdf](preprint/alloybot_arc_mhd_preprint.pdf).
 
@@ -109,10 +109,13 @@ flowchart LR
 The single arc gets temperatures and mass flow right and the jet momentum about half
 ([benchmark.md](results/arc/benchmark.md), [arc README](results/arc/README.md)). The four furnace arcs at 4 x 115 A
 do not reach a steady state in the simulations: three electrodes run at 22.1-22.6 V with an rms swing of 8.2-8.6 V and the fourth at
-10.5 +- 1.3 V, and the dominant period, 1.68 ms on the 0.2 mm grid, ranges from 1.5 to 2.2 ms across grids from 0.4
-to 0.1 mm and is not grid-converged ([furnace.md](results/arc/furnace.md)). The period over a 45 ms record at 0.2 mm is
+10.5 +- 1.3 V, and the dominant period, 1.68 ms on the 0.2 mm grid, ranges from 1.5 to 2.2 ms in the shorter records from 0.4
+to 0.1 mm ([furnace.md](results/arc/furnace.md)). The period over a 45 ms record at 0.2 mm is
 1.67 +- 0.04 ms on three electrodes (about 27 cycles) and the fourth has no regular cycle; the run reached Mach 1.3 at the open
-top face after 52.9 ms. Where the channels are separate, four arcs at 35 deg deliver at most 0.20 of the vertical gas thrust
+top face after 52.9 ms. At 0.14 mm the period is 1.64 +- 0.03 ms on three electrodes in a 30 ms record, and the voltage mean over
+the four electrodes is 20.2 V on both grids. At 4 x 80 A the period is 2.34 ms (22 cycles) and at 4 x 150 A about 1.19 ms
+(19 ms record), so period times current is constant within 7 %; with the minmod advection limiter the period at 0.2 mm is 1.73 ms
+([arc README](results/arc/README.md)). A run at 0.1 mm has not finished. Where the channels are separate, four arcs at 35 deg deliver at most 0.20 of the vertical gas thrust
 of one arc of the same total current. The time-averaged downward momentum flux of the four arcs over that of one 460 A arc
 is 0.24 / 0.42 / 1.27 at 25 / 50 / 75 % of the tip height: near the tips 20 % above the bound, and further down the
 downward momentum is in slow dense gas, not in jets. The simulations do not confirm the bound. Counting the tip-plane
@@ -146,9 +149,9 @@ total current, within 3-17 % of the merged-column estimate a/sqrt(a^2 + r_f^2/2)
 sits near the 3585 K boiling point (3581 K); moving the feet to 4 and 6 mm rings lowers it to 3232 and 2997 K but leaves the Al loss at
 0.15-0.21 wt.% per 2-min melt, while 3 and 9 times molecular transport bring it to 0.03 and 0.004 wt.%
 ([foot_ring.md](results/pool/foot_ring.md)), as does doubling the heat-spot width (0.032 wt.%). At 0.75 of the arc power
-the hot spot is 3420 K and the loss 0.095 wt.% per 2-min melt. Resolved flow at 32 cells is nearly steady (hot spot 3579 K,
-6 K rms; resolved turbulent diffusivity 0.8 % of molecular), and the WALE closure changes nothing (3578 K; weld depths
-1.10 / 1.92 mm, equal to molecular) ([turbulence.md](results/pool/turbulence.md)). A tantalum cube at the bottom is 90 %
+the hot spot is 3420 K and the loss 0.095 wt.% per 2-min melt. Resolved flow from 32 to 96 cells is close to steady (hot spot 3579 / 3528 / 3504 / 3490 K at 32 / 48 / 64 / 96 cells, 6-18 K rms;
+resolved turbulent diffusivity 0.7-1.0 % of molecular), and the WALE closure changes the hot spot by 4 K or less (3578 K at 32 cells, 3524 K at 48 cells; weld depths
+1.10 / 1.92 mm without sulphur, equal to molecular) ([turbulence.md](results/pool/turbulence.md)). A tantalum cube at the bottom is 90 %
 dissolved after 16 s against an 18.5 s mass-transfer estimate. The arc pressure alone depresses the free surface by 10 % of
 the pool depth; recoil near boiling depresses it by more than the depth, so the flat-surface model fails wherever the surface
 nears boiling ([depression.json](results/pool/depression.json)). One flip homogenises a 3.4 cm^3 Ti-Nb button (composition sd 0.053 to
@@ -179,8 +182,9 @@ button where the 3-D run melts 0.33 ([model_error.json](results/design/model_err
   1.27), and the closed-form estimate of how far neighbouring arcs bend fails for simulated pairs
   ([scaling.md](results/arc/scaling.md)). The property table has no Ar2+ and is invalid above about 22 kK (Ar2+ is 7 % of Ar+ there); the peak
   temperature of the four-arc run exceeds 20 kK in 28 % of its samples.
-- The four-arc flow does not reach a steady state in the simulations; its dominant period (1.5-2.2 ms across grids)
-  is not grid-converged, the 4 x 80 A run shows no cycle within its 14.3 ms record, and the cycle disappears with first-order upwinding.
+- The four-arc flow does not reach a steady state in the simulations; its dominant period is 1.67 ms at 0.2 mm
+  and 1.64 ms at 0.14 mm (a 0.1 mm record is not finished), 2.34 / 1.67 / about 1.19 ms at 80 / 115 / 150 A, and the cycle disappears with first-order upwinding;
+  the downward momentum flux ratios of these records differ by up to a factor of 8 between grids and currents.
 - Melt benchmark, spot welds on 304 steel: the melt model matches the measured weld depths only with the effective transport (8-9 times molecular) that its authors fitted for that steel; with molecular transport the depth is 47-83 % too shallow (k 155 W/(m K), mu 0.05 Pa s; depth 2.44 and 2.98 mm against
   2.4 mm at 100 A, 4.06 and 4.49 mm against 4.4 mm at 150 A; molecular variants 0.69-1.92 mm deep;
   [validation.md](results/pool/validation.md)). For Ti-6Al-4V the enhancement is a sensitivity: neither the resolved flow nor WALE supplies it, and the weld match at 9 times is the authors' fitted value.
