@@ -36,22 +36,22 @@ CACHE = Path(os.environ.get("ALLOYBOT_WEB_CACHE", Path.home() / ".cache" / "allo
 TIP = "published (Selvaraj & Kube 2026)"
 # name: label, unit, default, hard limits (clamped), validated range (warned), status, source, factor to SI
 PARAMS = {f"I{k}": (f"Current, electrode {k} ({pos})", "A", 115.0, (0.0, 600.0), (0.0, 460.0), "published",
-                    "4 x 115 A in the vapour test; arc model run for single arcs of 50-460 A", 1.0)
+                    "4 x 115 A in the vapour test, and the arc model was run for single arcs of 50-460 A", 1.0)
           for k, pos in zip(range(1, 5), ("top left", "top right", "bottom right", "bottom left"))}  # clockwise in top view, as in the AlloyBot figure
 PARAMS.update({
-    "period": ("Stepping period (0 = steady)", "s", 0.0, (0.0, 60.0), (0.0, 5.0), "not published", "pattern stepped clockwise once per quarter period; no effect on the estimates (the reduced models see the time-mean current of each electrode), only on the scene and the local 3-D run", 1.0),
-    "tilt": ("Rod tilt from the vertical", "deg", 35.0, (0.0, 60.0), (25.0, 45.0), "estimated", "from photographs; arc runs 25-45 deg", math.pi / 180),
-    "gap": ("Tip height above the melt", "mm", 5.0, (1.0, 15.0), (3.0, 8.0), "assumed", "not published; arc runs 3-8 mm", 1e-3),
-    "r_tip": ("Radius of the circle of tips", "mm", 6.0, (0.0, 20.0), (5.0, 7.0), "estimated", "from photographs; only 6 mm was run", 1e-3),
-    "rod": ("Rod diameter", "mm", 3.2, (1.0, 6.4), (2.4, 4.0), "assumed", "common welding rod, 60 deg cone; drawn in the scene; no effect on the estimates (enters only the arc model)", 1e-3),
-    "pressure": ("Argon pressure", "kPa", 101.325, (50.0, 200.0), (50.0, 105.0), "assumed", "1 atm; sets the boiling point and the evaporation; the arc closed forms use 1 atm gas tables", 1e3),
+    "period": ("Stepping period (0 = steady)", "s", 0.0, (0.0, 60.0), (0.0, 5.0), "not published", "pattern stepped clockwise once per quarter period. It has no effect on the estimates, since the reduced models see the time-mean current of each electrode, and acts only on the scene and the local 3-D run", 1.0),
+    "tilt": ("Rod tilt from the vertical", "deg", 35.0, (0.0, 60.0), (25.0, 45.0), "estimated", "from photographs, with arc runs at 25-45 deg", math.pi / 180),
+    "gap": ("Tip height above the melt", "mm", 5.0, (1.0, 15.0), (3.0, 8.0), "assumed", "not published, with arc runs at 3-8 mm", 1e-3),
+    "r_tip": ("Radius of the circle of tips", "mm", 6.0, (0.0, 20.0), (5.0, 7.0), "estimated", "from photographs, and only 6 mm was run", 1e-3),
+    "rod": ("Rod diameter", "mm", 3.2, (1.0, 6.4), (2.4, 4.0), "assumed", "common welding rod, 60 deg cone, drawn in the scene, with no effect on the estimates because it enters only the arc model", 1e-3),
+    "pressure": ("Argon pressure", "kPa", 101.325, (50.0, 200.0), (50.0, 105.0), "assumed", "1 atm, which sets the boiling point and the evaporation, and the arc closed forms use 1 atm gas tables", 1e3),
     "volume": ("Button volume", "cm3", 3.4, (0.3, 60.0), (1.0, 25.0), "published", "1-5 cm3 basic crucible (3.4 shown), 25 cm3 large crucible", 1e-6),
-    "h_contact": ("Solid contact conductance (skull on copper)", "W/m2K", 1.6e3, (100.0, 1e5), (3e2, 1e4), "inferred", "posterior median from AlloyBot's published observations (results/design/posterior.json); literature 1e3-1e4 after solid contact (Wang & Matthys, OSTI 462604), 300 for a VAR ingot bottom", 1.0),
-    "h_liquid": ("Liquid contact conductance (molten bottom on copper)", "W/m2K", 3.1e4, (100.0, 1e5), (1e4, 1e5), "inferred", "posterior median from AlloyBot's published observations (results/design/posterior.json); literature 1e4-1e5 for liquid metal on copper (Wang & Matthys)", 1.0),
+    "h_contact": ("Solid contact conductance (skull on copper)", "W/m2K", 1.6e3, (100.0, 1e5), (3e2, 1e4), "inferred", "posterior median from AlloyBot's published observations (results/design/posterior.json), with literature values of 1e3-1e4 after solid contact (Wang & Matthys, OSTI 462604) and 300 for a VAR ingot bottom", 1.0),
+    "h_liquid": ("Liquid contact conductance (molten bottom on copper)", "W/m2K", 3.1e4, (100.0, 1e5), (1e4, 1e5), "inferred", "posterior median from AlloyBot's published observations (results/design/posterior.json), with literature values of 1e4-1e5 for liquid metal on copper (Wang & Matthys)", 1.0),
     "emissivity": ("Emissivity of the solid", "1", M.V["emissivity"], (0.05, 1.0), (M.P["emissivity"][1], M.P["emissivity"][2]), "literature", M.P["emissivity"][3], 1.0),
     "emissivity_liquid": ("Emissivity of the liquid", "1", M.V["emissivity_liquid"], (0.05, 1.0), (M.P["emissivity_liquid"][1], M.P["emissivity_liquid"][2]), "literature", M.P["emissivity_liquid"][3], 1.0),
-    "t_melt": ("Arc time per melt", "s", 120.0, (0.5, 600.0), (10.0, 150.0), "published", "published: 2 min cycles (vapour test); 20 s is the shortest arc time that melts most cases of a 3.4 cm3 button (results/design/optimise.md)", 1.0),
-    "n": ("Grid cells across (local 3-D run)", "cells", 16.0, (8.0, 48.0), (24.0, 48.0), "numerical", "only for the 3-D run on the local server; results use 24-48 cells, coarser runs are qualitative", 1.0),
+    "t_melt": ("Arc time per melt", "s", 120.0, (0.5, 600.0), (10.0, 150.0), "published", "published 2 min cycles (vapour test), and 20 s is the shortest arc time that melts most cases of a 3.4 cm3 button (results/design/optimise.md)", 1.0),
+    "n": ("Grid cells across (local 3-D run)", "cells", 16.0, (8.0, 48.0), (24.0, 48.0), "numerical", "used only by the 3-D run on the local server, where results use 24-48 cells and coarser runs are qualitative", 1.0),
 })
 ALLOYS = {"Ti-6Al-4V": {}}  # name: overrides of alloybot.metal.V; add an alloy as a full property set here
 PRESETS = {"4 x 115 A": [115.0] * 4, "50/20/30/40 A stepped": [50.0, 20.0, 30.0, 40.0], "single electrode": [460.0, 0.0, 0.0, 0.0]}
@@ -74,11 +74,11 @@ UNKNOWN = {
     "chi": _prior("chi", "share of the other arc power reaching the electrode water", "1"),
     "nu": _prior("nu", "convection multiplier of the liquid conductivity (Nusselt number)", "1"),
     "T_col": (13e3, 12e3, 15e3, "column axis temperature", "K", "mid-gap axis of the arc runs 12-13 kK, Hsu 15 kK (results/arc/README.md)"),
-    "T_jet": (17e3, 15e3, 21e3, "peak arc temperature", "K", "4 x 115 A runs 16.8-17.7 kK; Hsu 200 A 21.2 kK"),
-    "j_max": (1.2e8, 6e7, 2.4e8, "cathode current density", "A/m2", "Hsu et al. 1983; assumption for 3.2 mm rods (results/arc/ASSUMPTIONS.md)"),
+    "T_jet": (17e3, 15e3, 21e3, "peak arc temperature", "K", "4 x 115 A runs give 16.8-17.7 kK and Hsu 200 A gives 21.2 kK"),
+    "j_max": (1.2e8, 6e7, 2.4e8, "cathode current density", "A/m2", "Hsu et al. 1983, assumed for 3.2 mm rods (results/arc/ASSUMPTIONS.md)"),
     "sigma_j": (*M.P["sigma_j"][:3], "anode current radius", "m", M.P["sigma_j"][3]),
     "arc_period_115": (1.8e-3, 1.5e-3, 2.2e-3, "period of the furnace arc cycle at 115 A per electrode", "s",
-                       "time-marched 4 x 115 A arc model: period 1.67 ms at 0.2 mm and 1.64 ms at 0.14 mm; 2.34 ms at 4 x 80 A and about 1.19 ms at 4 x 150 A, so the period varies as 1/I within 7 %; results/arc/README.md"),
+                       "time-marched 4 x 115 A arc model, with period 1.67 ms at 0.2 mm and 1.64 ms at 0.14 mm, 2.34 ms at 4 x 80 A and about 1.19 ms at 4 x 150 A, so the period varies as 1/I within 7 % (results/arc/README.md)"),
 }
 # output: label, unit, display scale from SI, provenance, qualifier (plain words, '' for none), formula (text), formula (TeX), group, sparkline input
 G_ARC, G_HEAT, G_MELT, G_FLOW, G_EVAP = "Arc", "Heat to the button", "Melt", "Flow and mixing", "Evaporation"
@@ -87,10 +87,10 @@ OUTPUTS = {
     "a_col": ("Column radius, largest current", "mm", 1e3, "formula", "", "channel that carries the current at that field (theory.column_radius)", r"a=\sqrt{I_{\max}/(\pi\sigma E)}", G_ARC, "scale"),
     "p_pinch": ("Pinch pressure at the cathode", "Pa", 1.0, "formula", "", "exponential cathode current profile (theory.pinch_pressure_exponential)", r"p_c=\left(\ln 2-\tfrac12\right)\frac{\mu_0 I_{\max} j_{\max}}{2\pi}", G_ARC, "scale"),
     "u_jet": ("Cathode jet speed", "m/s", 1.0, "formula", "", "Maecker jet from the pinch pressure, gas density at the peak arc temperature (theory.jet_speed)", r"v=\sqrt{2p_c/\rho(T_{\rm jet})}", G_ARC, "scale"),
-    "F_four": ("Vertical gas thrust of the arcs, separate channels", "mN", 1e3, "formula", "upper bound on generated thrust; the 3-D downward momentum flux ratio to one arc is not grid-converged (0.03-1.27)", "each arc generates its jet where its channel is still separate (cathode spots 8.5 mm apart, about 1 mm wide), so arc k gives mu0 I_k^2 Lambda_F/(4 pi) along its rod, projected on the vertical (theory.split_thrust_ratio): (1/N) cos(tilt) of one arc for N equal arcs, 0.20 for 4 at 35 deg. Merging downstream cannot add axial momentum, so this is an upper bound; Lambda_F = ln(a/a_c) with a uniform spot at j_max is the upper end of 0.43-1.2. In the 3-D runs the time-averaged ratio of downward momentum fluxes to one 460 A arc is 0.24 / 0.42 / 1.27 at 25 / 50 / 75 % of the tip height, so they neither confirm nor refute 0.20 (0.03 / 0.09 / 0.28 at 0.14 mm)", r"F=\cos\theta\sum_k\frac{\mu_0I_k^2}{4\pi}\Lambda_F,\ \Lambda_F=\ln\frac{a}{a_c}", G_ARC, "scale"),
-    "F_one": ("Gas thrust of one arc carrying all the current", "mN", 1e3, "formula", "", "the same total current through one electrode, along its axis: self-field thrust of a channel widening from the cathode spot (uniform at j_max) to the radiation-limited column (theory.jet_thrust); the reference of the split ratio", r"F_1=\frac{\mu_0I^2}{4\pi}\ln\frac{a(I)}{a_c(I)}", G_ARC, "scale"),
-    "arc_period": ("Arc voltage oscillation period", "ms", 1e3, "3-D simulation", "from simulation at 4 × 115 A; 1.67 ms at 0.2 mm and 1.64 ms at 0.14 mm",
-                   "in the simulations the four-arc flow does not reach a steady state; the dominant period is 1.67 ms at 0.2 mm and 1.64 ms at 0.14 mm; its mechanism is not identified; per-electrode voltages 22.6 +- 8.6 V on three electrodes and 10.5 +- 1.3 V on the fourth; period 2.34 ms at 4 x 80 A and about 1.19 ms at 4 x 150 A; steady at a 3 mm gap (results/arc/README.md). At other currents the value shown is the 115 A period scaled by 1/I, which the 80 A and 150 A runs follow within 7 %. A line near 0.5 kHz overlaps mains-rectifier harmonics: it is tested by f proportional to I over three or more currents, its absence with one or two arcs, and phase offsets between electrodes",
+    "F_four": ("Vertical gas thrust of the arcs, separate channels", "mN", 1e3, "formula", "upper bound on generated thrust, and the 3-D downward momentum flux ratio to one arc is not grid-converged (0.03-1.27)", "each arc generates its jet where its channel is still separate (cathode spots 8.5 mm apart, about 1 mm wide), so arc k gives mu0 I_k^2 Lambda_F/(4 pi) along its rod, projected on the vertical (theory.split_thrust_ratio), which is (1/N) cos(tilt) of one arc for N equal arcs and 0.20 for 4 at 35 deg. Merging downstream cannot add axial momentum, so this is an upper bound. Lambda_F = ln(a/a_c) with a uniform spot at j_max is the upper end of 0.43-1.2. In the 3-D runs the time-averaged ratio of downward momentum fluxes to one 460 A arc is 0.24 / 0.42 / 1.27 at 25 / 50 / 75 % of the tip height (0.03 / 0.09 / 0.28 at 0.14 mm), and they do not decide whether 0.20 holds", r"F=\cos\theta\sum_k\frac{\mu_0I_k^2}{4\pi}\Lambda_F,\ \Lambda_F=\ln\frac{a}{a_c}", G_ARC, "scale"),
+    "F_one": ("Gas thrust of one arc carrying all the current", "mN", 1e3, "formula", "", "the same total current through one electrode, along its axis, as the self-field thrust of a channel widening from the cathode spot (uniform at j_max) to the radiation-limited column (theory.jet_thrust), which is the reference of the split ratio", r"F_1=\frac{\mu_0I^2}{4\pi}\ln\frac{a(I)}{a_c(I)}", G_ARC, "scale"),
+    "arc_period": ("Arc voltage oscillation period", "ms", 1e3, "3-D simulation", "from simulation at 4 × 115 A, 1.67 ms at 0.2 mm and 1.64 ms at 0.14 mm",
+                   "in the simulations the four-arc flow does not reach a steady state. The dominant period is 1.67 ms at 0.2 mm and 1.64 ms at 0.14 mm, and its mechanism is not identified. Per-electrode voltages are 22.6 +- 8.6 V on three electrodes and 10.5 +- 1.3 V on the fourth, the period is 2.34 ms at 4 x 80 A and about 1.19 ms at 4 x 150 A, and the flow is steady at a 3 mm gap (results/arc/README.md). At other currents the value shown is the 115 A period scaled by 1/I, which the 80 A and 150 A runs follow within 7 %. A line near 0.5 kHz overlaps mains-rectifier harmonics. It is tested by f proportional to I over three or more currents, its absence with one or two arcs, and phase offsets between electrodes",
                    r"\tau\approx\tau_{115}\,(115\,{\rm A}/\bar I)", G_ARC, "scale"),
     "volts": ("Arc voltage, current-weighted", "V", 1.0, "reduced model", "fitted to the 3-D arc runs", "anode heat per ampere over the anode share eta (design.arc)", r"V=\frac{Q(I)}{\eta I}", G_ARC, "scale"),
     "P_anode": ("Arc heat at the anode, all electrodes", "W", 1.0, "reduced model", "fitted to the 3-D arc runs (9 % rms)", "fit to the arc-model anode heat, q115 (I/115 A)^b (gap/5 mm)^g x qa (design.arc_fit)", r"Q=\sum_k I_k\,q_{115}(I_k/115)^{b}(g/5\,{\rm mm})^{\gamma}q_a", G_HEAT, "scale"),
@@ -100,21 +100,21 @@ OUTPUTS = {
     "P_rad": ("Radiated from the top at arc-off", "W", 1.0, "reduced model", "", "phase-dependent emittance, spots at their temperature (metal.radiation)", r"P_{\rm rad}=\epsilon(T)\sigma_{SB}(T^4-T_w^4)A", G_HEAT, "emissivity_liquid"),
     "P_side": ("Radiated from the side at arc-off", "W", 1.0, "reduced model", "", "side wall radiating per cell (design.column)", r"P_{\rm side}=\sum\epsilon\sigma_{SB}(T^4-T_w^4)\,2\pi R\Delta z", G_HEAT, "emissivity"),
     "P_electrode": ("Into the electrode cooling water", "W", 1.0, "reduced model", "electrode share assumed", "share chi of the arc power not delivered to the anode (design.arc)", r"P_e=\chi Q(1/\eta-1)", G_HEAT, "scale"),
-    "melt": ("Melt fraction at arc-off", "%", 100.0, "reduced model", "≥ 96.5 % = melted through", "transient 1-D enthalpy column of the button (design.column); shown as ≥ 96.5 % at or above the model's melted-through threshold 0.965 (at most the bottom cell of 32 solid); the 3-D runs stop near 0.95", r"f=\langle f_\ell(T)\rangle", G_MELT, "h_contact"),
-    "t_full": ("Time to full melt", "s", 1.0, "reduced model", "", "first time the melt fraction reaches 0.965 (design.first_crossing); shown as 'does not fully melt' when it never does", r"t_{\rm full}=\min\{t: f(t)\ge 0.965\}", G_MELT, "scale"),
+    "melt": ("Melt fraction at arc-off", "%", 100.0, "reduced model", "≥ 96.5 % = melted through", "transient 1-D enthalpy column of the button (design.column), shown as ≥ 96.5 % at or above the model's melted-through threshold 0.965 (at most the bottom cell of 32 solid), while the 3-D runs stop near 0.95", r"f=\langle f_\ell(T)\rangle", G_MELT, "h_contact"),
+    "t_full": ("Time to full melt", "s", 1.0, "reduced model", "", "first time the melt fraction reaches 0.965 (design.first_crossing), shown as 'does not fully melt' when it never does", r"t_{\rm full}=\min\{t: f(t)\ge 0.965\}", G_MELT, "scale"),
     "skull": ("Skull at arc-off", "mm", 1e3, "reduced model", "", "solid layer left on the hearth (design.column)", r"s=\sum(1-f_i)\Delta z", G_MELT, "h_contact"),
     "superheat": ("Mean liquid superheat at arc-off", "K", 1.0, "reduced model", "", "liquid-weighted temperature over the liquidus (design.column)", r"\bar T_\ell-T_{\rm liq}", G_MELT, "scale"),
     "T_top": ("Melt surface temperature at arc-off", "K", 1.0, "reduced model", "", "top cell of the column (design.column)", r"T_{\rm top}", G_MELT, "scale"),
-    "T_spot": ("Hot-spot temperature at arc-off (lower bound)", "K", 1.0, "reduced model", "lower bound for the assumed geometry", "surface plus the boundary-layer spot excess of four separate spots, held at the boiling point (design.column). A lower bound for the assumed geometry: the resolved 3-D runs, with the feet merged on the 2.5 mm ring, stay near boiling (3502, 3542, 3547 K). A conflict with the measured Al retention is not established: the melt history of the Ti-6Al-4V button is assumed, not published", r"T_s=\min(T+\chi_s\Delta T,\,T_b)", G_MELT, "scale"),
+    "T_spot": ("Hot-spot temperature at arc-off (lower bound)", "K", 1.0, "reduced model", "lower bound for the assumed geometry", "surface plus the boundary-layer spot excess of four separate spots, held at the boiling point (design.column). A lower bound for the assumed geometry. The resolved 3-D runs, with the feet merged on the 2.5 mm ring, stay near boiling (3502, 3542, 3547 K). A conflict with the measured Al retention is not established, because the melt history of the Ti-6Al-4V button is assumed and not published", r"T_s=\min(T+\chi_s\Delta T,\,T_b)", G_MELT, "scale"),
     "T_cool10": ("Surface 10 s after arc-off", "K", 1.0, "reduced model", "", "cooling of the top cell (design.summarize)", r"T_{\rm top}(t_{\rm off}+10\,{\rm s})", G_MELT, "volume"),
     "T_cool30": ("Surface 30 s after arc-off", "K", 1.0, "reduced model", "", "cooling of the top cell (design.summarize)", r"T_{\rm top}(t_{\rm off}+30\,{\rm s})", G_MELT, "volume"),
     "u_L": ("Lorentz speed in the melt", "m/s", 1.0, "formula", "", "the larger of the merged-column and the separate-spot estimate (theory.lorentz_speed_ring, as in design.predict)", r"u_L=\frac{I}{2\pi a_{\rm eff}}\sqrt{\mu_0/\rho},\ a_{\rm eff}^2=\sigma_j^2+r_f^2/2", G_FLOW, "scale"),
     "u_L_one": ("Lorentz speed, one arc carrying all the current", "m/s", 1.0, "formula", "", "the same total current through one spot (theory.lorentz_speed)", r"u_1=\frac{I}{2\pi\sigma_j}\sqrt{\mu_0/\rho}", G_FLOW, "scale"),
-    "u_M": ("Marangoni surface speed", "m/s", 1.0, "formula", "", "thermocapillary flow under the peak heat flux (theory.marangoni_speed, as in design.summarize). With merged spots the Lorentz and thermocapillary drives cross at 59-130 A per arc (530-1180 A for an isolated spot), so at 115 A per arc they are comparable in the bulk; the Marangoni share of the work varies 51-94 % across the 3-D runs", r"u_M=\sqrt{|\gamma_T|\,q\sqrt{\alpha\nu}/(\mu k)}", G_FLOW, "scale"),
-    "t_mix": ("Mixing time of the liquid, lower bound", "s", 1.0, "formula", "lower bound", "chaotic stirring at the Marangoni speed over the liquid size (design.summarize); homogenisation is limited by the skull, not by this", r"t\ge\frac{L}{2u}\ln\frac{uL}{D}", G_FLOW, "scale"),
-    "flips": ("Melts to homogeneity (estimate, capped at 20)", "melts", 1.0, "reduced model", "compartment estimate, capped at 20", "compartment estimate: each melt mixes melt fraction x (1 - exp(-t_liquid/t_mix)); melts to bring the unmixed part below 1 %, reported as 20 (the cap, design.FLIP_CAP) when more are needed or nothing mixes (design.summarize). In the 3-D flip-and-remelt runs one flip homogenises 3.4 cm3 and 10 cm3 needs 3-4 melts of 60 s", r"n=\ln 0.01/\ln(1-f(1-e^{-t_\ell/t_m}))", G_FLOW, "volume"),
-    "al_mg": ("Al lost per melt (lower bound)", "mg", 1.0, "reduced model", "lower bound for the assumed geometry", "evaporation through the argon film, integrated over the cycle (design.summarize); a lower bound for the assumed geometry, since the resolved 3-D runs keep the hot spot near boiling; the comparison with the measured Al retention rests on an assumed melt history", r"\int\dot m_{\rm Al}\,dt", G_EVAP, "pressure"),
-    "d_al_wt": ("Al change per melt (lower bound)", "wt.%", 1.0, "reduced model", "lower bound for the assumed geometry", "Al lost minus 6 % of the total mass lost, over the button mass (design.summarize); a lower bound for the assumed geometry", r"100\,(m_{\rm Al}-0.06\,m)/M", G_EVAP, "pressure"),
+    "u_M": ("Marangoni surface speed", "m/s", 1.0, "formula", "", "thermocapillary flow under the peak heat flux (theory.marangoni_speed, as in design.summarize). With merged spots the Lorentz and thermocapillary drives cross at 59-130 A per arc (530-1180 A for an isolated spot), so at 115 A per arc they are comparable in the bulk, and the Marangoni share of the work varies 51-94 % across the 3-D runs", r"u_M=\sqrt{|\gamma_T|\,q\sqrt{\alpha\nu}/(\mu k)}", G_FLOW, "scale"),
+    "t_mix": ("Mixing time of the liquid, lower bound", "s", 1.0, "formula", "lower bound", "chaotic stirring at the Marangoni speed over the liquid size (design.summarize), and homogenisation is limited by the skull and not by this", r"t\ge\frac{L}{2u}\ln\frac{uL}{D}", G_FLOW, "scale"),
+    "flips": ("Melts to homogeneity (estimate, capped at 20)", "melts", 1.0, "reduced model", "compartment estimate, capped at 20", "compartment estimate in which each melt mixes melt fraction x (1 - exp(-t_liquid/t_mix)), with melts counted to bring the unmixed part below 1 % and reported as 20 (the cap, design.FLIP_CAP) when more are needed or nothing mixes (design.summarize). In the 3-D flip-and-remelt runs one flip homogenises 3.4 cm3 and 10 cm3 needs 3-4 melts of 60 s", r"n=\ln 0.01/\ln(1-f(1-e^{-t_\ell/t_m}))", G_FLOW, "volume"),
+    "al_mg": ("Al lost per melt (lower bound)", "mg", 1.0, "reduced model", "lower bound for the assumed geometry", "evaporation through the argon film, integrated over the cycle (design.summarize), a lower bound for the assumed geometry since the resolved 3-D runs keep the hot spot near boiling. The comparison with the measured Al retention rests on an assumed melt history", r"\int\dot m_{\rm Al}\,dt", G_EVAP, "pressure"),
+    "d_al_wt": ("Al change per melt (lower bound)", "wt.%", 1.0, "reduced model", "lower bound for the assumed geometry", "Al lost minus 6 % of the total mass lost, over the button mass (design.summarize), a lower bound for the assumed geometry", r"100\,(m_{\rm Al}-0.06\,m)/M", G_EVAP, "pressure"),
 }
 GREY = ("al_mg", "d_al_wt")
 
@@ -275,9 +275,9 @@ def instant(p):
     """Tier 1: every output with value, interval, unit, provenance and formula; plus the transient design model."""
     t0 = time.time()
     out, st = _instant(tuple(sorted(p.items())))
-    warn = (["the melt surface reaches the boiling point: outside the validity of the model"] if st["boiling"] else [])
-    warn += ["the mass loss reached the button mass and was capped: outside the validity of the model"] if st["al_clamped"] else []
-    warn += [] if st["melted"] else ["the button does not melt through during the arc time: the time to full melt is not defined"]
+    warn = (["the melt surface reaches the boiling point, which is outside the validity of the model"] if st["boiling"] else [])
+    warn += ["the mass loss reached the button mass and was capped, which is outside the validity of the model"] if st["al_clamped"] else []
+    warn += [] if st["melted"] else ["the button does not melt through during the arc time, so the time to full melt is not defined"]
     return dict(outputs=out, warnings=warn, state=st, wall_ms=1e3 * (time.time() - t0), command=command("instant", p))
 
 
@@ -324,7 +324,7 @@ def run_job(p, out, frames=20, dt_scale=1.0):
         try:
             st = pool.run(st, s["t_melt"] / frames, log=hist)
         except FloatingPointError as e:  # keep the frames so far and say where it stopped
-            err = f"stopped early: {e} (the grid is too coarse for this case; try more cells)"
+            err = f"stopped early ({e}). The grid is too coarse for this case, so try more cells"
             break
         if i == frames // 2 - 1:
             T_, f = pool.thermo(st["h"])
@@ -361,7 +361,7 @@ class Jobs:
             if (d / "result.json").exists() or (self.running() and self.key == key):
                 return key
             if self.running():
-                raise BadInput("a 3-D run is in progress: cancel it or wait")
+                raise BadInput("a 3-D run is in progress, so cancel it or wait")
             shutil.rmtree(d, ignore_errors=True)
             d.mkdir(parents=True)
             (d / "params.json").write_text(json.dumps(p))
@@ -552,7 +552,7 @@ class Handler(BaseHTTPRequestHandler):
             if method == "GET" and m:
                 f = ROOT / "site" / "data" / m.group(1)
                 if not f.is_file():
-                    return self.send(404, dict(error="site data missing: run python scripts/build_site.py"))
+                    return self.send(404, dict(error="site data missing, so run python scripts/build_site.py"))
                 return self.send(200, f.read_bytes(), "application/json" if f.suffix == ".json" else "application/octet-stream")
             if method == "GET" and url.path == "/api/meta":
                 return self.send(200, meta())
@@ -597,7 +597,7 @@ class Handler(BaseHTTPRequestHandler):
 def serve(host="127.0.0.1", port=8765):
     Handler.hosts = Handler.hosts | {host}
     if host not in ("127.0.0.1", "localhost", "::1"):
-        print(f"warning: listening on {host}: anyone who can reach this address can use the page (no authentication)", flush=True)
+        print(f"warning: listening on {host}, so anyone who can reach this address can use the page (no authentication)", flush=True)
     srv = ThreadingHTTPServer((host, port), Handler)
     threading.Thread(target=instant, args=(validate({})[0],), daemon=True).start()  # import and compile while the page loads
     print(f"AlloyBot furnace model on http://{'localhost' if host == '127.0.0.1' else host}:{srv.server_address[1]}/  (Ctrl-C stops)", flush=True)

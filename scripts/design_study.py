@@ -253,7 +253,7 @@ def ensemble():
     json.dump(dict(ensemble="F1 + F3 (used below)", effective_samples=ess(sets["F1 + F3 (used below)"]), params={k: q5(k, sets["F1 + F3 (used below)"]) for k in D.NAMES},
                    variants={lab: dict(effective_samples=ess(w), params={k: q5(k, w) for k in ("h", "h_liquid", "nu", "qa", "film", "width")}) for lab, w in sets.items()},
                    facts=facts_block,
-                   nu_note=f"the effective Nusselt number absorbs model discrepancy: the 3-D runs fit 3, the observations push it to a median near {q5('nu', sets['F1 + F3 (used below)'])['p50']:.0f}, and no "
+                   nu_note=f"the effective Nusselt number absorbs model discrepancy. The 3-D runs fit 3 and the observations push it to a median near {q5('nu', sets['F1 + F3 (used below)'])['p50']:.0f}. No "
                            "separate discrepancy term is modelled",
                    units=dict(h="W/m2K, solid contact", h_liquid="W/m2K, liquid contact", film="m", pressure="Pa", gap="m", r_tip="m", tilt="deg"),
                    source="scripts/design_study.py ensemble"), open(OUT / "posterior.json", "w"), indent=1)
