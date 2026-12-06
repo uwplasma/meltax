@@ -5,9 +5,9 @@ Kube group ([Selvaraj, Boonpetch, Dutta, Pek and Kube, Research Square 2026](htt
 It couples a 3-D model of the four arcs to a 3-D model of the melting button, checks both against closed-form
 estimates, and carries the uncertain inputs through a fast reduced model calibrated on published observations
 together with an assumed melting history. It finds that splitting the current among four arcs cuts the gas thrust on
-the melt to at most 0.20 of one arc of the same total current. The 3-D simulations do not confirm this bound: the
-time-averaged downward momentum flux of four arcs is 0.24, 0.42 and 1.27 of that of one 460 A arc at 25, 50 and 75 % of
-the tip height on the 0.2 mm grid and 0.03, 0.09 and 0.28 on the 0.14 mm grid. The stirring of the liquid falls only to 0.63-0.80, because the four currents merge in the melt. With
+the melt to at most 0.20 of one arc of the same total current. The time-averaged downward momentum flux of four arcs over that of one 460 A
+arc is 0.24, 0.42 and 1.27 at 25, 50 and 75 % of the tip height on the 0.2 mm grid and 0.03, 0.09 and 0.28 on the 0.14 mm
+grid. The ratios change several-fold with the grid, so the simulations neither confirm nor refute the bound. The stirring of the liquid falls only to 0.63-0.80, because the four currents merge in the melt. With
 molecular transport, the computed melt surface approaches boiling, and the solid skull limits homogenisation and button
 size more than stirring does. Neither the resolved flow nor a standard eddy-viscosity closure supplies the 8-9 times
 transport that the weld match needs. The hearth contact and the anode heat are the inputs that a few device measurements would
@@ -117,8 +117,8 @@ the four electrodes is 20.2 V on both grids. At 4 x 80 A the period is 2.34 ms (
 (19 ms record), so period times current is constant within 7 %; with the minmod advection limiter the period at 0.2 mm is 1.73 ms
 ([arc README](results/arc/README.md)). A run at 0.1 mm has not finished. Where the channels are separate, four arcs at 35 deg deliver at most 0.20 of the vertical gas thrust
 of one arc of the same total current. The time-averaged downward momentum flux of the four arcs over that of one 460 A arc
-is 0.24 / 0.42 / 1.27 at 25 / 50 / 75 % of the tip height: near the tips 20 % above the bound, and further down the
-downward momentum is in slow dense gas, not in jets. The simulations do not confirm the bound. Counting the tip-plane
+is 0.24 / 0.42 / 1.27 at 25 / 50 / 75 % of the tip height on the 0.2 mm grid and 0.03 / 0.09 / 0.28 on the 0.14 mm grid.
+The ratios change several-fold with the grid, so the simulations neither confirm nor refute the bound. Counting the tip-plane
 current through the top face of the first cell (`Arc.plane_face`, not the default) raises the tip pressure from 487 to
 556 Pa and the jet speed from 167 to 178 m/s at 200 A; the deficit against Hsu remains 36-45 % and is not explained. A
 Bennett-pinch test reproduces the analytic pressure within 2 %. The anode heat-flux width is set by the spread of the
@@ -178,8 +178,8 @@ button where the 3-D run melts 0.33 ([model_error.json](results/design/model_err
 - Arc benchmarks: peak temperature, outer isotherm radii and mass flow are reproduced; jet momentum is about half the
   computed reference, the anode heat-flux width 10-55 % narrower (25-55 % for the Gaussian fit) and the arc pressure 60-70 % lower than measured, and
   the axis is 3-4 kK too cold near the tip. Anode maps and gas thrust are therefore the least reliable outputs.
-- The gas-thrust bound (1/N) cos(tilt) = 0.20 is not confirmed by the 3-D simulations (time-averaged ratios 0.24 / 0.42 /
-  1.27), and the closed-form estimate of how far neighbouring arcs bend fails for simulated pairs
+- The gas-thrust bound (1/N) cos(tilt) = 0.20 is neither confirmed nor refuted by the 3-D simulations (time-averaged ratios 0.24 / 0.42 /
+  1.27 at 0.2 mm, 0.03 / 0.09 / 0.28 at 0.14 mm), and the closed-form estimate of how far neighbouring arcs bend fails for simulated pairs
   ([scaling.md](results/arc/scaling.md)). The property table has no Ar2+ and is invalid above about 22 kK (Ar2+ is 7 % of Ar+ there); the peak
   temperature of the four-arc run exceeds 20 kK in 28 % of its samples.
 - The four-arc flow does not reach a steady state in the simulations; its dominant period is 1.67 ms at 0.2 mm
