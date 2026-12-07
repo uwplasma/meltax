@@ -433,7 +433,8 @@ def turbulence(name="foot2.5_gauss_3.4drop", n=32, top=24.0, t_spin=10.0, t_rec=
     print(f"turbulence {name} les={les} n={n}: Ts max {res['T_surf_max']} u {res['u_surf_max']} ratio {ratio:.3g} wall {res['wall_s']:.0f} s", flush=True)
 
 
-def depression(cases=("furnace_foot2.5_gauss_3.4drop_n32", "furnace_foot6_gauss_3.4drop_n32", "furnace_foot2.5_mix3_3.4drop_n32", "furnace_foot2.5_mix9_3.4drop_n32"),
+def depression(cases=("furnace_foot2.5_gauss_3.4drop_n32", "furnace_foot6_gauss_3.4drop_n32", "furnace_foot2.5_mix3_3.4drop_n32", "furnace_foot2.5_mix9_3.4drop_n32",
+                      "furnace_mean_w1_3.4drop_n32", "furnace_mean_w2_3.4drop_n32", "furnace_mean_w1_25drop_n32", "furnace_mean_w2_25drop_n32", "furnace_two_gauss_10drop_n32"),
                pressure_map="alloybot_4x115_250um_conducting_cathode1"):
     """Surface depression of the pool from the linearised pressure balance (rho g - gamma lap) zeta = p_arc + p_recoil on
     the top cells of each run's final state, p_arc the anode-pressure map of the arc model. Below the boiling point, under
