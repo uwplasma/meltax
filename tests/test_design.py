@@ -2,6 +2,7 @@
 import jax
 import jax.numpy as jnp
 import numpy as np
+import pytest
 
 from alloybot import design as D
 from alloybot import pool as P
@@ -53,7 +54,7 @@ def test_energy_is_conserved():
 def test_contact_conductance_at_both_prior_limits():
     lo = run(dict(h=jnp.asarray(D.PRIOR["h"][0]), h_liquid=jnp.asarray(D.PRIOR["h_liquid"][0])))
     hi = run(dict(h=jnp.asarray(D.PRIOR["h"][1]), h_liquid=jnp.asarray(D.PRIOR["h_liquid"][1])))
-    assert lo["melt_max"] > D.FULL and lo["skull"] < 0.5e-3
+    assert lo["skull_min"] <= D.FULL and lo["skull"] < 0.5e-3
     assert hi["melt"] < lo["melt"] and hi["skull"] > 5e-4
     assert lo["T_cool10"] > hi["T_cool10"]  # the cooling curve after arc-off measures h
     # Hearth power is not ordered between these two-state limits: the low limit melts through and then sits on the liquid
@@ -76,10 +77,16 @@ def test_gradient_matches_central_difference():
 
 
 def test_time_to_full_melt_does_not_depend_on_arc_time():
-    a, b = run(t_on=20.0, n=32), run(t_on=30.0, n=32)  # D.FULL = 0.965 is the 32-cell threshold (at most one bottom cell solid)
+    a, b = run(t_on=20.0), run(t_on=30.0)
     assert a["melts_fully"] == 1.0 and abs(a["t_full"] - b["t_full"]) < 1e-9
     never = run(currents=(115.0, 0.0, 0.0, 0.0), geometry=(25e-3, 12.7e-3))
     assert never["melts_fully"] == 0.0 and np.isinf(never["t_full"])
+
+
+@pytest.mark.parametrize("volume", [3.4e-6, 10e-6])
+def test_time_to_full_melt_does_not_depend_on_the_grid(volume):
+    t = [float(D.predict(NOM, volume=volume, t_on=60.0, t_end=60.0, n=n)["t_full"]) for n in (16, 32, 64)]
+    assert all(np.isfinite(t)) and max(t) - min(t) < 0.03 * min(t), t
 
 
 def test_two_state_contact_is_smooth_and_chatter_free():
@@ -113,5 +120,5 @@ def test_current_for_full_melt_falls_with_arc_time_and_is_inside_the_bracket():
     assert all(lo + 1.0 < x < hi - 1.0 for x in I), I
     assert I[0] >= I[1] - 0.5 and I[1] >= I[2] - 0.5, I
     assert I[0] > I[2] + 1.0, I  # a 5 s arc needs clearly more current than a 120 s one
-    melt = lambda c: float(D.predict(NOM, currents=(c,) * 4, volume=vol, t_on=30.0, t_end=60.0, n=16)["melt_max"])
-    assert melt(I[1] * 1.01) >= D.FULL > melt(I[1] * 0.95)
+    skull = lambda c: float(D.predict(NOM, currents=(c,) * 4, volume=vol, t_on=30.0, t_end=60.0, n=16)["skull_min"])
+    assert skull(I[1] * 1.01) <= D.FULL < skull(I[1] * 0.95)

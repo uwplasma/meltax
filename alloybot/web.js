@@ -204,10 +204,10 @@
     const uM = qq > 0 ? Math.sqrt(Math.abs(V.dgamma_dT) * (qq + 1.0) * Math.sqrt((V.k_liq / (V.rho * V.cp_liq)) * (V.mu / V.rho)) / (V.mu * V.k_liq)) : 0;
     const tLiq = H.melt.reduce((u, v, i) => u + dt[i] * H.on[i] * v, 0), Lm = Math.max(at("melt") * volume ** (1 / 3), 1e-4), um = Math.max(uM, 1e-9);
     const tmix = uM > 0 ? 0.5 * Lm / um * Math.log(um * Lm / 5e-9) : Infinity, mixed = Math.min(Math.max(at("melt") * (1 - Math.exp(-tLiq / tmix)), 1e-3), 0.999);
-    const i10 = argmin(H.t.map(x => Math.abs(x - (tOn + 10)))), i30 = argmin(H.t.map(x => Math.abs(x - (tOn + 30)))), tFull = firstCrossing(H.t, H.melt, D.dsn.FULL);
+    const i10 = argmin(H.t.map(x => Math.abs(x - (tOn + 10)))), i30 = argmin(H.t.map(x => Math.abs(x - (tOn + 30)))), tFull = firstCrossing(H.t, H.skull.map(x => -x), -D.dsn.FULL); // skull down to design.FULL (m)
     const ns = Math.max(nS, 1), sj = V.sigma_j, ring = sI / (2 * PI * Math.sqrt(sj ** 2 + 0.5 * rf ** 2 * (ns > 1))) * Math.sqrt(D.const.MU0 / V.rho), single = sI / ns / (2 * PI * sj) * Math.sqrt(D.const.MU0 / V.rho);
     const Ttr = Math.max(...H.T_top);
-    const out = { melt: at("melt"), melt_max: Math.max(...H.melt), t_full: tFull, melts_fully: isFinite(tFull) ? 1 : 0, t_full_or_ton: isFinite(tFull) ? tFull : tOn, skull: at("skull"),
+    const out = { melt: at("melt"), melt_max: Math.max(...H.melt), skull_min: Math.min(...H.skull), t_full: tFull, melts_fully: isFinite(tFull) ? 1 : 0, t_full_or_ton: isFinite(tFull) ? tFull : tOn, skull: at("skull"),
       T_top: Math.min(at("T_top"), Tb), T_spot: Math.min(at("T_spot"), Tb), superheat: at("melt") > 0.01 ? Math.max(at("T_liquid") - V.T_liq, 0) : 0,
       P_rad: at("P_rad"), P_evap: at("P_evap"), P_hearth: at("P_hearth"), P_side: at("P_side"), al_mg: al * 1e6, mass_mg: lost * 1e6,
       d_al_wt: 100 * (al - wAl * lost) / Math.max(mass - lost, 1e-12), loss_capped: lostRaw >= mass ? 1 : 0, u_M: hot ? uM : 0, t_mix: tmix, efolds: tLiq / tmix,

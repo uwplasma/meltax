@@ -141,8 +141,9 @@ def calibrate():
              "%.0f %%" % (100 * rms(err4[k])), "%.0f %%" % (100 * np.max(np.abs(err4[k])))] for k, v in err.items()]
     txt = ["# Reduced model against the 3-D pool runs", "",
            f"Liquid conductivity multiplier Nu = {nu:g}, the best of {nus.tolist()} on furnace_edge_base_n24 (melt history, skull, hearth power); "
-           "every other row is a prediction. Inputs per run: its landed power, peak flux, number of spots, contact conductance, emissivity 0.30 "
-           "(the 3-D runs predate the change to 0.39), 1 mm film. Melt-fraction and skull errors are relative to max(value, 0.05) and "
+           "every other row is a prediction. Inputs per run: its landed power, peak flux, number of spots, contact conductance, 1 mm film, and "
+           "the emittance of that run: 0.30 for the single-conductance runs, which predate the change, and 0.39 solid / 0.32 liquid for the "
+           "two-state runs (two_*, foot*, mean_*). Melt-fraction and skull errors are relative to max(value, 0.05) and "
            "max(value, 0.1 mm). Error summary over the runs other than the fitted one:", "",
            table(["output", "runs", "median error", "rms error", "max |error|", "rms without the 4 mm button", "max without it"], summ), "",
            "The 4 mm button (edge_small_button_n24) is the one large outlier: the 3-D run melted it at 4400 K with the evaporation law of that "
@@ -191,7 +192,8 @@ def run(P, **kw):
     return {k: np.concatenate([np.asarray(o[k]) for o in outs]) for k in outs[0]}
 
 
-FULL = D.FULL  # melt fraction counted as a full melt
+FULL = D.FULL  # skull thickness (m) at or below which the button counts as melted through
+SKULL_W = 0.05e-3  # m: width of the soft step on the thinnest skull (about 0.005 of the button height, the former step in melt fraction)
 N_CYCLES, AL_SIGMA = 5, 0.6  # Ti-6Al-4V melts per button (assumed: the 5 x 2 min of the Fig. 6c test); EDX +-1 at.% ~ +-0.6 wt.% Al
 
 
@@ -213,8 +215,8 @@ def facts(o34, o25, o26, o26t=None):
         out["F3t"] = np.exp(-0.5 * ((o26t["d_al_wt"] - 0.1) / AL_SIGMA) ** 2) * s((0.02 - mt) / 0.003)
         out["F3t_al_only"] = np.exp(-0.5 * ((o26t["d_al_wt"] - 0.1) / AL_SIGMA) ** 2)
     return dict(out, F3_al_only=np.exp(-0.5 * ((loss - 0.1) / AL_SIGMA) ** 2),
-                F1=s((o34["melt_max"] - FULL) / 0.005), F3=np.exp(-0.5 * ((loss - 0.1) / AL_SIGMA) ** 2) * s((0.02 - mass) / 0.003),
-                F2a=s((o25["melt_max"] - FULL) / 0.005), F2b=s((FULL - o25["melt_max"]) / 0.005))
+                F1=s((FULL - o34["skull_min"]) / SKULL_W), F3=np.exp(-0.5 * ((loss - 0.1) / AL_SIGMA) ** 2) * s((0.02 - mass) / 0.003),
+                F2a=s((FULL - o25["skull_min"]) / SKULL_W), F2b=s((o25["skull_min"] - FULL) / SKULL_W))
 
 
 FACTS = [  # name, what, source, status
@@ -464,7 +466,7 @@ def size_limits(P=None):
     """(iii) largest button fully molten at 4 x 115 A in 120 s; current per electrode for a full melt of 25 cm3 against
     arc time, with the time the reduced model needs to reach its steady melt fraction. Returns (record, markdown lines)."""
     P = members() if P is None else P
-    vmax = jax.jit(jax.vmap(lambda p: jnp.exp(D.edge(lambda lv: D.predict(p, volume=jnp.exp(lv))["melt_max"], jnp.log(1e-6), jnp.log(50e-6)))))(P)
+    vmax = jax.jit(jax.vmap(lambda p: jnp.exp(D.edge(lambda lv: D.predict(p, volume=jnp.exp(lv))["skull_min"], jnp.log(1e-6), jnp.log(50e-6)))))(P)
     I = {t: np.asarray(jax.jit(jax.vmap(lambda p: D.current_for_full_melt(p, 25e-6, t)))(P)) for t in SIZE_TIMES}
     q = lambda a: "%.3g [%.3g, %.3g]" % tuple(np.percentile(a, [50, 16, 84]))
     # melt fraction of 25 cm3 at 4 x 115 A against time, one 600 s arc (median member trajectory)
@@ -506,7 +508,7 @@ def sizes():
 def robust(P, currents, t_on, volume, risk=1.0, p_melt=0.9):
     """Mean + risk x std of Al loss per cycle, with a penalty when the chance of a full melt falls below p_melt."""
     o = jax.vmap(lambda p: D.predict(p, currents=currents, t_on=t_on, volume=volume))(P)
-    full = jnp.mean(jax.nn.sigmoid((o["melt_max"] - FULL) / 0.004))
+    full = jnp.mean(jax.nn.sigmoid((FULL - o["skull_min"]) / (0.8 * SKULL_W)))
     return jnp.mean(o["al_mg"]) + risk * jnp.std(o["al_mg"]) + 1e4 * jax.nn.relu(p_melt - full) ** 2, (full, o)
 
 
@@ -606,7 +608,7 @@ def predict_table():
             rows.append([name, "%.3g" % np.median(x), "[%.3g, %.3g]" % tuple(np.percentile(x, [16, 84])), dom, CHANGES.get(k, "")])
         blocks += [f"## {lab}", "", table(["observable", "median", "68 % interval", "dominant unknown", "changes with"], rows), ""]
     write("predictions.md", "\n".join(["# Predictions for the next runs", "",
-                                       "Time to full melt is the first time the melt fraction reaches design.FULL, over the members that melt through; the next row gives the "
+                                       "Time to full melt is the first time the skull is design.FULL (1 mm) thin or thinner, over the members that melt through; the next row gives the "
                                        "share that does. 96 members of the F1+F3-conditioned ensemble (F1, 3.4 cm3 melts: published button, assumed 2-min melt; F3, Al 6.5 -> 6.4 wt.%: published composition, assumed melt history and mass; ensemble.md). Interval: 16-84 % of the "
                                        "ensemble; it covers the unknown inputs only, not the reduced model's own error (results/design/validation.md). Dominant unknown: "
                                        "largest mean squared derivative in the copula variable. 'changes with': arc = outputs set by the arc model's anode heat and its spread (fitted to the time-accurate runs, priors "
@@ -629,7 +631,7 @@ def opmap(nv=13, ni=14):
     vol, cur = np.geomspace(1e-6, 30e-6, nv), np.geomspace(20.0, 250.0, ni)
     V_, I_ = (a.ravel() for a in np.meshgrid(vol, cur, indexing="ij"))
     tb = float(D.t_boil(101325.0))
-    keys = ("melt_max", "T_spot", "al_mg", "t_full")
+    keys = ("melt_max", "skull_min", "T_spot", "al_mg", "t_full")
     f = jax.jit(jax.vmap(lambda v, i, h: {k: D.predict(dict(base, h=h), currents=(i,) * 4, volume=v)[k] for k in keys}, (0, 0, None)))
     M = {}
     for lab, h in zip(("h16", "h50", "h84"), hq):
@@ -637,7 +639,7 @@ def opmap(nv=13, ni=14):
         M[lab] = {k: np.asarray(o[k]).reshape(nv, ni) for k in keys}
     json.dump(dict(volume_cm3=(vol * 1e6).tolist(), current_A=cur.tolist(), h=dict(zip(("h16", "h50", "h84"), hq.tolist())), fixed={k: float(v) for k, v in base.items()}, T_boil=tb, t_on=120.0,
                    maps={lab: {k: np.where(np.isfinite(m[k]), m[k], -1.0).tolist() for k in keys} for lab, m in M.items()},
-                   note="t_full = -1 where the button never melts through; full melt = melt fraction >= design.FULL"), open(OUT / "operating_map.json", "w"))
+                   note="t_full = -1 where the button never melts through; full melt = skull <= design.FULL (m)"), open(OUT / "operating_map.json", "w"))
     X, Y = np.meshgrid(cur, vol * 1e6)
     plt.rcParams.update({"font.size": 8})
 
@@ -647,7 +649,7 @@ def opmap(nv=13, ni=14):
         cl = ax.contour(X, Y, z, levels=levels[::2], colors="k", linewidths=0.4)
         ax.clabel(cl, fmt=fmt, fontsize=6)
         for lab, ls in (("h16", ":"), ("h84", "--"), ("h50", "-")):
-            ax.contour(X, Y, M[lab]["melt_max"], levels=[FULL], colors="w", linestyles=ls, linewidths=1.2)
+            ax.contour(X, Y, M[lab]["skull_min"], levels=[FULL], colors="w", linestyles=ls, linewidths=1.2)
         ax.plot([115, 115], [3.4, 25], "o", mfc="none", mec="r", ms=6)
         for v in (3.4, 25):
             ax.annotate(f"{v:g} cm$^3$", (115, v), (5, 3), textcoords="offset points", color="r", fontsize=7)
@@ -660,7 +662,7 @@ def opmap(nv=13, ni=14):
 
     fig, axs = plt.subplots(1, 3, figsize=(11, 3.6), constrained_layout=True)
     m = M["h50"]
-    panel(axs[0], m["melt_max"], np.linspace(0, 1, 11), "viridis", "melt-through fraction", "%.1f")
+    panel(axs[0], m["melt_max"], np.linspace(0, 1, 11), "viridis", "largest melt fraction", "%.1f")
     panel(axs[1], m["T_spot"] / tb, np.linspace(0.5, 1.0, 11), "magma", f"peak surface T / boiling point ({tb:.0f} K)", "%.2f")
     panel(axs[2], np.maximum(m["al_mg"], 1e-3), np.geomspace(1e-2, 1e3, 11), "cividis", "Al lost per melt (mg)", "%.2g", log=True)
     fig.suptitle(f"Reduced model at h = {hq[1]:.2g} W/m$^2$K (solid contact, median of the F1+F3 ensemble; h_liquid, Nu, qa, film at their medians)\nwhite: full-melt boundary at h = "

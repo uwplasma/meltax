@@ -41,8 +41,11 @@ TH = types.SimpleNamespace(**{k: f for k, f in _g.items() if inspect.isfunction(
 V = M.V
 FLIP_CAP = 20.0  # compartment estimate of melts to homogeneity beyond this is reported as not reached (inf)
 WT_AL = M.WT["Al"][0] / 100.0  # nominal Al mass fraction of Ti-6Al-4V
-FULL = 0.965  # melt fraction counted as melted through: at most one bottom cell (H/32) solid. With two-state contact the
-# bottom cell settles part-molten where the solid and liquid conductances bracket the hearth flux.
+FULL = 1.0e-3  # m: the button counts as melted through once its solid skull is this thin or thinner. 1 mm is k_sol / h_liquid
+# (24.6 W/mK over 2.9e4 W/m2K, the nominal liquid contact): below it the contact, not the skull, carries the resistance to
+# the hearth. With two-state contact the bottom cell settles part-molten, so the skull of the column shrinks with the cell
+# toward the thin steady value; a threshold on the melt fraction (formerly 0.965) moved with the grid, 1 mm is resolved by
+# the 16-cell column (cells 0.67-0.77 mm for 3.4-25 cm3). Mirrored in web.js (D.dsn.FULL).
 NEWTON = 6  # Newton sweeps per implicit step; the residual left, in kelvin, is the 'residual' column of the history
 NU_FILE = RES / "design" / "nu.json"  # liquid conductivity multiplier standing in for convection, fitted by scripts/design_study.py
 NU = json.loads(NU_FILE.read_text())["nu"] if NU_FILE.exists() else 4.0
@@ -374,9 +377,9 @@ def summarize(hist, t_on, volume, qpk, T_boil=None):
     mixed = jnp.clip(at("melt") * (1 - jnp.exp(-t_liq / tmix)), 1e-3, 0.999)
     i10 = jnp.argmin(jnp.abs(H["t"] - (t_on + 10.0)))
     i30 = jnp.argmin(jnp.abs(H["t"] - (t_on + 30.0)))
-    t_full = first_crossing(H["t"], H["melt"], FULL)
+    t_full = first_crossing(H["t"], -H["skull"], -FULL)  # first time the skull is FULL thin
     Tb = jnp.inf if T_boil is None else T_boil
-    return dict(melt=at("melt"), melt_max=jnp.max(H["melt"]), t_full=t_full, melts_fully=jnp.isfinite(t_full).astype(float),
+    return dict(melt=at("melt"), melt_max=jnp.max(H["melt"]), skull_min=jnp.min(H["skull"]), t_full=t_full, melts_fully=jnp.isfinite(t_full).astype(float),
                 t_full_or_ton=jnp.where(jnp.isfinite(t_full), t_full, t_on), skull=at("skull"), T_top=jnp.minimum(at("T_top"), Tb),
                 T_spot=jnp.minimum(at("T_spot"), Tb), superheat=jnp.where(at("melt") > 0.01, jnp.maximum(at("T_liquid") - V["T_liq"], 0.0), 0.0),
                 P_rad=at("P_rad"), P_evap=at("P_evap"), P_hearth=at("P_hearth"), P_side=at("P_side"), al_mg=al * 1e6, mass_mg=lost * 1e6,
@@ -412,12 +415,12 @@ def edge(fun, lo, hi, it=14, up=True):
     """Edge of full melt by bisection; ``up``: full melt below the edge (volume), else above it (current)."""
     for _ in range(it):
         mid = 0.5 * (lo + hi)
-        ok = (fun(mid) >= FULL) == up
+        ok = (fun(mid) <= FULL) == up  # fun: the thinnest skull of the cycle
         lo, hi = jnp.where(ok, mid, lo), jnp.where(ok, hi, mid)
     return 0.5 * (lo + hi)
 
 
 def current_for_full_melt(p, volume, t_on, n=32, lo=None, hi=None):
-    """Current per electrode (4 equal electrodes) at which ``volume`` reaches FULL by the end of the cycle (arc time
-    t_on, then 30 s of cooling, which cannot raise the melt fraction)."""
-    return edge(lambda I: predict(p, currents=(I,) * 4, volume=volume, t_on=t_on, t_end=t_on + 30.0, n=n)["melt_max"], I_BOUNDS[0] if lo is None else lo, I_BOUNDS[1] if hi is None else hi, up=False)
+    """Current per electrode (4 equal electrodes) at which ``volume`` melts through (skull down to FULL) by the end of the
+    cycle (arc time t_on, then 30 s of cooling, which cannot thin the skull)."""
+    return edge(lambda I: predict(p, currents=(I,) * 4, volume=volume, t_on=t_on, t_end=t_on + 30.0, n=n)["skull_min"], I_BOUNDS[0] if lo is None else lo, I_BOUNDS[1] if hi is None else hi, up=False)
