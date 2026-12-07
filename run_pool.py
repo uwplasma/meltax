@@ -782,7 +782,7 @@ def furnace_report():
            "Validity: % of the button top whose top-cell temperature exceeds 0.9 T_boil (3227 K). Below the boiling point the vapour",
            "momentum flux is below 2 Pa against the 450 Pa arc pressure (ASSUMPTIONS 30), so the flat surface fails only where the face boils.",
            "Runs before the Stefan-flow fix (no `_stefan` in the name) used the Fick film law, emittance 0.30 and the earlier arc maps.", "",
-           "| case | n | t (s) | melt fraction | change, last 5 s | skull mean (mm) | T surface max (K) | u peak | u surface | u rms | force shares (%) | mixing time (s) | Al loss film / vacuum (mg/s) | landed (W) | area hot (%) |",
+           "| case | n | t (s) | melt fraction | change, last 5 s | skull mean (mm) | T surface max (K) | u peak | u surface | u rms | force shares (%) | mixing time (s) | Al loss film / vacuum (mg/s) | landed (W) | top cells > 0.9 T_boil (%) |",
            "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"] + rows
     (OUT / "furnace.md").write_text("\n".join(out) + "\n")
     print("\n".join(out))
@@ -1241,8 +1241,7 @@ def foot_report(bound_wt=0.7):
     out = ["# Foot-ring radius, flux width, arc power and transport: 3.4 cm3, 4 x 115 A, two-state contact (1e3 / 3e4), 30-60 s of melting (t column)", "",
            "Gaussian spots (pre-fix heat source), 32 cells across, top cell 29 um. Al through a 1 mm argon film: the rate at the end state,",
            "and the loss integrated over the melting time t (mg, and wt.% of the button); 'time to bound' = arc-on time to lose",
-           f"{bound_wt} wt.% (0.1 measured drop + 0.6 EDX uncertainty) at the end rate.",
-           "at that rate. The Ti-6Al-4V history is not published (alloybot_checks.md).", "",
+           f"{bound_wt} wt.% (0.1 measured drop + 0.6 EDX uncertainty) at the end rate. The Ti-6Al-4V history is not published (alloybot_checks.md).", "",
            "| case | t (s) | melt fraction | T surface max (K) | area at boiling (%) | u surface (m/s) | Al at end (mg/s) | Al lost in t (mg) | Al lost in t (wt.%) | time to bound (s) | shares L / M / B (%) | heat source | wall (h) |",
            "|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for f in sorted(OUT.glob("furnace_foot*_n*.json")):
