@@ -133,7 +133,8 @@ def simulate(name, button, nel, cur, n=32, t_melt=20.0, t_mix=10.0, T0=300.0, sa
                 marangoni=float((np.asarray(mar) * U[:2, :, :, -1]).sum(0).__mul__(dV[..., -1]).sum()),
                 gas_shear=float((np.asarray(gas) * U[:2, :, :, -1]).sum(0).__mul__(dV[..., -1]).sum()))
     liq, top = np.asarray(f) > 0.99, np.asarray(f[..., -1]) > 0.99
-    Ts, dA = np.asarray(pool.surface(T, pool.conductivity(T, f), s["t"])[0]), pool.d[0] * pool.d[1]
+    Ts, J = pool.evaporated(T, pool.conductivity(T, f), s["t"])  # Al flux tied to the face balance where it pins at boiling
+    Ts, dA = np.asarray(Ts), pool.d[0] * pool.d[1]
     cov = np.array([m["cov"] for m in mix]) / max(mix[0]["cov"], 1e-30)
     tm = np.array([m["t"] for m in mix]) - mix[0]["t"]
     below = np.nonzero(cov < 0.05)[0]
@@ -149,11 +150,11 @@ def simulate(name, button, nel, cur, n=32, t_melt=20.0, t_mix=10.0, T0=300.0, sa
                                      buoyancy=float(np.sqrt((np.asarray(buo) ** 2)[liq].mean())) if liq.any() else 0.0),
                T_surface=dict(max=float(Ts[top].max()) if top.any() else None, min=float(Ts[top].min()) if top.any() else None),
                al_loss_g_per_s=dict(vacuum=float((M.al_flux_vacuum(Ts) * top).sum() * dA * 1e3),
-                                    argon_film_1mm=float((np.asarray(M.evaporation(Ts, 1e-3)[0]["Al"]) * top).sum() * dA * 1e3)))
-    mh = np.array([(m["t"], m["melt_fraction"], m["al_loss_kg_s"], m["hot_fraction"]) for m in log])
+                                    argon_film_1mm=float((np.asarray(J["Al"] if pool.film == 1e-3 else M.evaporation(Ts, 1e-3)[0]["Al"]) * top).sum() * dA * 1e3)))
+    mh = np.array([(m["t"], m["melt_fraction"], m["al_loss_kg_s"], m["boil_fraction"]) for m in log])
     late = np.abs(mh[:, 1] - mh[-1, 1]) > 0.01  # steady: melt fraction within 0.01 of its final value from then on
     r, sk = np.hypot(pool.g["X"], pool.g["Y"])[..., 0] / R, ((1 - np.asarray(f)) * np.asarray(pool.metal) * dV / dA).sum(-1)
-    res.update(al_loss_mg=float(np.trapezoid(mh[:, 2], mh[:, 0]) * 1e6), hot_fraction=dict(end=float(mh[-1, 3]), mean_last_half=float(mh[mh[:, 0] > 0.5 * t_melt, 3].mean())),
+    res.update(al_loss_mg=float(np.trapezoid(mh[:, 2], mh[:, 0]) * 1e6), boil_fraction=dict(end=float(mh[-1, 3]), mean_last_half=float(mh[mh[:, 0] > 0.5 * t_melt, 3].mean())),
                top=float(kw.get("top", 1.0)), t_steady_s=float(mh[np.nonzero(late)[0][-1] + 1, 0]) if late.any() else 0.0, source=kw.get("maps") or "prescribed Gaussian spots",
                skull_mm={f"{lo:g}-{hi:g}R": float(sk[(r >= lo) & (r < hi)].mean() * 1e3) for lo, hi in ((0, 0.2), (0.2, 0.4), (0.4, 0.6), (0.6, 0.8), (0.8, 1.0))})
     (OUT / f"{name}_n{n}.json").write_text(json.dumps(res, indent=1))
@@ -434,11 +435,14 @@ def turbulence(name="foot2.5_gauss_3.4drop", n=32, top=24.0, t_spin=10.0, t_rec=
 
 def depression(cases=("furnace_foot2.5_gauss_3.4drop_n32", "furnace_foot6_gauss_3.4drop_n32", "furnace_foot2.5_mix3_3.4drop_n32", "furnace_foot2.5_mix9_3.4drop_n32"),
                pressure_map="alloybot_4x115_250um_conducting_cathode1"):
-    """Surface depression of the pool from the linearised pressure balance (rho g - gamma lap) zeta = p_arc + p_recoil, with
-    p_recoil = 0.54 p_sat(T) (Knight 1979; p_sat the summed Ti + Al partial pressures of metal.VAPOUR) on the top cells of
-    each run's final state and p_arc the anode-pressure map of the arc model; zeta is solved by FFT on a box three button
-    diameters wide (pressure zero outside the button), referred to its mean over the button (the volume is fixed).
-    Writes depression.json with the largest depression, the largest elevation and the pool depth under the deepest point."""
+    """Surface depression of the pool from the linearised pressure balance (rho g - gamma lap) zeta = p_arc + p_recoil on
+    the top cells of each run's final state, p_arc the anode-pressure map of the arc model. Below the boiling point, under
+    1 atm argon, the vapour leaves by diffusion and the net pressure on the surface is the momentum flux of the vapour,
+    p_recoil = m''^2 / rho_v, with m'' the evaporated mass flux of metal.evaporation (1 mm film) and rho_v = p_s M_v/(R T)
+    the vapour density at the face (ideal gas, p_s the summed partial pressures, M_v the flux-weighted molar mass). At
+    and above the boiling point (p_s >= p) the strong-evaporation limit 0.54 p_sat applies. zeta is solved by FFT on a box
+    three button diameters wide (pressure zero outside the button), referred to its mean over the button (the volume is
+    fixed). Writes depression.json with the largest depression, the largest elevation and the pool depth under the deepest point."""
     rows = []
     for case in cases:
         z = np.load(OUT / f"{case}.npz")
@@ -448,11 +452,17 @@ def depression(cases=("furnace_foot2.5_gauss_3.4drop_n32", "furnace_foot6_gauss_
         X, Y = np.meshgrid(x, x, indexing="ij")
         on = np.hypot(X, Y) <= R
         Ttop = z["T"][..., -1].astype(float)
-        pv = sum(act * 101325.0 * 10.0 ** (A + B / np.maximum(Ttop, 300.0)) for A, B, mm, act in M.VAPOUR.values())
+        Tf = np.maximum(Ttop, 300.0)
+        pv = M.vapour_pressure(Tf)
+        J = {e: np.asarray(v) for e, v in M.evaporation(Tf, 1e-3)[0].items()}
+        m = sum(J.values())
+        Mv = m / np.maximum(sum(J[e] / M.VAPOUR[e][2] for e in J), 1e-300)
+        rho_v = pv * Mv / (M.R_GAS * Tf)
+        recoil = np.where(pv < 101325.0, m**2 / np.maximum(rho_v, 1e-300), 0.54 * pv) * on
         g = dict(X=X[..., None], Y=Y[..., None], metal=on[..., None], R=R)
         parc = P.anode_maps(arcmap(pressure_map), g, P.electrodes(H))["pressure"] if pressure_map else 0 * X
         out = {}
-        for label, p in (("arc", parc), ("recoil", 0.54 * pv * on), ("both", parc + 0.54 * pv * on)):
+        for label, p in (("arc", parc), ("recoil", recoil), ("both", parc + recoil)):
             N = 3 * n
             pp = np.zeros((N, N)); pp[n : 2 * n, n : 2 * n] = p
             k = 2 * np.pi * np.fft.fftfreq(N, dx)
@@ -736,7 +746,10 @@ def property_spread(h=7.5e3, power=4700.0, q_peak=9.5e7):
     print("\n".join(out))
 
 
-RECOIL_T = P.T_RECOIL  # K: 0.54 p_sat(T) = 450 Pa (largest arc pressure of the maps) with the code's vapour fits
+def boiling_area(d, key="end"):
+    """% of the top whose face is at the boiling point, from a run's json; '-' for runs written before that diagnostic."""
+    b = d.get("boil_fraction")
+    return "-" if b is None else "%.1f" % (100 * b[key])
 
 
 def furnace_report():
@@ -755,7 +768,7 @@ def furnace_report():
             z = np.load(OUT / f"{f.stem}.npz")
             X, Y = np.meshgrid(z["x"], z["x"], indexing="ij")
             inside, Tt = np.hypot(X, Y) <= d["R"], z["T"][..., -1]
-            hot = "%.1f / %.1f" % (100 * (Tt[inside] > 0.9 * M.T_BOIL).mean(), 100 * (Tt[inside] > RECOIL_T).mean())
+            hot = "%.1f" % (100 * (Tt[inside] > 0.9 * M.T_BOIL).mean())
         rows.append(f"| {d['case'][8:]} | {d['n']} | {t[-1]:.0f} | {m[-1]:.3f} | {late.max() - late.min():.3f} | {d['profile']['skull_mean_mm']:.2f} | "
                     f"{(d['T_surface']['max'] or 0):.0f} | {d['profile']['u_peak']:.3f} | {d['profile']['u_surface']:.3f} | {d['profile']['u_rms']:.3f} | "
                     + " / ".join("%.0f" % (100 * w.get(k, 0) / tot) for k in ("lorentz", "marangoni", "buoyancy", "gas_shear")) + " | "
@@ -765,8 +778,8 @@ def furnace_report():
            "Melt fraction at the end of the melting stage; 'change' is its range over the last 5 s of that stage (steady if small).",
            "Force shares: work rate of each force on the flow, |W_k| / sum |W| in % (Lorentz / Marangoni / buoyancy / gas shear), at the end.",
            "Al loss in mg/s: argon-film (1 mm) and Hertz-Knudsen vacuum bounds at the end state. Landed: arc-model anode heat on the button (W).", "",
-           "Validity: % of the button top whose top-cell temperature exceeds 0.9 T_boil (3227 K) / exceeds 2650 K, where the recoil",
-           "pressure 0.54 p_sat (Knight 1979) passes the 450 Pa arc pressure and a flat surface is no longer a fair model.",
+           "Validity: % of the button top whose top-cell temperature exceeds 0.9 T_boil (3227 K). Below the boiling point the vapour",
+           "momentum flux is below 2 Pa against the 450 Pa arc pressure (ASSUMPTIONS 30), so the flat surface fails only where the face boils.",
            "Runs before the Stefan-flow fix (no `_stefan` in the name) used the Fick film law, emittance 0.30 and the earlier arc maps.", "",
            "| case | n | t (s) | melt fraction | change, last 5 s | skull mean (mm) | T surface max (K) | u peak | u surface | u rms | force shares (%) | mixing time (s) | Al loss film / vacuum (mg/s) | landed (W) | area hot (%) |",
            "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"] + rows
@@ -1206,7 +1219,7 @@ def two_state_report():
            "the source column (results/arc/earlier/: the pre-fix arc model). Both pre-fix: rerun with `run_pool.py furnace two_map_<v>drop`",
            "once corrected maps are in results/arc/ (latest_map picks them up). Steady: time after which the melt fraction stays within",
            "0.01 of its final value. Al: integral over the melt of the 1 mm argon-film Al flux (Ti-6Al-4V activities).", "",
-           "| case | source | melt fraction | steady after (s) | skull (mm) centre / 0.5R / rim | T surface max (K) | area > 2650 K end / mean (%) | Al lost per melt (mg) | Al lost (wt.%) | melt fraction at 5 / 10 / 30 / 60 / 120 s | hearth / arc power at end (kW) |",
+           "| case | source | melt fraction | steady after (s) | skull (mm) centre / 0.5R / rim | T surface max (K) | area at boiling end / mean (%) | Al lost per melt (mg) | Al lost (wt.%) | melt fraction at 5 / 10 / 30 / 60 / 120 s | hearth / arc power at end (kW) |",
            "|---|---|---|---|---|---|---|---|---|---|---|"]
     files = sorted(OUT.glob("furnace_two_*_n*.json")) + sorted(OUT.glob("furnace_foot2.5_gauss_3.4drop_n*.json"))  # the 3.4 cm3 two-state case, 60 s
     for f in files:
@@ -1216,7 +1229,7 @@ def two_state_report():
         sk, mass = d["skull_mm"], M.V["rho"] * np.pi * d["R"] ** 2 * d["H"]
         out.append(f"| {d['case'][8:]} | {Path(d['source']).stem if d['source'].endswith('npz') else 'gauss'}{' (pre-fix)' if 'earlier' in d['source'] or not d['source'].endswith('npz') else ''} | "
                    f"{d['melt_history'][-1][1]:.3f} | {d['t_steady_s']:.0f} | {sk['0-0.2R']:.2f} / {sk['0.4-0.6R']:.2f} / {sk['0.8-1R']:.2f} | {d['profile']['T_surface_max']:.0f} | "
-                   f"{100 * d['hot_fraction']['end']:.1f} / {100 * d['hot_fraction']['mean_last_half']:.1f} | {d['al_loss_mg']:.2f} | {d['al_loss_mg'] * 1e-6 / mass * 100:.4f} | {mt} | {d['final']['P_hearth'] / 1e3:.2f} / {d['final']['P_arc'] / 1e3:.2f} |")
+                   f"{boiling_area(d)} / {boiling_area(d, 'mean_last_half')} | {d['al_loss_mg']:.2f} | {d['al_loss_mg'] * 1e-6 / mass * 100:.4f} | {mt} | {d['final']['P_hearth'] / 1e3:.2f} / {d['final']['P_arc'] / 1e3:.2f} |")
     (OUT / "two_state.md").write_text("\n".join(out) + "\n")
     print("\n".join(out))
 
@@ -1225,18 +1238,19 @@ def foot_report(bound_wt=0.7):
     """results/pool/foot_ring.md from furnace_foot*_n*.json: 3.4 cm3, 4 x 115 A Gaussian spots, two-state contact, resolved top
     cell; foot-ring radius, flux width, arc power and eddy transport against hot spot, Al loss and melt fraction."""
     out = ["# Foot-ring radius, flux width, arc power and transport: 3.4 cm3, 4 x 115 A, two-state contact (1e3 / 3e4), 30-60 s of melting (t column)", "",
-           "Gaussian spots (pre-fix heat source), 32 cells across, top cell 29 um. Al: 1 mm argon film at the end state; 'per melt' = that",
-           f"rate x 120 s as wt.% of the button; 'time to bound' = arc-on time to lose {bound_wt} wt.% (0.1 measured drop + 0.6 EDX uncertainty)",
+           "Gaussian spots (pre-fix heat source), 32 cells across, top cell 29 um. Al through a 1 mm argon film: the rate at the end state,",
+           "and the loss integrated over the melting time t (mg, and wt.% of the button); 'time to bound' = arc-on time to lose",
+           f"{bound_wt} wt.% (0.1 measured drop + 0.6 EDX uncertainty) at the end rate.",
            "at that rate. The Ti-6Al-4V history is not published (alloybot_checks.md).", "",
-           "| case | t (s) | melt fraction | T surface max (K) | area > 2650 K (%) | u surface (m/s) | Al (mg/s) | Al per 2-min melt (wt.%) | time to bound (s) | shares L / M / B (%) | heat source | wall (h) |",
-           "|---|---|---|---|---|---|---|---|---|---|---|---|"]
+           "| case | t (s) | melt fraction | T surface max (K) | area at boiling (%) | u surface (m/s) | Al at end (mg/s) | Al lost in t (mg) | Al lost in t (wt.%) | time to bound (s) | shares L / M / B (%) | heat source | wall (h) |",
+           "|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for f in sorted(OUT.glob("furnace_foot*_n*.json")):
         d = json.loads(f.read_text())
         mass = M.V["rho"] * np.pi * d["R"] ** 2 * d["H"]
         rate = d["al_loss_g_per_s"]["argon_film_1mm"] * 1e-3
         w = d["work_rate_W"]; tot = sum(abs(x) for x in w.values()) or 1.0
-        out.append(f"| {d['case'][8:]} | {d['melt_history'][-1][0]:.0f} | {d['melt_history'][-1][1]:.3f} | {d['profile']['T_surface_max']:.0f} | {100 * d['hot_fraction']['end']:.1f} | {d['profile']['u_surface']:.3f} | "
-                   f"{rate * 1e6:.3g} | {rate * 120 / mass * 100:.3g} | {bound_wt / 100 * mass / max(rate, 1e-30):.0f} | "
+        out.append(f"| {d['case'][8:]} | {d['melt_history'][-1][0]:.0f} | {d['melt_history'][-1][1]:.3f} | {d['profile']['T_surface_max']:.0f} | {boiling_area(d)} | {d['profile']['u_surface']:.3f} | "
+                   f"{rate * 1e6:.3g} | {d['al_loss_mg']:.3g} | {d['al_loss_mg'] * 1e-6 / mass * 100:.3g} | {bound_wt / 100 * mass / max(rate, 1e-30):.0f} | "
                    + " / ".join("%.0f" % (100 * abs(w[k]) / tot) for k in ("lorentz", "marangoni", "buoyancy"))
                    + f" | {'gauss (pre-fix)' if not d['source'].endswith('npz') else Path(d['source']).stem} | {d['wall_s'] / 3600:.1f} |")
     (OUT / "foot_ring.md").write_text("\n".join(out) + "\n")
