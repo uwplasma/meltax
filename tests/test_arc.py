@@ -95,20 +95,8 @@ def test_cone_apex_has_no_open_axis_pinhole_and_unsteady_step_conserves_mass():
                     + jnp.sum((s1.F[1][:, -1] - s1.F[1][:, 0]) * np.outer(w[0], w[2]))
                     + jnp.sum(s1.F[2][:, :, -1] * np.outer(w[0], w[1])))
     assert abs(dM_dt) > 1e-4 and dM_dt + outflow == pytest.approx(0.0, abs=1e-6 * abs(dM_dt))
-    # Ambipolar anode diffusion bridges a cooled anode thermal boundary layer without leaking current into the cold far field
-    cfg_amb = Arc(edges=cfg.edges, t_anode=500.0, anode_diffusion=1.2e-3)
-    cfg_narrow = Arc(edges=cfg.edges, t_anode=500.0, anode_diffusion=8e-4)
-    geo_amb = setup(cfg_amb)
-    T_cooled = geo_amb["T0"].at[:, :, :2].set(2500.0)  # cooled thermal boundary layer next to the anode
-    em0 = fields(Arc(edges=cfg.edges, t_anode=500.0), geo_amb, T_cooled, jnp.zeros(cfg.shape))
-    em_narrow = fields(cfg_narrow, geo_amb, T_cooled, jnp.zeros(cfg.shape))
-    em_amb = fields(cfg_amb, geo_amb, T_cooled, jnp.zeros(cfg.shape))
-    assert float(em_amb["volts"]) < 0.5 * float(em0["volts"])
-    assert float(jnp.max(jnp.abs(em_amb["Jf"][2][:, :, 0]))) < float(jnp.max(jnp.abs(em_narrow["Jf"][2][:, :, 0])))
-    assert float(jnp.abs(em_amb["Jf"][2][0, 0, 0])) < 0.35 * float(jnp.abs(em0["Jf"][2][0, 0, 0]))
-    from alloybot.arc import advance
-    s_jit, _ = advance(cfg_amb, geo_amb, initial(geo_amb), 1)
-    assert np.all(np.isfinite(np.asarray(s_jit.T)))
+    # the continuity residual the solver reports closes to the pressure-solver tolerance, and T marched on the same step
+    assert float(mon["mass"]) < 1e-6 * float(mon["drho_dt"]) and float(mon["dt_ratio"]) <= 1.0 and float(mon["dtT_ratio"]) == pytest.approx(1.0)
 
 
 def test_projection_balances_a_bennett_pinch_in_a_hot_column():

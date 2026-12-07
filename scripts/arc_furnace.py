@@ -190,7 +190,7 @@ def cycle_table(stems, w, one="single460_200um_local_time0_min_time0.045"):
             continue
         cfg, mon = s["config"], s["statistics"]["monitors"]
         n, win = len(cfg["currents"]), slice(len(h) // 2, len(h))
-        t = np.cumsum([r["dt"] for r in h])[win] * 10 * cfg["em_every"]
+        t = np.cumsum([r["time"] if "time" in r else r["dt"] * 10 * cfg["em_every"] for r in h])[win]  # "time": records after a145191
         per = [period(t, np.array([r[f"volts_{k}"] for r in h[win]])) for k in range(n)]
         span = t[-1] - t[0]
         mean_p = np.nanmean([p[0] for p in per])

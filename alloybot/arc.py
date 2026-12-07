@@ -92,7 +92,6 @@ class Arc:
     t_ambient: float = 1000.0  # K, gas entering through the open faces
     sigma_floor: float = 1.0  # S/m, lower bound of the gas conductivity
     plane_face: float = 0.0  # 1: the "plane" current enters through the top face of the sink layer (Hsu's DA flux) in the cell-centred J
-    anode_diffusion: float = 0.0  # m, ambipolar electron diffusion length across the cold anode layer (Sansonnens et al. 2000; 0: pure LTE)
     work_function: float = 4.5  # V, anode
     gravity: float = 9.81  # m/s^2 along -z
     t_init: float = 12000.0  # K on the axis of the initial hot channel
@@ -439,19 +438,7 @@ def magnetic_field(cfg, geo, J):
 def _sigma(cfg, geo, pr, T):
     """Conductivity: the gas value above the floor; in a conducting cathode, tungsten, 1 / (5.3e-8 + 3.0e-10 (T - 300)) S/m."""
     rod = 1.0 / (5.3e-8 + 3.0e-10 * (T - 300.0)) if cfg.cathode == "thermionic" else cfg.sigma_floor
-    sig = pr["sigma"]
-    if cfg.anode_diffusion > 0.0:  # non-LTE electron diffusion across the cold anode boundary layer (Sansonnens et al. 2000)
-        ez = np.asarray(cfg.edges[2])
-        zc = 0.5 * (ez[:-1] + ez[1:])
-        m = min(len(zc), int(np.searchsorted(zc, 4.0 * cfg.anode_diffusion) + 1))
-        z = jnp.asarray(zc[:m])
-        dz = z[None, :] - z[:, None]
-        amb = jnp.max(sig[:, :, None, :m] * jnp.where(dz >= 0.0, jnp.exp(-dz / cfg.anode_diffusion), 0.0)[None, None], axis=-1)
-        kx = jnp.exp(-0.5 * ((geo["x"][:, None] - geo["x"][None, :]) / cfg.anode_diffusion) ** 2)
-        ky = jnp.exp(-0.5 * ((geo["y"][:, None] - geo["y"][None, :]) / cfg.anode_diffusion) ** 2)
-        amb = jnp.einsum("ij,kl,jlm->ikm", kx / kx.sum(1, keepdims=True), ky / ky.sum(1, keepdims=True), amb)
-        sig = sig.at[:, :, :m].set(jnp.maximum(sig[:, :, :m], amb))
-    gas = jnp.where(geo["dead"] > 0, cfg.sigma_floor, jnp.maximum(sig, cfg.sigma_floor))  # no current above the tip plane
+    gas = jnp.where(geo["dead"] > 0, cfg.sigma_floor, jnp.maximum(pr["sigma"], cfg.sigma_floor))  # no current above the tip plane
     return jnp.where(geo["gasmask"] > 0, gas, rod)
 
 
@@ -526,22 +513,25 @@ def step(cfg: Arc, geo, s: State, em):
     rho0, speed = pr["rho"], sum(jnp.abs(s.u[ax]) / _r(w[ax], ax) for ax in range(3))
     inv_d2 = sum(2.0 / _r(w[ax], ax) ** 2 for ax in range(3))
     drift = 2.5 * KB / QE * sum(jnp.abs(em["J"][ax]) / _r(w[ax], ax) for ax in range(3)) / (rho0 * pr["cp"])
-    dt = cfg.cfl / jnp.max(g * (speed + inv_d2 * pr["mu"] / rho0))
+    dt_flow = cfg.cfl / jnp.max(g * (speed + inv_d2 * pr["mu"] / rho0))
     terms = energy_terms(cfg, geo, s.T, s.F, em, pr)
     rate = sum(terms.values()) / (rho0 * pr["cp"])
     dt_T = cfg.cfl / (speed + drift + inv_d2 * pr["k"] / (rho0 * pr["cp"]))  # local pseudo-time step of each cell
-    # Time-accurate (local_time=False): T takes the flow step, except in the few cells whose own explicit limit is shorter
-    dt_T = dt_T if cfg.local_time else jnp.minimum(dt_T, dt)
     # At a held current the Joule heating falls as sigma rises with T; that feedback is taken implicitly.
-    stiff = terms["joule"] * jnp.log(_sigma(cfg, geo, gas(s.T + 50.0), s.T + 50.0) / _sigma(cfg, geo, pr, s.T)) / 50.0 / (rho0 * pr["cp"])
-    rate = rate / (1.0 + dt_T * jnp.maximum(stiff, 0.0))
-    dt_T = jnp.minimum(dt_T, cfg.dT_max / jnp.maximum(jnp.abs(rate), 1e-30))
+    stiff = jnp.maximum(terms["joule"] * jnp.log(_sigma(cfg, geo, gas(s.T + 50.0), s.T + 50.0) / _sigma(cfg, geo, pr, s.T)) / 50.0 / (rho0 * pr["cp"]), 0.0)
+    damped = rate / (1.0 + dt_T * stiff)
+    dt_T = jnp.minimum(dt_T, cfg.dT_max / jnp.maximum(jnp.abs(damped), 1e-30))
+    if cfg.local_time:
+        dt, rate = dt_flow, damped
+    else:  # time-accurate: every gas cell, the flow and the continuity source share one step, the smallest of all the limits
+        dt = jnp.minimum(dt_flow, jnp.min(jnp.where(g > 0, dt_T, jnp.inf)))
+        dt_T, rate = dt, rate / (1.0 + dt * stiff)
     T = jnp.where(g > 0, jnp.clip(s.T + dt_T * rate, gas.t0, gas.t0 + gas.dt * (gas.table.shape[0] - 1)), cfg.t_cathode)
     if cfg.cathode == "thermionic":  # tungsten: explicit conduction at its own stability limit (any heat capacity gives the same steady state)
         heat = sum(terms.values()) * cfg.cfl / (inv_d2 * 174.0 * (s.T / 300.0) ** -0.28)
         T = jnp.where(g > 0, T, jnp.where(geo["held"] > 0, cfg.t_rod, s.T + jnp.clip(heat, -cfg.dT_max / 4, cfg.dT_max / 4)))
     rho = gas(T)["rho"]
-    drho_dt = 0.0 if cfg.local_time else g * (rho - rho0) / dt  # unsteady mass continuity div(rho u) + drho/dt = 0
+    drho_dt = 0.0 * rho if cfg.local_time else g * (rho - rho0) / dt  # unsteady mass continuity div(rho u) + drho/dt = 0
     mu, rho_inf = jnp.where(g > 0, pr["mu"], BIG), gas(jnp.asarray(cfg.t_ambient))["rho"]
     div_u = sum(_ddx(s.u[ax], ax, w, "odd" if ax == 2 else None, None) for ax in range(3))
     u_hat = []
@@ -562,13 +552,14 @@ def step(cfg: Arc, geo, s: State, em):
         u.append(g * (u_hat[ax] - dt * jnp.diff(pf, axis=ax) / _r(w[ax], ax) / rho))
     u = jnp.stack(u)
     vol = _volume(w)
+    mass = jnp.max(g * jnp.abs(_divergence(F, w) + drho_dt))  # residual of the discrete continuity equation
     pr1 = gas(T)
     mach = jnp.sqrt(jnp.sum(u**2, 0) * pr1["rho"] / (5.0 / 3.0 * gas.pressure))  # against the frozen monatomic sound speed
     rad_stiff = -4 * jnp.pi * cfg.radiation_scale * (gas(s.T + 50.0)["nec"] - pr["nec"]) / 50.0 / (rho * pr["cp"])  # d(rate)/dT
     mon = dict(energy=jnp.sum(g * sum(terms.values()) * vol) / jnp.sum(g * terms["joule"] * vol), dt=dt, t_max=jnp.max(g * T), t_rod=jnp.max((1 - g) * T), u_max=jnp.max(jnp.abs(u)), volts=em["volts_axis"] if cfg.cathode == "plane" else em["volts"],
                change=jnp.max(jnp.abs(T - s.T)), pcg_phi=em["pcg"], pcg_p=iterations,
                t_min=jnp.min(jnp.where(g > 0, T, jnp.inf)), rho_min=jnp.min(jnp.where(g > 0, pr1["rho"], jnp.inf)), mach=jnp.max(g * mach), where=jnp.argmax(g * mach) * 1.0, where_dT=jnp.argmax(g * jnp.abs(T - s.T)) * 1.0,
-               cfl_u=dt * jnp.max(g * speed), cfl_visc=dt * jnp.max(g * inv_d2 * pr["mu"] / rho), dtT_ratio=jnp.max(g * dt_T) / dt,
+               cfl_u=dt * jnp.max(g * speed), cfl_visc=dt * jnp.max(g * inv_d2 * pr["mu"] / rho), dtT_ratio=jnp.max(g * dt_T) / dt, dt_ratio=dt / dt_flow, mass=mass, drho_dt=jnp.max(jnp.abs(drho_dt)),
                capped=jnp.sum(g * (jnp.abs(T - s.T) > 0.999 * cfg.dT_max)) * 1.0, src_rad=jnp.max(g * dt_T * jnp.maximum(-rad_stiff, 0.0)),
                src_joule=jnp.max(g * dt_T * jnp.maximum(stiff, 0.0)))
     for k, cells in enumerate(geo["axis_cells"]):  # per electrode: axis voltage and pressure under the tip, largest downward speed on its axis
@@ -587,12 +578,13 @@ def advance(cfg: Arc, geo, s: State, n: int):
     def block(s, _):
         em = fields(cfg, geo, s.T, s.phi)
         s, mon = jax.lax.scan(lambda s, _: step(cfg, geo, s, em), s, None, length=cfg.em_every)
-        return s, {k: v[-1] for k, v in mon.items()}
+        return s, {**{k: v[-1] for k, v in mon.items()}, "time": jnp.sum(mon["dt"])}
     s, mon = jax.lax.scan(block, s, None, length=n)
-    return s, {k: v[-1] for k, v in mon.items()}
+    return s, {**{k: v[-1] for k, v in mon.items()}, "time": jnp.sum(mon["time"])}  # time: (pseudo-)time of all n updates, s
 
 
 advance = jax.jit(advance, static_argnums=(0, 3))
+_step = jax.jit(step, static_argnums=0)
 
 
 def anode_maps(cfg: Arc, geo, s: State, em, pr):
@@ -610,6 +602,7 @@ def diagnostics(cfg: Arc, geo, s: State):
     vol, area = _volume(w), np.outer(w[0], w[1])
     em, pr = fields(cfg, geo, s.T, s.phi), geo["gas"](s.T)
     terms = energy_terms(cfg, geo, s.T, s.F, em, pr)
+    mon = _step(cfg, geo, s, em)[1]  # max |div F + d(rho)/dt| of one further step: the continuity residual
     a = anode_maps(cfg, geo, s, em, pr)
     jz, q_cond, q_electron = a["jz"], a["q_conduction"], a["q_electron"]
     power = np.asarray(4 * np.pi * cfg.radiation_scale * pr["nec"] * g) * vol  # W per cell, optically thin
@@ -642,7 +635,7 @@ def diagnostics(cfg: Arc, geo, s: State):
         jz_anode_max=float(np.max(np.abs(jz))), q_anode_max=float(np.max(q_electron + q_cond + q_rad)),
         anode_power_electron=float(np.sum(q_electron * area)), anode_power_conduction=float(np.sum(q_cond * area)),
         anode_power_radiation=float(np.sum(q_rad * area)), joule_total=float(jnp.sum(em["joule"] * vol)),
-        mass_residual=float(jnp.max(jnp.abs(_divergence(s.F, w)))), t_cathode_max=float(jnp.max((1 - g) * s.T)), **cathode,
+        mass_residual=float(mon["mass"]), mass_rate_max=float(mon["drho_dt"]), t_cathode_max=float(jnp.max((1 - g) * s.T)), **cathode,
         **{f"power_{k}": v for k, v in watts.items()}, power_residual=float(sum(watts.values())),
         electrodes=scalings(cfg, geo, s, em, pr),
     )
@@ -755,7 +748,7 @@ def stationary(history, cfg, chunk=50, min_time=5e-4, mean_tol=0.02, energy_tol=
     the voltage, peak temperature and peak speed in its two halves agree to `mean_tol` of the mean, and the mean energy
     residual (heat stored) is below `energy_tol` of the Joule power."""
     win = history[_window(history)]
-    if sum(r["dt"] for r in history) * chunk * cfg.em_every < min_time or len(win) < 4:
+    if sum(r["time"] for r in history) < min_time or len(win) < 4:
         return False
     a, b = win[: len(win) // 2], win[len(win) // 2:]
     mean = lambda rows, k: np.mean([r[k] for r in rows])
@@ -767,7 +760,7 @@ def statistics(history, samples, cfg, chunk):
     per-electrode voltages the frequency of the largest peak of their spectrum (Hz; resampled on a uniform time grid)."""
     win = _window(history)
     out = {k: dict(mean=float(np.mean(v)), rms=float(np.std(v))) for k in history[0] for v in [[r[k] for r in history[win]]]}
-    t = np.cumsum([r["dt"] for r in history])[win] * chunk * cfg.em_every
+    t = np.cumsum([r["time"] for r in history])[win]
     for k in (k for k in history[0] if k.startswith("volts_")):
         tt = np.linspace(t[0], t[-1], len(t))
         v = np.interp(tt, t, [r[k] for r in history[win]])
