@@ -145,6 +145,25 @@ def test_surface_temperature_solves_the_face_balance():
     assert np.abs(np.asarray(Ts - T[..., -1] - (arc - loss) * c))[m].max() < 1e-6 * float(jnp.max(Ts))
 
 
+def test_pinned_face_evaporates_exactly_the_energy_surplus():
+    H = 0.012
+    pool = P.Pool(9.5e-3, H, P.electrodes(H), lambda t: jnp.full(4, 460.0), n=12, flow=False, top=4.0)
+    T = jnp.asarray(3500.0 + 0 * pool.g["Z"])
+    k = pool.conductivity(T, pool.thermo(pool.enthalpy(T))[1])
+    Ts, arc, out, pinned = pool.surface(T, k, 0.0, full=True)
+    pinned = np.asarray(pinned)
+    assert pinned.sum() > 0 and float(pool._newton_residual) < 1e-12  # the unpinned faces solve their balance to round-off
+    Ts2, J = pool.evaporated(T, k, 0.0)
+    L = {e: np.log(10.0) * M.R_GAS * abs(M.VAPOUR[e][1]) / M.VAPOUR[e][2] for e in J}
+    evap = sum(np.asarray(J[e]) * L[e] for e in J)
+    surplus = np.asarray(out - M.radiation(Ts, pool.v) * pool.metal[..., -1])
+    assert np.abs(evap - surplus)[pinned].max() < 1e-6 * surplus[pinned].max()
+    hk = M.evaporation(Ts, None)[0]  # above boiling the film-limited rate is Hertz-Knudsen: same species ratio
+    ratio = np.asarray(J["Al"] / J["Ti"])[pinned]
+    assert ratio == pytest.approx(np.asarray(hk["Al"] / hk["Ti"])[pinned], rel=1e-9)
+    assert (np.asarray(J["Al"])[pinned] <= np.asarray(hk["Al"])[pinned]).all()  # at most the Hertz-Knudsen (vacuum) flux
+
+
 def test_stefan_flow_evaporation_reduces_to_fick_when_dilute_and_caps_at_boiling():
     for T in (2000.0, 2400.0):
         st, fk = M.evaporation(T, 1e-3), M.evaporation(T, 1e-3, stefan=False)

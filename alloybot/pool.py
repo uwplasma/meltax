@@ -20,7 +20,7 @@ from solvax import fast_diagonal, flux_form_operator
 from . import metal as M
 
 jax.config.update("jax_enable_x64", True)
-T_RECOIL = 2650.0  # K: the recoil pressure 0.54 p_sat (Knight 1979) of the vapour fits equals the 450 Pa arc pressure
+PIN_X = 1.0 - 1e-6  # vapour pressure / ambient above which the top face counts as pinned at boiling (3e-4 K below T_boil)
 
 
 # ---------------------------------------------------------------- zeroth-order balance
@@ -565,7 +565,22 @@ class Pool:
         out = M.radiation(Ts, self.v)
         return out if self.film is None else out + M.evaporation(Ts, self.film or None, species=self.vapour(c))[1]
 
-    def surface(self, T, k, t, iterations=40, par=None, c=None):
+    def evaporated(self, T, k, t, par=None, c=None):
+        """Face temperature and the evaporated mass flux per species, kg/(m^2 s), consistent with the face energy balance.
+
+        Where the face is pinned at the boiling point the film-limited rate jumps to the Hertz-Knudsen rate, and the flux
+        read at Ts is not the one the face balance removes. There the latent heat carried away is the surplus the face loses,
+        arc - conduction into the melt - radiation, and each species' flux is its Hertz-Knudsen flux at Ts scaled by one common
+        factor so that sum_i flux_i L_i equals that surplus (the species split by their Hertz-Knudsen flux ratio). Elsewhere it
+        is the flux of ``metal.evaporation`` at Ts. ``surface``, ``euler`` (composition sink) and ``diagnose`` use this flux."""
+        Ts, arc, out, pinned = self.surface(T, k, t, par=par, c=c, full=True)
+        J = M.evaporation(Ts, self.film or None, species=self.vapour(c))[0]
+        hk, heat = M.evaporation(Ts, None, species=self.vapour(c))
+        surplus = jnp.maximum(out - M.radiation(Ts, self.v) * self.metal[..., -1], 0.0)
+        scale = surplus / jnp.maximum(heat, 1e-300)
+        return Ts, {e: jnp.where(pinned, hk[e] * scale, J[e]) for e in J}
+
+    def surface(self, T, k, t, iterations=60, par=None, c=None, full=False):
         """Temperature on the top face, the arc flux and the loss there.
 
         The face lies half a cell above the top cell centre: Ts = T_top + (q_arc - loss(Ts)) dz/(2 k). The residual is
@@ -593,13 +608,20 @@ class Pool:
         r, dr = jax.jvp(res, (Tb,), (jnp.ones_like(Tb),))
         step = -r / jnp.maximum(dr, 1.0)
         Ts = Tb + step - jax.lax.stop_gradient(step)  # value: the bisected root; derivative: implicit function theorem
-        self._newton_residual = jnp.max(jnp.abs(jax.lax.stop_gradient(r)) / Tb * self.metal[..., -1] * (hi - lo < 1e-6))
+        # pinned: the face sits at the boiling point, the summed vapour pressure within PIN_X of the ambient. There the
+        # residual jumps (film-limited to Hertz-Knudsen) or is too steep to resolve in float64 (the Stefan factor diverges),
+        # and the evaporation is set by the face balance instead (``evaporated``)
+        pinned = bool(self.film) & (M.vapour_pressure(hi, self.vapour(comp)) >= PIN_X * 101325.0)
+        pinned = pinned & (self.metal[..., -1] > 0)
+        self._newton_residual = jnp.max(jnp.abs(jax.lax.stop_gradient(r)) / Tb * self.metal[..., -1] * (hi - lo < 1e-6) * ~pinned)
+        self._pinned = pinned
         Ts = jnp.where(self.metal[..., -1] > 0, Ts, T[..., -1])
         # the cell receives what half a cell of conduction carries from the face, (Ts - T_top)/c; the face loses the rest.
         # This equals loss(Ts) wherever the balance holds and stays consistent where the face pins at the boiling point
         # (evaporation takes up any extra arc flux). The cell then never loses more than loss(T_top), the loss it would have
         # at its own temperature, which keeps coarse top cells positive.
-        return Ts, arc, (arc - (Ts - T[..., -1]) / c) * self.metal[..., -1]
+        out = (arc - (Ts - T[..., -1]) / c) * self.metal[..., -1]
+        return (Ts, arc, out, pinned) if full else (Ts, arc, out)
 
     def fluxes(self, T, k, t, par=None, slopes=False, c=None):
         """Arc heating, radiation plus evaporation, and hearth loss, W/m^2, on the top and base faces. With ``slopes``
@@ -692,7 +714,7 @@ class Pool:
             lo, hi = zdiffusion(mean(kc[..., :-1], kc[..., 1:]) / df[2], d[2])
             c = c + dt * (diffuse(lam * s["c"] + mu_, kc, d, df, (0, 1), mean) + hi * (_up(mu_) - mu_) - lo * (mu_ - _dn(mu_)))
             if self.film is not None:  # evaporation removes each species from the top cells
-                J = M.evaporation(self.surface(T, k, s["t"], par=par, c=s["c"])[0], self.film or None, species=self.vapour(s["c"]))[0]
+                J = self.evaporated(T, k, s["t"], par=par, c=s["c"])[1]
                 JA, JB = (J.get(e, 0.0) for e in self.alloy)
                 c = c.at[..., -1].add(-dt * (JB - s["c"][..., -1] * (JA + JB)) / (rho * d[2][-1]) * self.metal[..., -1])
             c = zsolve(c, -dt * lo * _dn(lam), 1 + dt * (lo + hi) * lam, -dt * hi * _up(lam))
@@ -785,17 +807,18 @@ class Pool:
         cm = jnp.sum(s["c"] * liq) / jnp.maximum(jnp.sum(liq), 1)
         leak = max(float(jnp.max(jnp.abs(s["uf"][i]) * (_fmin(f, i) < 1e-6))) for i in range(3))
         P = [float(x.sum() * self.d[0] * self.d[1]) for x in self.fluxes(T, self.conductivity(T, f, s["U"]), s["t"], c=s["c"])]
-        Ts = self.surface(T, self.conductivity(T, f, s["U"]), s["t"], c=s["c"])[0]
+        Ts, J = self.evaporated(T, self.conductivity(T, f, s["U"]), s["t"], c=s["c"])
         newton_residual = float(self._newton_residual)  # relative residual of the face balance before the last Newton step
         dV = self.d[0] * self.d[1] * self.d[2]
         P_side = float((self.side * M.radiation(T, self.v) * dV).sum())
         top = self.metal[..., -1] > 0
-        al = M.evaporation(Ts, self.film or None, species=self.vapour(s["c"]))[0].get("Al", 0.0) if self.film is not None else 0.0
+        al = J.get("Al", 0.0) if self.film is not None else 0.0
+        boil = M.vapour_pressure(Ts, self.vapour(s["c"])) >= PIN_X * 101325.0  # face at the boiling point
         sd = lambda w: float(jnp.sqrt(jnp.sum(w * dV * (s["c"] - jnp.sum(w * dV * s["c"]) / jnp.sum(w * dV)) ** 2) / jnp.maximum(jnp.sum(w * dV), 1e-30)))
         return dict(t=float(s["t"]), P_arc=P[0], P_rad=P[1], P_hearth=P[2], P_side=P_side, H_total=float((s["h"] * self.metal * dV).sum() * self.v["rho"]),
                     melt_fraction=float((f * dV).sum() / (self.metal * dV).sum()), u_surface=float(jnp.max(speed[..., -1] * liq[..., -1])), T_max=float(jnp.max(jnp.where(m, T, 0))),
                     T_surf_mean=float((Ts * self.metal[..., -1]).sum() / self.metal[..., -1].sum()), T_surf_max=float(jnp.max(jnp.where(self.metal[..., -1] > 0, Ts, 0))), surface_residual=newton_residual,
-                    al_loss_kg_s=float((al * top).sum() * self.d[0] * self.d[1]), hot_fraction=float(((Ts > T_RECOIL) * top).sum() / top.sum()),
+                    al_loss_kg_s=float((al * top).sum() * self.d[0] * self.d[1]), boil_fraction=float((boil * top).sum() / top.sum()),
                     u_max=float(jnp.max(speed * liq)), u_rms=float(jnp.sqrt(jnp.sum(speed**2 * liq) / jnp.maximum(jnp.sum(liq), 1))),
                     cov=float(jnp.sqrt(jnp.sum((s["c"] - cm) ** 2 * liq) / jnp.maximum(jnp.sum(liq), 1)) / jnp.maximum(cm, 1e-30)),
                     c_mean=float(jnp.sum(self.metal * dV * s["c"]) / jnp.sum(self.metal * dV)), c_sd=sd(self.metal), c_sd_liquid=sd(liq * 1.0),

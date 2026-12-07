@@ -52,6 +52,9 @@ def al_vapour_pressure(T):
     return 101325.0 * 10.0 ** (VAPOUR["Al"][0] + VAPOUR["Al"][1] / T)
 
 
+BOIL_X = 1.0 - 1e-9  # summed vapour pressure / ambient at which the film-limited evaporation gives way to Hertz-Knudsen
+
+
 def evaporation(T, film=None, p=101325.0, T_gas=3000.0, D0=1.0e-4, species=None, stefan=True):
     """Mass flux (kg m^-2 s^-1) per species and total heat flux (W m^-2) leaving a surface at T.
 
@@ -74,7 +77,7 @@ def evaporation(T, film=None, p=101325.0, T_gas=3000.0, D0=1.0e-4, species=None,
         g = D0 * (T_gas / 1000.0) ** 1.75 * 101325.0 / p / (R_GAS * T_gas * film)
         if stefan:
             x = sum(pv.values()) / p
-            below = x < 1.0 - 1e-9
+            below = x < BOIL_X
             xs = jnp.where(below, x, 0.5)  # keeps the unused branch finite
             phi = jnp.where(xs < 1e-4, 1.0 + xs / 2 + xs**2 / 3, -jnp.log1p(-xs) / jnp.where(xs < 1e-4, 1.0, xs))
             res = {name: jnp.where(below, 1.0 / (g * table[name][2] * phi), 0.0) for name in table}
@@ -83,6 +86,12 @@ def evaporation(T, film=None, p=101325.0, T_gas=3000.0, D0=1.0e-4, species=None,
     flux = {name: pv[name] / (kin[name] + res[name]) for name in table}
     heat = sum(flux[name] * np.log(10.0) * R_GAS * abs(table[name][1]) / table[name][2] for name in table)
     return flux, heat
+
+
+def vapour_pressure(T, species=None):
+    """Summed partial pressure of the alloy's vapour at T, Pa (the table of ``evaporation``)."""
+    table = VAPOUR if species is None else species
+    return sum(act * 101325.0 * 10.0 ** (A + B / T) for A, B, mm, act in table.values())
 
 
 def boiling_point(p=101325.0, species=None):
