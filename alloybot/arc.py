@@ -97,6 +97,7 @@ class Arc:
     t_init: float = 12000.0  # K on the axis of the initial hot channel
     r_init: float = 1.0e-3  # m, radius of the initial hot channel
     cfl: float = 0.4
+    opening: bool = True  # open faces: total pressure 0 on inflow, static 0 on outflow (False: static 0 everywhere)
     local_time: bool = True  # temperature marches with each cell's own stable step (False: capped by the flow step)
     upwind: int = 2  # convective fluxes: 2 van Leer, 3 minmod (second order), 1 first-order upwind (numerical-diffusion checks)
     dT_max: float = 200.0  # K, largest temperature change per pseudo-time step
@@ -206,6 +207,35 @@ def _divergence(F, w):
 def _jump(x, ax):
     """Difference across the n + 1 faces of axis ax, with x = 0 outside."""
     return jnp.diff(_pad(x, ax, 0.0, 0.0), axis=ax)
+
+
+def _opening(u, rho, g):
+    """Pressure on the open faces (ends of P_ENDS that are Dirichlet), lagged on the velocity of the face cell: the static
+    pressure 0 where gas leaves, the total pressure 0 (static -rho u_n^2 / 2) where it enters (the entrainment or
+    "opening" condition; ASSUMPTIONS.md, Open boundaries). Returns {(axis, end): face array}."""
+    out = {}
+    for ax, ends in enumerate(P_ENDS):
+        for end, kind in zip((0, -1), ends):
+            if kind == "dirichlet":
+                i = 0 if end == 0 else u.shape[ax + 1] - 1
+                un = jax.lax.index_in_dim(u[ax], i, ax, keepdims=False) * (1.0 if end == 0 else -1.0)  # inward speed
+                cell = lambda q: jax.lax.index_in_dim(q, i, ax, keepdims=False)
+                out[(ax, end)] = -0.5 * cell(rho) * jnp.maximum(un, 0.0) ** 2 * cell(g)
+    return out
+
+
+def _face_flux(op, values):
+    """Extra conductance flux of the Dirichlet face values `values` (x = value instead of 0 on those faces)."""
+    out = []
+    for ax, c in enumerate(op.conductances()):
+        b = jnp.zeros_like(c)
+        for end in (0, -1):
+            if (ax, end) in values:
+                idx = [slice(None)] * 3
+                idx[ax] = end
+                b = b.at[tuple(idx)].set(2.0 * (-1.0 if end == 0 else 1.0) * c[tuple(idx)] * values[(ax, end)])
+        out.append(b)
+    return tuple(out)
 
 
 def _gradient_flux(op, ends, x):
@@ -542,11 +572,17 @@ def step(cfg: Arc, geo, s: State, em):
         rhs = rhs - (rho - rho_inf) * cfg.gravity * (i == 2)
         u_hat.append(g * (s.u[i] + dt * rhs / rho))
     F_hat = [_to_faces(rho * u_hat[ax], w, ax) * (_centre(_pad(g, ax, 0.0 if ax == 2 else None), ax) >= 1.0) for ax in range(3)]
-    op, p, iterations = _elliptic(geo["op_p"], geo["fd_p"], jnp.maximum(g, 1e-8), -_volume(w) * (_divergence(F_hat, w) + drho_dt) / dt, s.p, cfg, _volume(w), False)
-    F = tuple(f_hat - dt * f for f_hat, f in zip(F_hat, _gradient_flux(op, P_ENDS, p)))
+    pb = _opening(s.u, rho, g) if cfg.opening else {}
+    b = _face_flux(geo["op_p"].with_coefficients(conductivity=jnp.maximum(g, 1e-8)), pb)
+    rhs_p = -_volume(w) * (_divergence(F_hat, w) + drho_dt) / dt + _volume(w) * _divergence(b, w)
+    op, p, iterations = _elliptic(geo["op_p"], geo["fd_p"], jnp.maximum(g, 1e-8), rhs_p, s.p, cfg, _volume(w), False)
+    F = tuple(f_hat - dt * (f + bf) for f_hat, f, bf in zip(F_hat, _gradient_flux(op, P_ENDS, p), b))
     u = []
     for ax in range(3):  # cell pressure gradient from face values: the gas-side value at a wall, p = 0 on open faces
         pp, gp, wp = _pad(p * g, ax, None if ax == 2 else "odd", "odd"), _pad(g, ax, 0.0 if ax == 2 else None), _wpad(w[ax], ax)
+        for end, i in ((0, 0), (-1, p.shape[ax] + 1)):  # ghost 2 p_b - p: the face value is the opening pressure p_b
+            if (ax, end) in pb:
+                pp = pp.at[(slice(None),) * ax + (i,)].add(2.0 * pb[(ax, end)])
         wl, wr = _cut(gp, ax, 0, -1) * _cut(wp, ax, 1, 0), _cut(gp, ax, 1, 0) * _cut(wp, ax, 0, -1)
         pf = (_cut(pp, ax, 0, -1) * wl + _cut(pp, ax, 1, 0) * wr) / jnp.where(wl + wr > 0, wl + wr, 1.0)
         u.append(g * (u_hat[ax] - dt * jnp.diff(pf, axis=ax) / _r(w[ax], ax) / rho))

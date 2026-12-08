@@ -287,3 +287,32 @@ def test_coarse_furnace_march_keeps_the_minimum_principle_and_a_quiet_far_field(
     _, _, history, stats = solve(cfg, steps=450, chunk=25, min_time=1.0, log=None)
     assert min(h["t_min"] for h in history) >= min(cfg.t_ambient, cfg.t_anode) - 1e-6
     assert max(h["mach"] for h in history) < 0.2 and stats["monitors"]["energy"]["rms"] < 1.0
+
+
+def test_opening_faces_take_total_pressure_on_inflow_and_ambient_enthalpy_on_backflow():
+    # The open-face condition: static pressure 0 where gas leaves, static -rho u_n^2 / 2 (total pressure 0) where it enters;
+    # backflow carries the ambient enthalpy in; the projected step still closes the continuity budget.
+    from alloybot.arc import _advection, _opening, initial, step
+    n = (6, 5, 4)
+    u = jnp.zeros((3,) + n).at[0, 0].set(3.0).at[0, -1].set(2.0).at[2, :, :, -1].set(-4.0)  # in at x-lo, out at x-hi, in at the top
+    rho, g = jnp.full(n, 0.5), jnp.ones(n)
+    pb = _opening(u, rho, g)
+    assert np.allclose(pb[(0, 0)], -0.5 * 0.5 * 9.0) and np.allclose(pb[(0, -1)], 0.0) and np.allclose(pb[(2, -1)], -0.5 * 0.5 * 16.0)
+    assert np.allclose(pb[(1, 0)], 0.0) and (2, 0) not in pb  # the anode is a wall
+    w = tuple(np.full(k, 1e-3) for k in n)
+    F = tuple(jnp.zeros(tuple(k + (a == ax) for a, k in enumerate(n))) for ax in range(3))
+    F = (F[0].at[0].set(1.0).at[1:].set(1.0), F[1], F[2])  # uniform mass flux 1 kg/(m2 s) along x, entering at x-lo
+    q = jnp.full(n, 5.0)
+    adv = _advection(q, F, w, 2.0, order=1)  # ghost (incoming) enthalpy 2, interior 5
+    assert float(adv[0, 2, 2]) == pytest.approx(1.0 * (5.0 - 2.0) / 1e-3) and float(adv[3, 2, 2]) == pytest.approx(0.0)
+    xy = graded(-0.012, 0.012, 2.5e-4, -3e-3, 3e-3, 1e-3)
+    cfg = Arc(edges=(xy, xy, graded(0.0, 0.013, 2.5e-4, 8e-3, 11e-3, 1e-3)), local_time=False)
+    geo = setup(cfg)
+    s0 = initial(geo)
+    s0 = s0._replace(u=s0.u.at[2, :, :, -1].set(-20.0 * geo["gasmask"][:, :, -1]))  # entrainment through the top face
+    em = fields(cfg, geo, s0.T, s0.phi)
+    s1, mon = step(cfg, geo, s0, em)
+    s_static, _ = step(Arc(edges=cfg.edges, local_time=False, opening=False), geo, s0, em)
+    assert float(mon["mass"]) < 1e-5 * float(mon["drho_dt"])
+    drop = float(jnp.mean((s1.p - s_static.p)[:, :, -1][np.asarray(geo["gasmask"][:, :, -1]) > 0]))
+    assert drop < 0.0 and abs(drop) < 0.5 * float(gas_rho := geo["gas"](jnp.asarray(cfg.t_ambient))["rho"]) * 400.0
