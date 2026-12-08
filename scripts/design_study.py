@@ -156,7 +156,7 @@ def calibrate():
                f"{c[0]} {r:.2f} / {t:.2f}" for c in cs if c[0].startswith(("two_", "foot", "mean_")) for k, r, t in compare(c) if k == "melt at end") +
            ". With the two-state contact evaluated implicitly inside the Newton step, the bottom cell settles smoothly at the intermediate "
            "melt fraction whose conductance carries the steady hearth power, matching the 3-D hearth power within 14 % rms (22 % max, excluding "
-           "the boiling 4 mm button). The 3-D 25 cm3 Gaussian run reaches 0.34 at 120 s (still rising) while the 1-D column spreads heat across "
+           "the boiling 4 mm button). The 3-D 25 cm3 Gaussian run reaches 0.33 at 120 s (last logged sample, 0.336 in the final state, still rising) while the 1-D column spreads heat across "
            "the full button area and reaches 0.63.", "",
            "T surface max and Al loss compare the boundary-layer spot estimate with 3-D values that are "
            "artefacts of the old evaporation law and under-resolved surface layer; they are listed, not validated.", "",
