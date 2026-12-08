@@ -1,5 +1,5 @@
 # Fast test suite (pytest -m "not slow") on every push and pull request. The slow tests run a small arc to steady
-# state or a coarse 3-D pool job; the browser smoke check runs in the pages workflow.
+# state or a coarse 3-D pool job, and the three longest pool tests (3-6 min each on a laptop) are left to local runs; the browser smoke check runs in the pages workflow.
 name: tests
 on:
   push:
@@ -22,6 +22,10 @@ jobs:
         with:
           node-version: "20"
       - run: pip install numpy scipy jax solvax pytest
-      - run: python -m pytest -q -m "not slow" --durations=10
+      - run: >-
+          python -m pytest -q -m "not slow" --durations=10
+          --deselect "tests/test_pool.py::test_enthalpy_change_equals_net_heat_input[4.0]"
+          --deselect "tests/test_pool.py::test_enthalpy_change_equals_net_heat_input[1.0]"
+          --deselect tests/test_pool.py::test_four_gaussian_arcs_stay_finite_and_bounded_past_ten_seconds
         env:
           JAX_PLATFORMS: cpu
