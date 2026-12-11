@@ -91,28 +91,31 @@ def compare(c, nu=None):
 def calibrate():
     a, s = D.arc_fit(), D.spread_fit()
     rows = [[n, "/".join("%g" % i for i in I), "%.0f" % Q, "%.2f" % (Q / sum(I)), "%+.1f %%" % (100 * e)] for n, I, Q, e in a["rows"]]
-    src = D.arc_dir().relative_to(D.RES.parent)
-    prod = "perlmutter" in str(src)
-    sp = D.arc_spread() if prod else {}
-    spv = np.array(list(sp.values())) if sp else np.array([1.0])
-    txt = ["# Arc calibration of the reduced model", "", f"Arc runs read from `{src}`." + (
-           " These are the time-accurate production runs (0.1-0.2 mm, 2026-12-04); the anode heat of each is the time mean over the second half "
-           "of its record (electron and conduction mean maps; the radiation map is the last instant), from the mean maps copied to "
-           "`results/design/arc_maps/` (`totals.json` holds every furnace run)." if prod else
-           " These are the pre-fix runs (enthalpy without the ionisation energy, filament rod field)."), "",
-           f"Anode heat per ampere of one electrode q(I) = {a['q115']:.2f} V (I/115 A)^{a['bq']:.3f} (gap/5 mm)^{a['gap_q']:.3f}; rms misfit "
-           f"{100 * a['rms_q']:.1f} % over the fitted runs. The gap exponent comes from the earlier 4 x 115 A runs at 3, 5 and 8 mm "
-           "(results/arc/earlier).", "", table(["run", "currents (A)", "anode heat (W)", "W/A", "fit error"], rows), ""]
-    if prod:
-        txt += [f"Spread: over {len(sp)} converged 4 x 115 A runs that change one input each (anode temperature, tilt, foot ring, transport "
-                f"tables, conductivity floor, arc blow, grid), the anode heat relative to the reference run ranges {spv.min():.2f}-{spv.max():.2f} "
-                f"(median {np.median(spv):.2f}, rms deviation {100 * np.sqrt(np.mean((spv - 1) ** 2)):.0f} %). Runs not converged at the update cap, "
-                "the 3 and 8 mm gaps (used through the gap exponent) and the diverged thermionic runs are excluded.", "",
-                "Against measurements the arc model under-predicts the jet momentum by about half (Lin-Eagar centre pressure 60-70 % low, Hsu "
-                "jet speed about 40 % low) and the anode heat-flux width by 25-55 % (Tsai-Eagar) (results/arc/README.md). The prior on the "
-                "multiplier qa is therefore widened to 0.6-1.4, beyond the run-to-run spread, and a radius multiplier `width` (0.9-1.7) on "
-                "the flux Gaussians below is added. Both ranges are assumed.", ""]
-    txt += [f"Spread of the anode heat of one spot ({'time-mean map of ' + D.FIT_RUNS[0] if prod else 'alloybot_4x115_200um map'}): {s['w']:.3f} of it in a Gaussian of radius {1e3 * s['s1']:.2f} mm, "
+    chk = [[n, "/".join("%g" % i for i in I), "%.0f" % Q, "%.2f" % (Q / sum(I)), "%+.1f %%" % (100 * e)] for n, I, Q, e in a["checks"]]
+    sp = D.arc_spread()
+    spv = np.array(list(sp.values()))
+    txt = ["# Arc calibration of the reduced model", "", f"Arc run records read from `{D.arc_dir().relative_to(D.RES.parent)}`. These are the time-accurate "
+           "runs with the density-rate term, the common time step and the opening condition on the open faces (cc6da5e, results/arc/README.md). "
+           "The anode heat of each is the time mean over the second half of its record (electron and conduction mean maps; the radiation map is "
+           "the last instant), from the maps in `results/design/arc_maps/opening/` (`totals.json`). The maps of the earlier solver are kept in "
+           "`results/design/arc_maps/earlier_solver/` and are not used in the fit.", "",
+           f"Anode heat per ampere of one electrode q(I) = {a['q115']:.2f} V (I/115 A)^{a['bq']:.3f} (gap/5 mm)^{a['gap_q']:.3f}. The two fitted "
+           "runs are the four-arc furnace at 80 and 115 A per electrode on the same 0.2 mm grid, so the two parameters pass through both and the "
+           "misfit is zero by construction. The 4 x 150 A run stopped with the temperature at the end of the property table and the 0.14 mm run "
+           "stopped at a corner cell (results/arc/README.md), so no map exists above 115 A per electrode and q at higher currents is an "
+           "extrapolation of the exponent. The gap exponent comes from the earlier 4 x 115 A runs at 3, 5 and 8 mm (results/arc/earlier).", "",
+           table(["run", "currents (A)", "anode heat (W)", "W/A", "fit error"], rows), "",
+           "Check against the one 460 A arc of the same solver, not fitted (one arc on the axis, a different geometry from the furnace):", "",
+           table(["run", "current (A)", "anode heat (W)", "W/A", "fit at 460 A per electrode"], chk), ""]
+    txt += [f"Spread from the earlier solver: over {len(sp)} converged 4 x 115 A runs that change one input each (anode temperature, tilt, foot "
+            f"ring, transport tables, conductivity floor, arc blow, grid), the anode heat relative to the reference run ranges {spv.min():.2f}-{spv.max():.2f} "
+            f"(median {np.median(spv):.2f}, rms deviation {100 * np.sqrt(np.mean((spv - 1) ** 2)):.0f} %). Runs not converged at the update cap, "
+            "the 3 and 8 mm gaps (used through the gap exponent) and the diverged thermionic runs are excluded. The new solver has no such runs yet.", "",
+            "Against measurements the arc model under-predicts the jet momentum by about half (Lin-Eagar centre pressure 60-70 % low, Hsu "
+            "jet speed about 40 % low) and the anode heat-flux width by 25-55 % (Tsai-Eagar) (results/arc/README.md). The prior on the "
+            "multiplier qa is therefore widened to 0.6-1.4, beyond the run-to-run spread, and a radius multiplier `width` (0.9-1.7) on "
+            "the flux Gaussians below is added. Both ranges are assumed.", ""]
+    txt += [f"Spread of the anode heat of one spot (time-mean map of {D.FIT_RUNS[0]}): {s['w']:.3f} of it in a Gaussian of radius {1e3 * s['s1']:.2f} mm, "
            f"the rest in one of {1e3 * s['s2']:.1f} mm. Misfit of the captured fraction inside 2-17 mm: rms {100 * s['rms']:.1f} % (absolute); peak flux "
            f"{s['peak_fit'] / 1e6:.0f} MW/m2 against {s['peak_map'] / 1e6:.0f} in the map.", "",
            "The arc model's voltage is not used: it is 20-27 % below Hsu et al. at 100-300 A (results/arc/README.md). The voltage the twin predicts is "
