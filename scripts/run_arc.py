@@ -2,6 +2,10 @@
 temperature planes) and full/<same>.npz (all fields).
 
 Usage: python scripts/run_arc.py CASE [fine_spacing_um=200] [max_field_updates=3000] [key=value ...] [start=FULL.npz]
+       [restart=1] [restart_every=1800]
+
+Every `restart_every` seconds of wall time the state, history and anode-map samples go to restart/<case tag>.npz; with
+restart=1 a run continues exactly from that file (same arguments, chained jobs), else it starts afresh.
 """
 import json, subprocess, sys, time
 from pathlib import Path
@@ -47,6 +51,27 @@ def pair(spacing, current=100.0, gap=5e-3, fine=2e-4, **kw):  # two vertical cat
     tips = ((-spacing / 2, 0.0, gap), (spacing / 2, 0.0, gap))
     half = max(0.016, spacing / 2 + 8e-3)
     return Arc(edges=grid(fine, half, spacing / 2 + 3e-3, gap + 0.004, gap, 3.5e-4), tips=tips, axes=((0, 0, 1.0),) * 2, currents=(current, current), **kw)
+
+
+def save_restart(path, s, history, samples):
+    """State, history and anode-map samples of a run, written atomically."""
+    keys = sorted(samples[0][1]) if samples else []
+    arrays = dict(T=s.T, u=s.u, F0=s.F[0], F1=s.F[1], F2=s.F[2], p=s.p, phi=s.phi, history=np.array(json.dumps(history)),
+                  sample_index=np.array([i for i, _ in samples], int), **{f"sample_{k}": np.stack([m[k] for _, m in samples]) for k in keys})
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp.npz")
+    np.savez(tmp, **{k: np.asarray(v) for k, v in arrays.items()})
+    tmp.replace(path)
+
+
+def load_restart(path):
+    """(state, history, samples) from save_restart."""
+    d = np.load(path)
+    jn = jax.numpy.asarray
+    s = State(jn(d["T"]), jn(d["u"]), (jn(d["F0"]), jn(d["F1"]), jn(d["F2"])), jn(d["p"]), jn(d["phi"]))
+    keys = [k[7:] for k in d.files if k.startswith("sample_") and k != "sample_index"]
+    samples = [(int(i), {k: d["sample_" + k][n] for k in keys}) for n, i in enumerate(d["sample_index"])]
+    return s, json.loads(str(d["history"])), samples
 
 
 def resume(cfg, path):
@@ -98,6 +123,7 @@ if __name__ == "__main__":
     extra.update({k: int(extra[k]) for k in ("upwind", "em_every") if k in extra})
     extra.update({k: bool(int(extra[k])) for k in ("local_time", "plane_face", "opening") if k in extra})
     start = extra.pop("start", None)  # full-field file of an earlier run to start from
+    restart, every = bool(extra.pop("restart", 0)), extra.pop("restart_every", 1800.0)
     tag = "".join(f"_{v.replace('argon_lte_1atm_', '')}" if k in ("cathode", "gas") else f"_{k}{Path(v).stem}" if isinstance(v, str)
                   else f"_{k}{v:g}" for k, v in extra.items())
     min_time = extra.pop("min_time", 4e-3)  # s of (pseudo-)time before the stop test applies; longer records for statistics
@@ -115,7 +141,17 @@ if __name__ == "__main__":
                 config={k: getattr(cfg, k) for k in cfg.__dataclass_fields__ if k != "edges"})
     name = out / f"{case}_{um}um{tag}.json"
     try:
-        state, geo, history, stats = solve(cfg, steps=steps, state=resume(cfg, start) if start else None, **rule)
+        rfile, last = Path("restart") / f"{case}_{um}um{tag}.npz", [time.perf_counter()]
+        def checkpoint(s, hist, samp):
+            if time.perf_counter() - last[0] >= every:
+                save_restart(rfile, s, hist, samp)
+                last[0] = time.perf_counter()
+        if restart and rfile.exists():
+            s0, h0, sm0 = load_restart(rfile)
+            print("restart from", rfile, "at update", len(h0) * rule["chunk"], flush=True)
+        else:
+            s0, h0, sm0 = (resume(cfg, start) if start else None), None, None
+        state, geo, history, stats = solve(cfg, steps=steps, state=s0, history=h0, samples=sm0, checkpoint=checkpoint, **rule)
     except Diverged as e:  # keep the record of the failed run, then stop with the error
         name.write_text(json.dumps(dict(scalars=dict(meta, error=str(e), convergence=summary(e.history, cfg, steps, rule["chunk"])), history=e.history), indent=1))
         raise

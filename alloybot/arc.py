@@ -209,18 +209,20 @@ def _jump(x, ax):
     return jnp.diff(_pad(x, ax, 0.0, 0.0), axis=ax)
 
 
-def _opening(u, rho, g):
-    """Pressure on the open faces (ends of P_ENDS that are Dirichlet), lagged on the velocity of the face cell: the static
-    pressure 0 where gas leaves, the total pressure 0 (static -rho u_n^2 / 2) where it enters (the entrainment or
-    "opening" condition; ASSUMPTIONS.md, Open boundaries). Returns {(axis, end): face array}."""
+def _opening(F, rho, g):
+    """Pressure on the open faces (ends of P_ENDS that are Dirichlet), from the mass flux F through each face (lagged one
+    step): static pressure 0 where gas leaves, total pressure 0 (static -m^2 / (2 rho), m the inward mass flux per area)
+    where it enters. The inflow test and the normal speed come from the face flux, as in OpenFOAM's totalPressure
+    condition, so each face of an edge or corner cell is judged on its own (ASSUMPTIONS.md, Boundaries).
+    Returns {(axis, end): face array}."""
     out = {}
     for ax, ends in enumerate(P_ENDS):
         for end, kind in zip((0, -1), ends):
             if kind == "dirichlet":
-                i = 0 if end == 0 else u.shape[ax + 1] - 1
-                un = jax.lax.index_in_dim(u[ax], i, ax, keepdims=False) * (1.0 if end == 0 else -1.0)  # inward speed
+                i = 0 if end == 0 else rho.shape[ax] - 1
+                m = jax.lax.index_in_dim(F[ax], 0 if end == 0 else F[ax].shape[ax] - 1, ax, keepdims=False) * (1.0 if end == 0 else -1.0)
                 cell = lambda q: jax.lax.index_in_dim(q, i, ax, keepdims=False)
-                out[(ax, end)] = -0.5 * cell(rho) * jnp.maximum(un, 0.0) ** 2 * cell(g)
+                out[(ax, end)] = -0.5 * jnp.maximum(m, 0.0) ** 2 / cell(rho) * cell(g)
     return out
 
 
@@ -572,7 +574,7 @@ def step(cfg: Arc, geo, s: State, em):
         rhs = rhs - (rho - rho_inf) * cfg.gravity * (i == 2)
         u_hat.append(g * (s.u[i] + dt * rhs / rho))
     F_hat = [_to_faces(rho * u_hat[ax], w, ax) * (_centre(_pad(g, ax, 0.0 if ax == 2 else None), ax) >= 1.0) for ax in range(3)]
-    pb = _opening(s.u, rho, g) if cfg.opening else {}
+    pb = _opening(s.F, rho, g) if cfg.opening else {}
     b = _face_flux(geo["op_p"].with_coefficients(conductivity=jnp.maximum(g, 1e-8)), pb)
     rhs_p = -_volume(w) * (_divergence(F_hat, w) + drho_dt) / dt + _volume(w) * _divergence(b, w)
     op, p, iterations = _elliptic(geo["op_p"], geo["fd_p"], jnp.maximum(g, 1e-8), rhs_p, s.p, cfg, _volume(w), False)
@@ -738,7 +740,8 @@ def scalings(cfg: Arc, geo, s: State, em, pr):
     return rows
 
 
-def solve(cfg: Arc, steps=20000, chunk=50, tol=5e6, drift=20.0, min_time=5e-4, state=None, log=print, energy_tol=0.02, mean_tol=0.02):
+def solve(cfg: Arc, steps=20000, chunk=50, tol=5e6, drift=20.0, min_time=5e-4, state=None, log=print, energy_tol=0.02, mean_tol=0.02,
+          history=None, samples=None, checkpoint=None):
     """March up to `steps` field updates in chunks of `chunk`; returns the state, geometry, history and statistics.
 
     With `cfg.local_time` (pseudo-time to a steady state) it stops once `min_time` seconds of pseudo-time have passed, T
@@ -746,11 +749,12 @@ def solve(cfg: Arc, steps=20000, chunk=50, tol=5e6, drift=20.0, min_time=5e-4, s
     by less than the fraction `drift` per second, and the volume energy balance closes to `energy_tol` of the Joule power;
     the statistics are None. Time-accurate (`local_time=False`), it samples the monitors after each chunk and the anode maps every 50 updates,
     and stops once the record is statistically stationary (see stationary()); the statistics are the mean and rms of the
-    samples in the second half of the record."""
+    samples in the second half of the record. A restart passes the `state`, `history` and `samples` of an earlier call;
+    `checkpoint(s, history, samples)` is called after every chunk (it decides itself when to write)."""
     geo = setup(cfg)
     s = initial(geo) if state is None else state
-    history, samples = [], []
-    for done in range(chunk, steps + 1, chunk):
+    history, samples = list(history or []), list(samples or [])
+    for done in range(len(history) * chunk + chunk, steps + 1, chunk):
         s, mon = advance(cfg, geo, s, chunk)
         history.append({k: float(v) for k, v in mon.items()})
         h = history[-1]
@@ -770,6 +774,8 @@ def solve(cfg: Arc, steps=20000, chunk=50, tol=5e6, drift=20.0, min_time=5e-4, s
             if done % 50 == 0:  # anode maps every 50 field updates (memory), monitors every chunk
                 samples.append((len(history), anode_maps(cfg, geo, s, fields(cfg, geo, s.T, s.phi), geo["gas"](s.T))))
             h["stop"] = float(stationary(history, cfg, chunk, min_time, mean_tol, energy_tol))
+        if checkpoint:
+            checkpoint(s, history, samples)
         if h["stop"]:
             break
     return s, geo, history, None if cfg.local_time else statistics(history, samples, cfg, chunk)

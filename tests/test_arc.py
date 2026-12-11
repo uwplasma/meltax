@@ -294,11 +294,16 @@ def test_opening_faces_take_total_pressure_on_inflow_and_ambient_enthalpy_on_bac
     # backflow carries the ambient enthalpy in; the projected step still closes the continuity budget.
     from alloybot.arc import _advection, _opening, initial, step
     n = (6, 5, 4)
-    u = jnp.zeros((3,) + n).at[0, 0].set(3.0).at[0, -1].set(2.0).at[2, :, :, -1].set(-4.0)  # in at x-lo, out at x-hi, in at the top
+    shape = lambda ax: tuple(k + (a == ax) for a, k in enumerate(n))
+    # x: in at x-lo (1.5), out at x-hi (1.0); y: in at y-lo (2.0); top: in (2.0). The (x-hi, y-lo) edge cells have outflow
+    # through their x face and inflow through their y face: each face is judged on its own flux.
+    Ff = (jnp.zeros(shape(0)).at[0].set(1.5).at[-1].set(1.0), jnp.zeros(shape(1)).at[:, 0].set(2.0), jnp.zeros(shape(2)).at[:, :, -1].set(-2.0))
     rho, g = jnp.full(n, 0.5), jnp.ones(n)
-    pb = _opening(u, rho, g)
-    assert np.allclose(pb[(0, 0)], -0.5 * 0.5 * 9.0) and np.allclose(pb[(0, -1)], 0.0) and np.allclose(pb[(2, -1)], -0.5 * 0.5 * 16.0)
-    assert np.allclose(pb[(1, 0)], 0.0) and (2, 0) not in pb  # the anode is a wall
+    pb = _opening(Ff, rho, g)
+    assert np.allclose(pb[(0, 0)], -1.5**2) and np.allclose(pb[(0, -1)], 0.0) and np.allclose(pb[(2, -1)], -4.0)
+    assert np.allclose(pb[(1, 0)], -4.0) and np.allclose(pb[(1, -1)], 0.0)
+    assert float(pb[(0, -1)][0, 0]) == 0.0 and float(pb[(1, 0)][-1, 0]) == -4.0  # the edge cell: outflow face 0, inflow face -m^2/(2 rho)
+    assert (2, 0) not in pb  # the anode is a wall
     w = tuple(np.full(k, 1e-3) for k in n)
     F = tuple(jnp.zeros(tuple(k + (a == ax) for a, k in enumerate(n))) for ax in range(3))
     F = (F[0].at[0].set(1.0).at[1:].set(1.0), F[1], F[2])  # uniform mass flux 1 kg/(m2 s) along x, entering at x-lo
@@ -309,10 +314,29 @@ def test_opening_faces_take_total_pressure_on_inflow_and_ambient_enthalpy_on_bac
     cfg = Arc(edges=(xy, xy, graded(0.0, 0.013, 2.5e-4, 8e-3, 11e-3, 1e-3)), local_time=False)
     geo = setup(cfg)
     s0 = initial(geo)
-    s0 = s0._replace(u=s0.u.at[2, :, :, -1].set(-20.0 * geo["gasmask"][:, :, -1]))  # entrainment through the top face
+    rho_top = geo["gas"](s0.T[:, :, -1])["rho"] * geo["gasmask"][:, :, -1]
+    s0 = s0._replace(u=s0.u.at[2, :, :, -1].set(-20.0 * geo["gasmask"][:, :, -1]),  # entrainment through the top face
+                     F=(s0.F[0], s0.F[1], s0.F[2].at[:, :, -1].set(-20.0 * rho_top)))
     em = fields(cfg, geo, s0.T, s0.phi)
     s1, mon = step(cfg, geo, s0, em)
     s_static, _ = step(Arc(edges=cfg.edges, local_time=False, opening=False), geo, s0, em)
     assert float(mon["mass"]) < 1e-5 * float(mon["drho_dt"])
     drop = float(jnp.mean((s1.p - s_static.p)[:, :, -1][np.asarray(geo["gasmask"][:, :, -1]) > 0]))
     assert drop < 0.0 and abs(drop) < 0.5 * float(gas_rho := geo["gas"](jnp.asarray(cfg.t_ambient))["rho"]) * 400.0
+
+
+def test_restart_file_continues_a_run_exactly(tmp_path):
+    import sys
+    sys.path.insert(0, "scripts")
+    from run_arc import load_restart, save_restart
+    xy = graded(-0.012, 0.012, 1e-3, -3e-3, 3e-3, 2e-3)
+    cfg = Arc(edges=(xy, xy, graded(0.0, 0.013, 1e-3, 8e-3, 11e-3, 2e-3)), em_every=2)  # pseudo-time: the coarse cold start is too violent time-accurately
+    rule = dict(chunk=2, min_time=1.0, log=None, tol=0.0)
+    s_full, _, h_full, _ = solve(cfg, steps=8, **rule)
+    saved = {}
+    solve(cfg, steps=4, checkpoint=lambda s, h, m: saved.update(s=s, h=list(h), m=list(m)), **rule)
+    save_restart(tmp_path / "r.npz", saved["s"], saved["h"], saved["m"])
+    s0, h0, m0 = load_restart(tmp_path / "r.npz")
+    s_two, _, h_two, _ = solve(cfg, steps=8, state=s0, history=h0, samples=m0, **rule)
+    assert len(h_two) == len(h_full) and h_two[-1]["t_max"] == h_full[-1]["t_max"]
+    assert np.array_equal(np.asarray(s_two.T), np.asarray(s_full.T)) and np.array_equal(np.asarray(s_two.p), np.asarray(s_full.p))
