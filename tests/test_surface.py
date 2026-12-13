@@ -1,7 +1,6 @@
 import jax
 import jax.numpy as jnp
 import numpy as np
-import pytest
 from scipy.special import i0, i1, k0, k1
 
 from meltax import surface as S
@@ -40,7 +39,6 @@ def test_small_load_matches_the_bessel_solution_on_a_pinned_disk():
 
 
 def test_volume_is_conserved_and_order_two_on_a_square():
-    errs = []
     sols = []
     for n in (16, 32, 64):
         L = 6e-3
