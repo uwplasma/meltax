@@ -589,34 +589,33 @@ class Pool:
         Ts = self.surface(T, k, t, par=par, c=c)[0]
         return Ts, M.evaporation(Ts, self.film or None, species=self.vapour(c))[0]
 
-    def surface(self, T, k, t, iterations=60, par=None, c=None):
+    def surface(self, T, k, t, iterations=10, par=None, c=None):
         """Temperature on the top face, the arc flux and the loss there.
 
         The face lies half a cell above the top cell centre: Ts = T_top + (q_arc - loss(Ts)) dz/(2 k). The residual is
-        increasing in Ts and smooth but steep just above the boiling point (``metal.evaporation``), so the root is bracketed and bisected, between T_top - loss(T_top) dz/(2k) and the loss-free
-        value capped at T_boil + 500 K (where Hertz-Knudsen evaporation, ~2e9 W/m2, exceeds any arc flux). One Newton step on the
-        bisected root carries the derivative (implicit function theorem); ``diagnose`` reports the relative residual.
+        smooth, increasing and convex in Ts (``metal.evaporation``), so safeguarded Newton from the upper end of the bracket
+        (T_top - loss(T_top) dz/(2k), the loss-free value capped at T_boil + 500 K) converges from above. A last Newton
+        step carries the derivative (implicit function theorem); ``diagnose`` reports the relative residual before it.
         """
         arc = jnp.tensordot(self.currents(t), self.qb[self.phase(t)], 1) * (1.0 if par is None else par["current"] * par["arc_efficiency"])
         c, comp = 0.5 * self.d[2][-1] / jnp.maximum(k[..., -1], 1e-9), c
         res = lambda x: x - T[..., -1] - (arc - self.loss(x, comp)) * c
-        # bracket: below, T_top - loss(T_top) c (residual <= 0 there since the loss increases with temperature); above, the
-        # loss-free value capped at T_boil + 500 K (residual >= 0)
-        lo = T[..., -1] - self.loss(T[..., -1], comp) * c
-        hi = jnp.maximum(jnp.minimum(T[..., -1] + arc * c, M.T_BOIL + 500.0), T[..., -1])
+        lo = T[..., -1] - self.loss(T[..., -1], comp) * c  # residual <= 0 (the loss increases with temperature)
+        hi = jnp.maximum(jnp.minimum(T[..., -1] + arc * c, M.T_BOIL + 500.0), T[..., -1])  # residual >= 0
 
-        def bisect(i, b):
-            mid = 0.5 * (b[0] + b[1])
-            up = res(mid) > 0
-            return jnp.where(up, b[0], mid), jnp.where(up, mid, b[1])
+        def newton(i, b):  # kept inside the bracket
+            x, lo, hi = b
+            r, dr = jax.jvp(res, (x,), (jnp.ones_like(x),))
+            lo, hi = jnp.where(r < 0, x, lo), jnp.where(r < 0, hi, x)
+            n = x - r / jnp.maximum(dr, 1.0)
+            return jnp.clip(n, lo, hi), lo, hi
 
-        # partly unrolled: a device loop costs a host round trip per iteration on a GPU, full unrolling a long compile
-        lo, hi = jax.lax.fori_loop(0, iterations, bisect, (jax.lax.stop_gradient(lo), jax.lax.stop_gradient(hi)), unroll=10)
-        Tb = jax.lax.stop_gradient(0.5 * (lo + hi))
+        b = tuple(jax.lax.stop_gradient(v) for v in (hi, lo, hi))
+        Tb = jax.lax.stop_gradient(jax.lax.fori_loop(0, iterations, newton, b, unroll=4)[0])
         r, dr = jax.jvp(res, (Tb,), (jnp.ones_like(Tb),))
         step = -r / jnp.maximum(dr, 1.0)
-        Ts = Tb + step - jax.lax.stop_gradient(step)  # value: the bisected root; derivative: implicit function theorem
-        self._newton_residual = jnp.max(jnp.abs(jax.lax.stop_gradient(r)) / Tb * self.metal[..., -1] * (hi - lo < 1e-6))
+        Ts = Tb + step - jax.lax.stop_gradient(step)  # value: the Newton root; derivative: implicit function theorem
+        self._newton_residual = jnp.max(jnp.abs(jax.lax.stop_gradient(r)) / Tb * self.metal[..., -1])
         Ts = jnp.where(self.metal[..., -1] > 0, Ts, T[..., -1])
         # the cell receives what half a cell of conduction carries from the face, (Ts - T_top)/c; the face loses the rest.
         # This equals loss(Ts) where the balance holds. The cell then never loses more than loss(T_top), the loss it would have

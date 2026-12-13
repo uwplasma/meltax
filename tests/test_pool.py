@@ -164,6 +164,7 @@ def test_hot_face_solves_its_balance_without_pinning():
     assert np.abs(evap - surplus)[m].max() < 1e-6 * surplus[m].max()
 
 
+@pytest.mark.slow  # about 50 s on a CPU
 def test_coarse_uniform_grid_keeps_the_top_cells_positive():
     H = 0.012
     pool = P.Pool(9.5e-3, H, P.electrodes(H), lambda t: jnp.full(4, 115.0), n=12, top=1.0, h_contact=1e4, flow=False)
