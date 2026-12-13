@@ -128,7 +128,8 @@ class Arc:
     electron_enthalpy: float = 1.0  # multiplies the electron enthalpy term; other than 1 only in sensitivity studies
     sheath: bool = False  # thermionic cathode: a near-cathode layer (meltax.sheath) carries current and heat across every tungsten face
     cathode_cooling: float = 4.5  # V, work function that cools the cathode per emitted electron when `sheath` (tungsten under the thoria)
-    emit_above: float = 0.0  # K, with `sheath` only surfaces hotter than this emit (3323 K: molten thoria, Javidi Shirvan et al. 2016)
+    emit_above: float = 0.0  # K, with `sheath` a surface emits with `cathode_work_function` only above this, and as tungsten below (3323 K: molten thoria, Javidi Shirvan et al. 2016)
+    richardson_bare: float = 6.0e5  # A m^-2 K^-2, of the tungsten surface below `emit_above`, with the work function `cathode_cooling`
     sheath_floor: float = 3.0  # V, least layer voltage at which the layer's conductance is taken
     cold_emission: float = 0.0  # thermionic cathode: 1, emitted electrons enter the gas at the surface temperature; 0, at the gas temperature (heated in the sheath, which is not resolved)
     gas: str = "argon_lte_1atm_menart"  # Menart and Malik net emission (lines and continuum); other tables in meltax/data
@@ -431,6 +432,7 @@ def setup(cfg: Arc):
         T0=jnp.asarray(t0), gas=load(cfg.gas),
         layer=sheath.table(jnp.linspace(1500.0, 5000.0, 141), jnp.linspace(cfg.sheath_floor, 60.0, 115), work_function=cfg.cathode_work_function, richardson=cfg.richardson,
                            cooling_work_function=cfg.cathode_cooling) if cfg.sheath else None,
+        layer_bare=sheath.table(jnp.linspace(1500.0, 5000.0, 141), jnp.linspace(cfg.sheath_floor, 60.0, 115), work_function=cfg.cathode_cooling, richardson=cfg.richardson_bare) if cfg.sheath and cfg.emit_above else None,
         op_phi=flux_form_operator(w, PHI_ENDS, 1.0, 0.0, 1.0), op_p=flux_form_operator(w, P_ENDS, 1.0, 0.0, 1.0),
         fd_phi=fast_diagonal(w, PHI_ENDS), fd_p=fast_diagonal(w, P_ENDS),
         fd_axy=fast_diagonal(w, ("dirichlet", "dirichlet", "dirichlet")),
@@ -512,6 +514,20 @@ def _interior(ax):
     return (slice(None),) * ax + (slice(1, -1),)
 
 
+def _layer_at(cfg, geo, ts, u):
+    """Current density, heat flux, ion current density and electron temperature of the layer on a surface at ts, voltage u.
+
+    With `emit_above` the surface is activated (thorium at the surface, `cathode_work_function`) above that temperature
+    and bare tungsten below, over 200 K. Javidi Shirvan, Choquet and Nilsson (J. Phys. D 49, 485201, 2016) switch the
+    current off below it; bare tungsten carries next to none there and leaves a cold cathode a path to light on."""
+    hot = sheath.interpolate(geo["layer"], ts, u)
+    if not cfg.emit_above:
+        return hot
+    cold, f = sheath.interpolate(geo["layer_bare"], ts, u), jax.nn.sigmoid((ts - cfg.emit_above) / 50.0)
+    out = {k: f * hot[k] + (1.0 - f) * cold[k] for k in ("j", "q", "ions")}
+    return dict(out, te=(f * hot["j"] * hot["te"] + (1.0 - f) * cold["j"] * cold["te"]) / out["j"])
+
+
 def _layer(cfg, geo, T, phi):
     """Per axis, the near-cathode layer on the interior faces between tungsten and gas, linearised about `phi`.
 
@@ -519,17 +535,18 @@ def _layer(cfg, geo, T, phi):
     of the near-cathode region) and meltax.sheath gives the current density j(T_s, U) into the tungsten. About the
     voltage U0 of `phi` the face carries j(U0) + j'(U0) (U - U0): a conductance j' and a current source, so that
     successive field updates are Newton steps for the voltages at which the faces of each rod carry its current.
-    Below `sheath_floor` the face is ohmic, j(floor) U / floor. Also the layer's electron temperature, K."""
+    Below `sheath_floor` and above the layer table the face is ohmic, j U / U_end with j at that end. Also the layer's electron temperature, K."""
     g, out = geo["gasmask"], []
     for ax in range(3):
         gl, gr, tl, tr, pl, pr = (_cut(q, ax, a, b) for q in (g, T, phi) for a, b in ((0, -1), (1, 0)))
         ts, u = jnp.where(gl > 0, tr, tl), jnp.where(gl > 0, pl - pr, pr - pl)
-        u0 = jnp.maximum(u, cfg.sheath_floor)
-        la, dj = jax.jvp(lambda v: sheath.interpolate(geo["layer"], ts, v), (u0,), (jnp.ones_like(u0),))
-        j = la["j"] * (ts > cfg.emit_above)
-        c = jnp.where(u > cfg.sheath_floor, jnp.maximum(dj["j"] * (ts > cfg.emit_above), 0.02 * j / u0), j / u0)
+        top = geo["layer"]["u"][-1]
+        u0, inside = jnp.clip(u, cfg.sheath_floor, top), (u > cfg.sheath_floor) & (u < top)
+        la, dj = jax.jvp(lambda v: _layer_at(cfg, geo, ts, v), (u0,), (jnp.ones_like(u0),))
+        j = la["j"]
+        c = jnp.where(inside, jnp.maximum(dj["j"], 0.02 * j / u0), j / u0)
         face = (gl + gr == 1.0) * 1.0
-        out.append(dict(face=face, conductance=c, u=u, source=face * jnp.where(gl > 0, 1.0, -1.0) * (j - c * u0) * (u > cfg.sheath_floor), te=la["te"]))
+        out.append(dict(face=face, conductance=c, u=u, source=face * jnp.where(gl > 0, 1.0, -1.0) * (j - c * u0) * inside, te=la["te"]))
     return out
 
 
@@ -554,7 +571,7 @@ def cathode_surface(cfg, geo, T, Jf, layer=None):
         eps = jnp.clip(-0.0266 + 1.8197e-4 * ts - 2.1946e-8 * ts**2, 0.0, 1.0)  # tungsten, 400 to 3600 K
         cooling = j_e * cfg.cathode_work_function
         if layer is not None:
-            la = sheath.interpolate(geo["layer"], ts, jnp.maximum(layer[ax]["u"], cfg.sheath_floor))
+            la = _layer_at(cfg, geo, ts, jnp.clip(layer[ax]["u"], cfg.sheath_floor, geo["layer"]["u"][-1]))
             j_e, ions, cooling = j * (1.0 - la["ions"] / la["j"]), j * la["q"] / la["j"], 0.0 * j  # the layer's net heat, booked as `ion_heating`
         solid, gas = face * (ions - cooling - eps * STEFAN * ts**4), 0.0 * face
         pad = [(0, 0)] * 3
@@ -658,7 +675,7 @@ def step(cfg: Arc, geo, s: State, em):
     T = jnp.where(g > 0, jnp.clip(s.T + dt_T * rate, gas.t0, gas.t0 + gas.dt * (gas.table.shape[0] - 1)), cfg.t_cathode)
     if cfg.cathode == "thermionic":  # tungsten: explicit conduction at its own stability limit (any heat capacity gives the same steady state)
         heat = sum(terms.values()) * cfg.cfl / (inv_d2 * 174.0 * (s.T / 300.0) ** -0.28)
-        cap = cfg.dT_max / 4 / (cfg.em_every if cfg.sheath else 1)  # with a layer the emission follows T_s only at field updates
+        cap = cfg.dT_max / (16 * cfg.em_every if cfg.sheath else 4)  # with a layer the emission follows T_s only at field updates
         T = jnp.where(g > 0, T, jnp.where(geo["held"] > 0, cfg.t_rod, s.T + jnp.clip(heat, -cap, cap)))
     rho = gas(T)["rho"]
     drho_dt = 0.0 * rho if cfg.local_time else g * (rho - rho0) / dt  # unsteady mass continuity div(rho u) + drho/dt = 0
