@@ -281,23 +281,25 @@ def gradients(n=16, t_end=10.0, h_contact=1e4, flow=1.0, eps=0.02, chunk=100, bu
 def arcmap(stem):
     """Path of an arc-model anode-map file: results/arc, then results/arc/earlier, then ../arcmaps."""
     if isinstance(stem, tuple):  # ("mean", widen): the time-mean production map, see mean_map
-        stem = mean_map(widen=stem[1])
+        stem = mean_map(*stem[2:], widen=stem[1])
     for d in (OUT.parent / "arc", OUT.parent / "arc" / "earlier", Path(__file__).parent.parent / "arcmaps"):
         if (d / f"{stem}.npz").exists():
             return str(d / f"{stem}.npz")
     raise FileNotFoundError(stem)
 
 
-MEAN_MAP = "alloybot_4x115_200um_t_anode2500"  # production time-accurate arc run, time-mean anode maps (results/arc/README.md (e))
+MEAN_MAP = "alloybot_4x115_200um_t_anode2500"  # production time-accurate arc run of the earlier solver (results/arc/README.md (e))
+OPEN_MAP = "alloybot_4x115_200um_opening"  # the same case with the opening condition and common step (results/arc/README.md)
 
 
 def mean_map(stem=MEAN_MAP, widen=1.0):
     """Write ../arcmaps/<stem>_w<widen>.npz in the layout ``pool.anode_maps`` reads, from the time-mean map in
-    results/design/arc_maps (keys anode_q_mean, anode_jz_mean). ``widen`` > 1 convolves both maps with a Gaussian of
+    results/design/arc_maps/opening or arc_maps/earlier_solver (keys anode_q_mean, anode_jz_mean). ``widen`` > 1 convolves both maps with a Gaussian of
     radius 0.9 mm sqrt(widen^2 - 1): the 0.9 mm core of the spot (results/design/arc_fit.md) becomes 0.9 widen mm, with
     the current and the heat unchanged. Returns the stem of the written file."""
     from scipy.ndimage import gaussian_filter
-    d = np.load(OUT.parent / "design" / "arc_maps" / f"{stem}.npz")
+    am = OUT.parent / "design" / "arc_maps"
+    d = np.load(next(f for f in (am / "opening" / f"{stem}.npz", am / "earlier_solver" / f"{stem}.npz") if f.exists()))
     dx = float(np.diff(d["x"]).mean())
     s = 0.9e-3 * np.sqrt(max(widen**2 - 1, 0.0)) / dx
     pad = int(np.ceil(4 * s)) + 1
@@ -353,6 +355,7 @@ def furnace_cases():
     for w in (1, 2):  # time-mean production arc map, and the footprint doubled (the arc model's spot is narrower than measured)
         for vol, t in (("3.4drop", 30.0), ("25drop", 120.0)):
             runs[f"mean_w{w}_{vol}"] = dict(two, button=vol, maps=("mean", w), t_melt=t, t_mix=2.0)
+            runs[f"open_w{w}_{vol}"] = dict(two, button=vol, maps=("mean", w, OPEN_MAP), t_melt=t, t_mix=2.0)
     runs["foot2.5_les_3.4drop"] = dict(f25, les=1)  # WALE eddy viscosity, Kays turbulent Prandtl number (pool.WALE_C, KAYS)
     return runs
 

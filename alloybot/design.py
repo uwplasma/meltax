@@ -91,48 +91,41 @@ def from_z(z):
 
 
 # ---------------------------------------------------------------- arc calibration
-MAPS = RES / "design" / "arc_maps"  # time-mean anode maps of the production arc runs (copied from the cluster; totals.json)
+MAPS = RES / "design" / "arc_maps" / "opening"  # time-mean anode maps of the opening-condition runs (cc6da5e; totals.json)
+EARLIER = RES / "design" / "arc_maps" / "earlier_solver"  # the same of the earlier solver (2026-12-04, before a145191)
 SPOT_MIN = 0.9e-3  # smallest radius of the narrow Gaussian: the arc model's single-arc flux sigma is 0.9-2.7 mm (Tsai-Eagar
 # measured 1.7-3.6 mm); the time-mean furnace map otherwise fits its peak with a 0.3 mm spike carrying 4 % of the heat
-FIT_RUNS = ("alloybot_4x115_200um_t_anode2500", "alloybot_4x115_140um_t_anode2500", "alloybot_4x115_100um", "alloybot_3x115_200um", "alloybot_stir_200um")
+# Fitted runs: the four-arc furnace at 80 and 115 A per electrode, 0.2 mm. The 4 x 150 A and 0.14 mm runs stopped (results/arc/README.md),
+# so currents above 115 A per electrode are an extrapolation. The 460 A single arc is a different geometry and is shown as a check only.
+FIT_RUNS = ("alloybot_4x115_200um_opening", "alloybot_4x80_200um_opening")
+CHECK_RUNS = ("single460_200um_opening",)
+RECORDS = {"alloybot_4x115_200um_opening": "alloybot_4x115_200um_min_time0.045", "alloybot_4x80_200um_opening": "alloybot_4x80_200um_min_time0.045",
+           "single460_200um_opening": "single460_200um_local_time0_min_time0.045"}  # run records in results/arc/perlmutter/opening
 
 
 def arc_dir():
-    """Where the furnace arc runs are read from: results/arc/perlmutter once the time-accurate production runs are there
-    (their time-mean anode maps are in results/design/arc_maps), else results/arc/superseded (pre-fix maps)."""
-    if (MAPS / "totals.json").exists() and list((RES / "arc" / "perlmutter").glob("alloybot_4x115_*um*.json")):
-        return RES / "arc" / "perlmutter"
-    for d in (RES / "arc", RES / "arc" / "superseded"):
-        if list(d.glob("alloybot_4x115_*um.npz")):
-            return d
-    raise FileNotFoundError("no alloybot_4x115 arc map under results/arc")
+    """Where the furnace arc run records are read from (their time-mean anode maps are in MAPS)."""
+    return RES / "arc" / "perlmutter" / "opening"
 
 
-def _arc_rows():
-    """(per-electrode currents, anode heat W, voltage, label) of the arc runs used for the fit. Production runs: time-mean
-    anode heat (electron + conduction mean maps, radiation map at the last instant) of FIT_RUNS from arc_maps/totals.json."""
-    if arc_dir().name == "perlmutter":
-        tot = json.loads((MAPS / "totals.json").read_text())
-        rows = []
-        for stem in FIT_RUNS:
-            s = json.loads((arc_dir() / f"{stem}.json").read_text())["scalars"]
-            rows.append(([e["current"] for e in s["electrodes"]], tot[stem]["heat"], s["volts"], stem))
-        return rows
+def _arc_rows(stems=FIT_RUNS):
+    """(per-electrode currents, anode heat W, voltage, label) of the arc runs: time-mean anode heat (electron + conduction
+    mean maps, radiation map at the last instant) from arc_maps/opening/totals.json."""
+    tot = json.loads((MAPS / "totals.json").read_text())
     rows = []
-    for f in sorted(arc_dir().glob("*.json")):
-        if not f.stem.startswith(("alloybot_4x115_", "alloybot_stir_", "single", "pair")) or "phase0" in f.stem or "140um" in f.stem:
-            continue
-        s = json.loads(f.read_text())["scalars"]
+    for stem in stems:
+        s = json.loads((arc_dir() / f"{RECORDS[stem]}.json").read_text())["scalars"]
         I = [e["current"] for e in s.get("electrodes", [])] or [s["current_anode"]]
-        rows.append((I, s["anode_power_electron"] + s["anode_power_conduction"] + s["anode_power_radiation"], s["volts"], f.stem))
+        rows.append((I, tot[stem]["heat"], s["volts"], stem))
     return rows
 
 
 def arc_spread():
-    """Spread of the time-mean 4 x 115 A anode heat over the converged sensitivity runs (arc_maps/totals.json): W/A of each
-    run divided by that of the reference run (0.2 mm, anode 2500 K). Diverged and not-converged runs are excluded."""
-    tot = json.loads((MAPS / "totals.json").read_text())
-    ref = tot[FIT_RUNS[0]]["heat"]
+    """Spread of the time-mean 4 x 115 A anode heat over the converged sensitivity runs of the earlier solver
+    (arc_maps/earlier_solver/totals.json): W/A of each run divided by that of its reference run (0.2 mm, anode 2500 K).
+    Diverged and not-converged runs are excluded. No sensitivity runs exist yet for the opening-condition solver."""
+    tot = json.loads((EARLIER / "totals.json").read_text())
+    ref = tot["alloybot_4x115_200um_t_anode2500"]["heat"]
     skip = ("140um_t_anode1000", "140um_t_anode2000", "gap0.0", "stir", "3x115")
     return {k: v["heat"] / ref for k, v in tot.items() if not any(x in k for x in skip)}
 
@@ -140,18 +133,20 @@ def arc_spread():
 @lru_cache(maxsize=1)
 def arc_fit():
     """Anode heat per ampere of one electrode, q(I) = q115 (I/115 A)^b (gap/5 mm)^g, least squares in the logarithm over
-    the current arc runs (multi-electrode runs enter through their totals); g from the earlier 4 x 115 A runs at gaps of
-    3, 5 and 8 mm (results/arc/earlier). The arc model's voltage is not used: it is 20-27 % below Hsu et al.'s."""
+    FIT_RUNS (multi-electrode runs enter through their totals); g from the earlier 4 x 115 A runs at gaps of 3, 5 and
+    8 mm (results/arc/earlier). The arc model's voltage is not used: it is 20-27 % below Hsu et al.'s."""
     from scipy.optimize import least_squares
 
     rows = _arc_rows()
-    res = lambda p: [np.log(sum(i * np.exp(p[0]) * (i / 115.0) ** p[1] for i in I) / Q) for I, Q, _, _ in rows]
+    res = lambda p, rows=rows: [np.log(sum(i * np.exp(p[0]) * (i / 115.0) ** p[1] for i in I) / Q) for I, Q, _, _ in rows]
     q = least_squares(res, [np.log(11.0), 0.05]).x
     Qg = {g: (lambda s: s["anode_power_electron"] + s["anode_power_conduction"] + s["anode_power_radiation"])(
         json.loads((RES / "arc" / "earlier" / f"alloybot_4x115_250um{t}.json").read_text())["scalars"]) for g, t in ((3e-3, "_gap0.003"), (5e-3, ""), (8e-3, "_gap0.008"))}
     r = np.array(res(q))
+    chk = _arc_rows(CHECK_RUNS)
     return dict(q115=float(np.exp(q[0])), bq=float(q[1]), gap_q=float(np.polyfit(np.log(list(Qg)), np.log(list(Qg.values())), 1)[0]),
-                rms_q=float(np.sqrt(np.mean(r**2))), rows=[(row[3], row[0], row[1], float(e)) for row, e in zip(rows, r)])
+                rms_q=float(np.sqrt(np.mean(r**2))), rows=[(row[3], row[0], row[1], float(e)) for row, e in zip(rows, r)],
+                checks=[(row[3], row[0], row[1], float(e)) for row, e in zip(chk, res(q, chk))])
 
 
 def captured(R, r_foot, sigma, n=48):
@@ -170,12 +165,8 @@ def spread_fit(stem=None):
     s2, the rms misfit of the fraction and the peak flux of the map and of the fit."""
     from scipy.optimize import least_squares
 
-    if arc_dir().name == "perlmutter":
-        d = np.load(MAPS / f"{stem or FIT_RUNS[0]}.npz")
-        q = d["anode_q_mean"].astype(float)
-    else:
-        d = np.load(arc_dir() / f"{stem}.npz") if stem else np.load(sorted(arc_dir().glob("alloybot_4x115_*um.npz"))[-1])
-        q = sum(d[k] for k in d.files if k.startswith("anode_q_"))
+    d = np.load(MAPS / f"{stem or FIT_RUNS[0]}.npz")
+    q = d["anode_q_mean"].astype(float)
     X, Y = np.meshgrid(d["x"], d["y"], indexing="ij")
     dA = np.gradient(d["x"])[:, None] * np.gradient(d["y"])[None, :]
     Rs, Q1 = np.linspace(2e-3, 17e-3, 16), (q * dA).sum() / 4

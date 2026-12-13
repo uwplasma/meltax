@@ -250,8 +250,8 @@ FOOT_CASES = ("foot2.5_gauss_3.4drop", "foot4_gauss_3.4drop", "foot6_gauss_3.4dr
 
 def results_extras():
     """Precomputed 3-D results for the gallery: time-mean anode maps and per-electrode voltages of the furnace arc runs
-    (results/design/arc_maps, results/arc/perlmutter), and the melt-pool figures (results/pool)."""
-    am, ap, pl = W.RESULTS / "design" / "arc_maps", W.RESULTS / "arc" / "perlmutter", W.RESULTS / "pool"
+    (results/design/arc_maps/earlier_solver, results/arc/perlmutter), and the melt-pool figures (results/pool)."""
+    am, ap, pl = W.RESULTS / "design" / "arc_maps" / "earlier_solver", W.RESULTS / "arc" / "perlmutter", W.RESULTS / "pool"
     tot = json.loads((am / "totals.json").read_text())
     sig = lambda v, d=3: float(f"{v:.{d}g}")
     arc = []
