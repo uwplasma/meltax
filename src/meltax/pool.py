@@ -18,6 +18,7 @@ from scipy.interpolate import RegularGridInterpolator, interp1d
 from solvax import fast_diagonal, flux_form_operator
 
 from . import metal as M
+from . import surface as FS
 
 jax.config.update("jax_enable_x64", True)
 PIN_X = 1.0 - 1e-6  # vapour pressure / ambient above which the top face counts as pinned at boiling (3e-4 K below T_boil)
@@ -426,11 +427,16 @@ class Pool:
     ``alloy=(A, B)`` makes the scalar c the mass fraction of B (elements of ``metal.ELEMENTS``): solidus and liquidus of
     the ideal-solution lens, latent heat and density mixed by mass and volume, solutal buoyancy, Butler surface tension,
     species evaporation, and diffusion of the liquid composition. Without it c is a passive tracer.
+    ``free_surface`` (None: rigid flat lid) is True, a peak arc pressure (Pa, Gaussian of radius sigma_j on each
+    foot) or a function t -> load (Pa, (nx, ny)) for a deformable top
+    in the small-amplitude limit: the state gains the height ``eta`` and the top pressure ``ps``, d eta/dt = w_top on the
+    fixed plane, ps = rho g eta - gamma lap(eta) + load (``surface.free_top_projector``, implicit in eta). Solid columns
+    keep their eta. Valid while eta/H and the slope stay small; heat and current maps do not see eta.
     Properties default to :mod:`meltax.metal`.
     """
 
     def __init__(self, R, H, el, currents, n=40, tau=None, flow=True, D=5e-9, margin=1.1, frozen=False, sweeps=2, top=1.0,
-                 forces=("lorentz", "marangoni", "buoyancy", "shear"), maps=None, film=1e-3, ny=None, slip_y=False, walls=None, maps_period=None, alloy=None, les=None, **over):
+                 forces=("lorentz", "marangoni", "buoyancy", "shear"), maps=None, film=1e-3, ny=None, slip_y=False, walls=None, maps_period=None, alloy=None, les=None, free_surface=None, **over):
         v = self.v = {**M.V, **over}
         if "emissivity" in over and "emissivity_liquid" not in over:  # one value given: use it for both phases
             v["emissivity_liquid"] = over["emissivity"]
@@ -440,6 +446,14 @@ class Pool:
         self.d, self.df = (g["d"][0], g["d"][1], jnp.asarray(g["d"][2])), (g["df"][0], g["df"][1], jnp.asarray(g["df"][2]))
         self.metal, self.flow, self.frozen, self.on = jnp.asarray(g["metal"], float), flow, frozen, {k: float(k in forces) for k in ("lorentz", "marangoni", "buoyancy", "shear")}
         self.currents, self.tau, self.D, self.sweeps = currents, tau, D, sweeps
+        if free_surface is None or callable(free_surface):
+            self.load = free_surface
+        else:  # True: no load; a number: that peak arc pressure (Pa) on each foot, Gaussian of radius sigma_j
+            pa = 0.0 if free_surface is True else float(free_surface)
+            pa = pa * sum(np.exp(-((g["X"][..., 0] - f[0]) ** 2 + (g["Y"][..., 0] - f[1]) ** 2) / (2 * v["sigma_j"] ** 2)) for f in el["foot"])
+            self.load = lambda t: jnp.asarray(pa)
+        if free_surface is not None:
+            self.top_solve = FS.free_top_projector(g["n"], g["d"][0], g["d"][2], g["df"][2], v["rho"], v["gamma"], v.get("gravity", M.G))
         self.pois = fast_diagonal((np.full(g["n"][0], g["d"][0]), np.full(g["n"][1], g["d"][1]), g["d"][2]), ("neumann",) * 3)
         self.maps = anode_maps(maps, gu, el) if maps else None
         self.period = maps_period if maps else None
@@ -509,7 +523,8 @@ class Pool:
         n = self.g["n"]
         z = jnp.zeros(n)
         uf = (jnp.zeros((n[0] + 1, n[1], n[2])), jnp.zeros((n[0], n[1] + 1, n[2])), jnp.zeros((n[0], n[1], n[2] + 1)))
-        return dict(U=jnp.zeros((3, *n)), uf=uf, p=z, h=self.enthalpy(T0 + z), c=z, t=jnp.zeros(()))
+        s = dict(U=jnp.zeros((3, *n)), uf=uf, p=z, h=self.enthalpy(T0 + z), c=z, t=jnp.zeros(()))
+        return s if self.load is None else dict(s, eta=z[..., 0], ps=z[..., 0])
 
     def eddy(self, U, f):
         """Eddy viscosity (WALE) in the liquid, m^2/s; zero without ``les``."""
@@ -681,9 +696,13 @@ class Pool:
             bcs = [((-1.0, -1.0),) * 2 + ((-1.0, 1.0),)] * 2 + [((-1.0, -1.0),) * 3]
             # free-slip, impermeable walls normal to the axes in ``slip``
             bcs = [tuple((1.0, 1.0) if (ax in self.slip and i != ax) else b for ax, b in enumerate(bcs[i])) for i in range(3)]
+            fs = self.load is not None
+            if fs:  # free top: w has zero gradient there and the top face carries the pressure ps
+                bcs[2] = bcs[2][:2] + ((-1.0, 1.0),)
+            grad = lambda q, i: _fgrad(q, i, df[i]).at[..., -1].set((s["ps"] - q[..., -1]) * 2 / d[2][-1]) if fs and i == 2 else _fgrad(q, i, df[i])
             # eddy part of the viscous term in the simple form div(nu_t grad U) (no-flux faces; the molecular part keeps the wall ghosts)
             Us = [U[i] + dt * (-advect(U[i], uf, d) + nu * laplacian(U[i], bcs[i], d, df, (0, 1)) + (diffuse(U[i], nut, d, df, (0, 1)) if self.les else 0.0)
-                               + (F[i] - _cavg(_fgrad(p, i, df[i]), i)) / rho) for i in range(3)]
+                               + (F[i] - _cavg(grad(p, i), i)) / rho) for i in range(3)]
             nuf = nu + (0.5 * (nut[..., :-1] + nut[..., 1:]) if self.les else 0.0)
             lo, hi = zdiffusion(nuf / df[2], d[2])  # vertical viscous term implicit; ghost = bc * edge value on the two faces
             ends = lambda b: (1 - b[0]) * (jnp.arange(len(d[2])) == 0) / d[2][0] ** 2 + (1 - b[1]) * (jnp.arange(len(d[2])) == len(d[2]) - 1) / d[2][-1] ** 2
@@ -692,10 +711,20 @@ class Pool:
             gate = [_fmin(damp, i) for i in range(3)]
             Us = Us * damp
             uf2 = [_favg(Us[i], i) for i in range(3)]
+            if fs:
+                uf2[2], gate[2], ps = uf2[2].at[..., -1].set(Us[2][..., -1]), gate[2].at[..., -1].set(damp[..., -1]), s["ps"]
             for _ in range(self.sweeps):  # alternate: close the faces of the solid, then remove the divergence
                 uf2 = [uf2[i] * gate[i] for i in range(3)]
-                dp = self.pois.solve(-(rho / dt) * sum(jnp.diff(uf2[i], axis=i) / d[i] for i in range(3)))
+                b = -(rho / dt) * sum(jnp.diff(uf2[i], axis=i) / d[i] for i in range(3))
+                if fs:
+                    B = FS.plane_pressure(s["eta"] + dt * uf2[2][..., -1], self.load(s["t"]), jnp.ones_like(ps), d[0], rho, v["gamma"], v.get("gravity", M.G), "free") - ps
+                    dp, gtop = self.top_solve(b, B, dt)
+                    ps = ps + dp[..., -1] + 0.5 * d[2][-1] * gtop
+                else:
+                    dp = self.pois.solve(b)
                 gp = [_fgrad(dp, i, df[i]) for i in range(3)]
+                if fs:
+                    gp[2] = gp[2].at[..., -1].set(gtop)
                 Us, p = (Us - dt / rho * jnp.stack([_cavg(gp[i], i) for i in range(3)])) * damp, p + dp
                 uf2 = [uf2[i] - dt / rho * gp[i] for i in range(3)]
             U, uf2 = Us, tuple(uf2)
@@ -719,6 +748,8 @@ class Pool:
                 c = c.at[..., -1].add(-dt * (JB - s["c"][..., -1] * (JA + JB)) / (rho * d[2][-1]) * self.metal[..., -1])
             c = zsolve(c, -dt * lo * _dn(lam), 1 + dt * (lo + hi) * lam, -dt * hi * _up(lam))
         out = dict(U=U, uf=uf2, p=p, h=h, c=c, t=s["t"] + dt)
+        if self.load is not None:  # solid columns keep their height
+            out.update(eta=s["eta"] + dt * uf2[2][..., -1] * self.damping(f, dt)[..., -1], ps=ps if self.flow else s["ps"])
         return out if par is None else dict(out, par=par)
 
     @partial(jax.jit, static_argnums=(0, 3))
@@ -825,7 +856,9 @@ class Pool:
         al = J.get("Al", 0.0) if self.film is not None else 0.0
         boil = M.vapour_pressure(Ts, self.vapour(s["c"])) >= PIN_X * 101325.0  # face at the boiling point
         sd = lambda w: (jnp.sqrt(jnp.sum(w * dV * (s["c"] - jnp.sum(w * dV * s["c"]) / jnp.sum(w * dV)) ** 2) / jnp.maximum(jnp.sum(w * dV), 1e-30)))
-        return dict(t=(s["t"]), P_arc=P[0], P_rad=P[1], P_hearth=P[2], P_side=P_side, H_total=((s["h"] * self.metal * dV).sum() * self.v["rho"]),
+        fs = {} if "eta" not in s else dict(eta_min=jnp.min(s["eta"]), eta_max=jnp.max(s["eta"]), eta_over_H=jnp.max(jnp.abs(s["eta"])) / self.g["H"],
+                                            slope=jnp.max(jnp.hypot(*jnp.gradient(s["eta"], self.d[0]))))  # small-amplitude model: both << 1
+        return fs | dict(t=(s["t"]), P_arc=P[0], P_rad=P[1], P_hearth=P[2], P_side=P_side, H_total=((s["h"] * self.metal * dV).sum() * self.v["rho"]),
                     melt_fraction=((f * dV).sum() / (self.metal * dV).sum()), u_surface=(jnp.max(speed[..., -1] * liq[..., -1])), T_max=(jnp.max(jnp.where(m, T, 0))),
                     T_surf_mean=((Ts * self.metal[..., -1]).sum() / self.metal[..., -1].sum()), T_surf_max=(jnp.max(jnp.where(self.metal[..., -1] > 0, Ts, 0))), surface_residual=newton_residual,
                     al_loss_kg_s=((al * top).sum() * self.d[0] * self.d[1]), boil_fraction=((boil * top).sum() / top.sum()),

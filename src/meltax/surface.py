@@ -79,3 +79,31 @@ def static_shape(p, mask, dx, rho, sigma, g=9.81, volume=0.0, wall="pinned", tol
     new, p0 = update(eta, th_)
     gx, gy = jnp.gradient(jnp.pad(eta, 1), dx)
     return eta, dict(p0=p0, slope=jnp.max(jnp.hypot(gx, gy)), residual=jnp.max(jnp.abs(new - eta)))
+
+
+def free_top_projector(n, dx, dz, dzf, rho, sigma, g=9.81):
+    """Pressure-correction solve of the pool projection with a free top: -lap dp = b in the box (no flux through the
+    walls and the base), and at the top face the linearised kinetic and dynamic conditions taken implicitly,
+    dps = B - (dt^2/rho) S grad_z dp, S = rho g - sigma lap_h (free walls), so that eta^(n+1) = eta^n + dt w_top^(n+1).
+    S and the horizontal Laplacian share the cosine basis: each mode is one tridiagonal solve in z with a Robin top.
+    ``n`` = (nx, ny, nz); ``dz`` the cell heights, ``dzf`` the distances between centres. Returns
+    solve(b, B, dt) -> (dp, the upward face gradient of dp on the top face)."""
+    from jax.scipy.fft import dctn, idctn
+    lam = [(2 / dx * jnp.sin(jnp.pi * jnp.arange(k) / (2 * k))) ** 2 for k in n[:2]]
+    K = lam[0][:, None] + lam[1][None, :]
+    S = rho * g + sigma * K
+    dz, top = jnp.asarray(dz), jnp.arange(n[2]) == n[2] - 1
+    z0 = jnp.zeros(1)
+    lo, hi = jnp.concatenate([z0, 1 / jnp.asarray(dzf)]) / dz, jnp.concatenate([1 / jnp.asarray(dzf), z0]) / dz
+    tr = lambda a: dctn(a, type=2, axes=(0, 1), norm="ortho")
+    itr = lambda a: idctn(a, type=2, axes=(0, 1), norm="ortho")
+
+    def solve(b, B, dt):
+        c = (2 / dz[-1]) / (1 + 2 * S * dt**2 / (rho * dz[-1]))  # face conductance of the Robin top, per mode
+        Bh = tr(B)
+        dg = K[..., None] + lo + hi + top * (c / dz[-1])[..., None]
+        rhs = tr(b) + top * (c * Bh / dz[-1])[..., None]
+        x = jax.lax.linalg.tridiagonal_solve(jnp.broadcast_to(jnp.where(jnp.arange(n[2]) > 0, -lo, 0.0), dg.shape), dg,
+                                             jnp.broadcast_to(jnp.where(~top, -hi, 0.0), dg.shape), rhs[..., None])[..., 0]
+        return itr(x), itr(c * (Bh - x[..., -1]))
+    return solve

@@ -77,3 +77,40 @@ def test_gradients_match_finite_differences():
         fd = (fd[0] - fd[1]) / (2 * h)
         print("grad", float(g[i]), fd)
         assert abs(float(g[i]) - fd) < 1e-5 * abs(fd)
+
+
+def tank(W, H, n, nu, load=True):
+    from meltax import pool as P
+    return P.Pool(W, H, P.electrodes(H, n=1), lambda t: jnp.zeros(1), n=n, ny=2, slip_y=(0, 1), margin=0.5, frozen=True, forces=(),
+                  film=None, free_surface=load, rho=RHO, gamma=SIG, mu=nu * RHO, T_sol=200.0, T_liq=250.0)
+
+
+def test_standing_wave_frequency_decay_and_volume():
+    """Fundamental of a 2 cm wide, 1 cm deep tank with free-slip side walls: omega^2 = (g k + sigma k^3/rho) tanh(k H)."""
+    W, H, nu = 2e-2, 1e-2, 1e-4
+    pool = tank(W, H, 32, nu)
+    k = np.pi / W
+    mode = np.cos(k * (pool.g["x"] + W / 2))[:, None] * np.ones((1, 2))
+    s = dict(pool.init(1000.0), eta=jnp.asarray(1e-5 * mode))
+    om = np.sqrt((G * k + SIG * k**3 / RHO) * np.tanh(k * H))
+    dt, ts, a = 2 * np.pi / om / 400, [0.0], [1e-5]
+    for _ in range(60):
+        s = pool.advance(s, dt, 20)
+        ts.append(float(s["t"])), a.append(float(np.sum(np.asarray(s["eta"]) * mode) / np.sum(mode**2)))
+    from scipy.optimize import curve_fit
+    (a0, gam, w, ph), _ = curve_fit(lambda t, a0, gam, w, ph: a0 * np.exp(-gam * t) * np.cos(w * t + ph), ts, a, p0=[1e-5, 1.0, om, 0.0])
+    print("omega rel", w / om - 1, "decay / 2 nu k^2", gam / (2 * nu * k**2), "volume", float(jnp.sum(s["eta"])) / 1e-5)
+    assert abs(w / om - 1) < 0.03 and 0.5 < gam / (2 * nu * k**2) < 2.0
+    assert abs(float(jnp.sum(s["eta"]))) < 1e-12 * 1e-5 * mode.size
+
+
+def test_relaxes_to_the_static_shape_under_a_steady_load():
+    W, H, nu, n = 1e-2, 5e-3, 5e-4, 16
+    x = (np.arange(n) + 0.5) * W / n - W / 2
+    p = jnp.asarray(5.0 * np.exp(-x**2 / (2 * 1.5e-3**2))[:, None] * np.ones((1, 2)))
+    pool = tank(W, H, n, nu, load=lambda t: p)
+    s = pool.advance(pool.init(1000.0), 1e-4, 1500)
+    ref = S.static_shape(p, np.ones((n, 2), bool), W / n, RHO, SIG, G, wall="free")[0]
+    err = float(jnp.max(jnp.abs(s["eta"] - ref)) / jnp.max(jnp.abs(ref)))
+    print("relax rel err", err, "volume", float(jnp.sum(s["eta"]) / jnp.max(jnp.abs(ref))))
+    assert err < 1e-3 and abs(float(jnp.sum(s["eta"]))) < 1e-10 * float(jnp.max(jnp.abs(ref)))
