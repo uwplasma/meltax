@@ -1,31 +1,46 @@
-# Fast test suite (pytest -m "not slow") on every push and pull request. The slow tests run a small arc to steady
-# state or a coarse 3-D pool job, and the three longest pool tests (3-6 min each on a laptop) are left to local runs; the browser smoke check runs in the pages workflow.
 name: tests
 on:
   push:
+    branches: [main]
   pull_request:
+  schedule:
+    - cron: "0 6 * * 1"  # weekly: the slow tests
+  workflow_dispatch:
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
-concurrency:
-  group: tests-${{ github.ref }}
-  cancel-in-progress: true
 jobs:
   fast:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - uses: actions/setup-node@v4
+          cache: pip
+      - run: pip install -e '.[dev]'
+      - run: ruff check src tests examples
+      - run: pytest -q -m "not slow" --cov --cov-report=xml
+        env:
+          JAX_PLATFORMS: cpu
+      - uses: codecov/codecov-action@v5
         with:
-          node-version: "20"
-      - run: pip install numpy scipy jax solvax pytest
-      - run: >-
-          python -m pytest -q -m "not slow" --durations=10
-          --deselect "tests/test_pool.py::test_enthalpy_change_equals_net_heat_input[4.0]"
-          --deselect "tests/test_pool.py::test_enthalpy_change_equals_net_heat_input[1.0]"
-          --deselect tests/test_pool.py::test_four_gaussian_arcs_stay_finite_and_bounded_past_ten_seconds
+          files: coverage.xml
+  slow:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -e '.[dev]'
+      - run: pytest -q -m slow
         env:
           JAX_PLATFORMS: cpu
