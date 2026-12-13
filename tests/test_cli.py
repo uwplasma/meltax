@@ -132,3 +132,28 @@ def test_help_and_bad_case_exit(tmp_path, capsys):
     assert e.value.code == 0 and "run" in capsys.readouterr().out
     with pytest.raises(SystemExit, match="unknown key"):
         cli.main(["run", str(case(tmp_path, ARC)), "arc.nope=1"])
+
+
+COARSE = {"arc": ["grid.fine=1e-3", "grid.coarse=2e-3", "run.steps=50"], "pool": ["pool.n=8", "run.t_end=1e-3", "run.t_mix=0.0", "run.chunk=5"]}
+
+
+@pytest.mark.slow  # 4 to 25 s per case, mostly compilation
+@pytest.mark.parametrize("path", sorted(EXAMPLES.rglob("*.toml")), ids=lambda p: p.stem)
+def test_every_example_takes_a_step_on_a_coarse_grid(path, tmp_path):
+    """Each case file builds its model and advances on a coarsened grid with finite fields, heated above the start."""
+    model = config.read(path)["model"]
+    c = config.load(path, COARSE[model])
+    if model == "arc":
+        state, _, history = cli.run_arc(c.system, tmp_path, **c.run)
+        T = np.asarray(state.T)
+        assert len(history) >= 1 and np.isfinite(T).all() and T.max() > 1e3
+    else:
+        cli.run_pool(c.system, tmp_path, **c.run)
+        T = np.load(tmp_path / "fields.npz")["T"]
+        assert np.isfinite(T).all() and T.max() > 300.0 and T.min() > 250.0
+
+
+@pytest.mark.xfail(reason="arc.summary indexes history[-1], empty when steps < the record chunk (50): IndexError", strict=True)
+def test_arc_run_shorter_than_one_record(tmp_path):
+    cli.run_arc(config.load(case(tmp_path, ARC)).system, tmp_path / "out", steps=10)
+    assert (tmp_path / "out" / "summary.json").exists()

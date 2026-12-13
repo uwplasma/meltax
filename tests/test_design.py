@@ -34,7 +34,9 @@ def test_zero_current_and_single_electrode():
     assert float(a["Q"][0]) == 0.0 and np.isclose(float(a["landed"]), 0.75 * float(b["landed"]), rtol=1e-9)
     one, four = run(currents=(460.0, 0.0, 0.0, 0.0)), run()  # a single electrode carrying all the current
     assert all(np.isfinite(v) for k, v in one.items() if k not in ("t_full", "t_mix"))
-    assert one["q_peak"] > 3 * four["q_peak"] and one["T_spot"] >= four["T_spot"] - 1.0  # one spot: same heat, higher peak flux
+    # peak flux per spot scales as Q(I) = I q(I), q ~ I^bq: four times the current gives 4^(1+bq) the peak, any calibration
+    assert np.isclose(one["q_peak"] / four["q_peak"], 4.0 ** (1.0 + D.arc_fit()["bq"]), rtol=1e-9)
+    assert one["T_spot"] >= four["T_spot"] - 1.0
     assert one["T_spot"] <= float(D.t_boil(101325.0)) + 1.0  # spots pinned at the boiling point
     off = run(currents=(0.0,) * 4)
     assert off["melt_max"] < 1e-6 and off["P_hearth"] < 1e-6
@@ -117,8 +119,10 @@ def test_current_for_full_melt_falls_with_arc_time_and_is_inside_the_bracket():
     bisection bracket. Independent check: at the returned current the button melts through, 5 % below it it does not."""
     vol, lo, hi = 25e-6, D.I_BOUNDS[0], D.I_BOUNDS[1]
     I = [float(D.current_for_full_melt(NOM, vol, t, n=16)) for t in (5.0, 30.0, 120.0)]
-    assert all(lo + 1.0 < x < hi - 1.0 for x in I), I
+    assert all(lo + 1.0 < x < hi - 1.0 for x in I[1:]), I
     assert I[0] >= I[1] - 0.5 and I[1] >= I[2] - 0.5, I
     assert I[0] > I[2] + 1.0, I  # a 5 s arc needs clearly more current than a 120 s one
+    if I[0] >= hi - 1.0:  # no current in the bracket melts through in 5 s: then the top of the bracket must not either
+        assert float(D.predict(NOM, currents=(hi,) * 4, volume=vol, t_on=5.0, t_end=35.0, n=16)["skull_min"]) > D.FULL
     skull = lambda c: float(D.predict(NOM, currents=(c,) * 4, volume=vol, t_on=30.0, t_end=60.0, n=16)["skull_min"])
     assert skull(I[1] * 1.01) <= D.FULL < skull(I[1] * 0.95)
