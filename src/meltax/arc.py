@@ -28,7 +28,7 @@ explicit second-order upwind fluxes, a pressure projection of the face mass flux
 temperature; a run stops when the monitors are steady and the energy balance closes.
 """
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import lru_cache
 from typing import NamedTuple
 
@@ -275,8 +275,11 @@ def _elliptic(op, laplacian, coefficient, rhs, x0, cfg, volume, scaled):
     The preconditioner is the constant-coefficient inverse `laplacian`, for a smooth coefficient (`scaled`) between
     two scalings by coefficient^(-1/2) (Concus and Golub, SIAM J. Numer. Anal. 10, 1103, 1973)."""
     op, s = op.with_coefficients(conductivity=coefficient), coefficient**-0.5 if scaled else 1.0
-    sol = pcg(op.apply, rhs, x0=x0, precond=lambda r: s * laplacian.solve(s * r / volume), rtol=cfg.rtol, max_steps=cfg.pcg_steps)
-    return op, sol.x, sol.iterations
+    def solve(matvec, b):  # wrapped below so that derivatives solve the same system instead of differentiating the iterations
+        sol = pcg(matvec, b, x0=x0, precond=lambda r: s * laplacian.solve(s * r / volume), rtol=cfg.rtol, max_steps=cfg.pcg_steps)
+        return sol.x, sol.iterations
+    x, iterations = jax.lax.custom_linear_solve(op.apply, rhs, solve, symmetric=True, has_aux=True)
+    return op, x, iterations
 
 
 def _centre(f, ax):
@@ -903,3 +906,102 @@ def resume(cfg, path):
     g, s = np.asarray(geo["gasmask"]), initial(geo)
     T = np.where(g > 0, np.clip(put(d["T"]), 300.0, 30000.0), cfg.t_cathode)
     return State(jnp.asarray(T), jnp.asarray(np.stack([g * put(d["u"][i]) for i in range(3)])), s.F, jnp.asarray(put(d["p"])), jnp.asarray(put(d["phi"])))
+
+
+# Derivatives. Continuous inputs are passed as a dict `par` of traced values: with_par() returns a stand-in for the Arc
+# whose attributes are taken from `par`, and the geometry at `par`, linear about the values of linearise(). Limiters,
+# clips and table ends give subgradients; argmax monitors and integer settings (em_every, cathode) are not differentiable.
+class _Par:
+    def __init__(self, cfg, par):
+        self._cfg, self._par = cfg, par
+
+    def __getattr__(self, k):
+        return self._par[k] if k in self._par else getattr(self._cfg, k)
+
+    def __hash__(self):
+        return hash(self._cfg)
+
+    def __eq__(self, other):
+        return self._cfg == getattr(other, "_cfg", other)
+
+
+def _nested(v):
+    return float(v) if v.ndim == 0 else tuple(_nested(x) for x in v)
+
+
+def linearise(cfg: Arc, par, h=1e-6):
+    """setup(cfg) and the derivative of its float arrays with respect to each entry of `par` (any float or tuple fields of
+    Arc: currents, t_anode, j_max, tips, ...), by central differences of setup() with relative step h. Cell masks do not
+    move with the tips, so a tip derivative is that of a piecewise smooth geometry (the masks held), not of the mesh."""
+    geo, dgeo = setup(cfg), {}
+    keys = [k for k, v in geo.items() if isinstance(v, jax.Array) and v.dtype == jnp.float64]
+    for k, v in par.items():
+        v, d = np.asarray(v, float), {g: [] for g in keys}
+        for i in np.ndindex(v.shape):
+            e, dv = h * (abs(v[i]) or 1.0), np.zeros_like(v)
+            dv[i] = e
+            pm = [setup(replace(cfg, **{k: _nested(v + sgn * dv)})) for sgn in (1, -1)]
+            for g in keys:
+                d[g].append((pm[0][g] - pm[1][g]) / (2 * e))
+        dgeo[k] = {g: jnp.stack(a).reshape(v.shape + geo[g].shape) for g, a in d.items() if any(jnp.any(x != 0) for x in a)}
+    return geo, ({k: jnp.asarray(v, jnp.float64) for k, v in par.items()}, dgeo)
+
+
+def with_par(cfg, geo, lin, par):
+    """(cfg, geo) at the traced values `par`: attributes from par, geometry from the linearisation `lin` of linearise()."""
+    par0, dgeo = lin
+    geo = dict(geo)
+    for k, d in dgeo.items():
+        dp = jnp.asarray(par[k]) - par0[k]
+        for g, v in d.items():
+            geo[g] = geo[g] + jnp.tensordot(dp, v, dp.ndim)
+    return _Par(cfg, par), geo
+
+
+def block(cfg, geo, s: State):
+    """One field update and its cfg.em_every steps: the map whose fixed point is a steady state."""
+    em = fields(cfg, geo, s.T, s.phi)
+    return jax.lax.scan(lambda s, _: (step(cfg, geo, s, em)[0], None), s, None, length=cfg.em_every)[0]
+
+
+def sensitivity(cfg: Arc, geo, lin, s: State, objective, par, rtol=1e-6, max_iter=2000, method="gmres", restart=200):
+    """d objective(cfg, geo, s) / d par at a steady state s = G(s, par) of block(): J_par + G_par^T lambda with
+    (I - G_s^T) lambda = J_s, by GMRES restarted after `restart` vectors (scipy) or, with method="fixed", the fixed point lambda <- G_s^T lambda
+    + J_s, which converges only as fast as the march did. Memory is one vjp of one block. Returns (gradient,
+    adjoint iterations = block vjps). The gradient is as accurate as the steady state is tight."""
+    import scipy.sparse.linalg as sla
+    from jax.flatten_util import ravel_pytree
+    J = lambda s, par: objective(*with_par(cfg, geo, lin, par), s)
+    j_s, j_p = jax.grad(J, argnums=(0, 1))(s, par)
+    _, vjp = jax.vjp(lambda s, par: block(*with_par(cfg, geo, lin, par), s), s, par)
+    b, unravel = ravel_pytree(j_s)
+    count = [0]
+
+    def gt(v):  # G_s^T v on flat vectors
+        count[0] += 1
+        return np.asarray(ravel_pytree(vjp_s(unravel(jnp.asarray(v))))[0])
+    vjp_s = jax.jit(lambda v: vjp(v)[0])
+    b = np.asarray(b)
+    if method == "fixed":
+        lam = b
+        while count[0] < max_iter:
+            new = gt(lam) + b
+            done, lam = np.linalg.norm(new - lam) <= rtol * np.linalg.norm(new), new
+            if done:
+                break
+    else:
+        op = sla.LinearOperator((b.size, b.size), matvec=lambda v: v - gt(v), dtype=b.dtype)
+        lam = sla.gmres(op, b, rtol=rtol, restart=restart, maxiter=max_iter // restart + 1)[0]
+    g_p = jax.jit(lambda v: vjp(v)[1])(unravel(jnp.asarray(lam)))
+    return jax.tree.map(jnp.add, j_p, g_p), count[0]
+
+
+def window_gradient(cfg: Arc, geo, lin, s: State, objective, par, n):
+    """Gradient of objective(cfg, geo, s_n) with respect to par after n blocks from s, by reverse mode with each block
+    recomputed (jax.checkpoint), so memory is n states and one block. For the oscillating time-accurate furnace this is the
+    sensitivity of a finite window: meaningful only averaged over whole periods of an established cycle; chaotic records
+    would need shadowing methods (not implemented)."""
+    def run(par):
+        c, g = with_par(cfg, geo, lin, par)
+        return objective(c, g, jax.lax.scan(lambda s, _: (jax.checkpoint(lambda s: block(c, g, s))(s), None), s, None, length=n)[0])
+    return jax.jit(jax.value_and_grad(run))(par)
