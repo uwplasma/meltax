@@ -43,7 +43,7 @@ def test_face_fluxes_reproduce_the_solvax_operator(ends):
     w = tuple(rng.uniform(0.05, 0.2, m) for m in n)  # a graded grid
     op = flux_form_operator(w, ends, 1.0, 0.0, 1.0).with_coefficients(conductivity=jnp.asarray(rng.uniform(1, 3, n)))
     x = jnp.asarray(rng.normal(size=n))
-    div = sum(jnp.diff(f, axis=ax) / w[ax].reshape([-1 if i == ax else 1 for i in range(3)]) for ax, f in enumerate(_gradient_flux(op, ends, x)))
+    div = sum(jnp.diff(f, axis=ax) / w[ax].reshape([-1 if i == ax else 1 for i in range(3)]) for ax, f in enumerate(_gradient_flux(op.conductances(), ends, x)))
     assert np.allclose(op.apply(x), -_volume(w) * div, atol=1e-12)
 
 
@@ -365,3 +365,28 @@ def test_restart_file_continues_a_run_exactly(tmp_path):
     s_two, _, h_two, _ = solve(cfg, steps=8, state=s0, history=h0, samples=m0, **rule)
     assert len(h_two) == len(h_full) and h_two[-1]["t_max"] == h_full[-1]["t_max"]
     assert np.array_equal(np.asarray(s_two.T), np.asarray(s_full.T)) and np.array_equal(np.asarray(s_two.p), np.asarray(s_full.p))
+
+
+def test_sheath_faces_carry_the_current_and_split_their_power_between_the_rod_and_the_electrons():
+    from meltax.arc import KB, QE, _jump, cathode_surface, energy_terms
+    cfg = Arc(edges=uniform((24, 24, 18), (0.024, 0.024, 0.018)), cathode="thermionic", sheath=True, tip_radius=1e-3)
+    geo, w = setup(cfg), widths(cfg)
+    gas, z = jnp.asarray(geo["gasmask"]) > 0, jnp.asarray(geo["z"])[None, None, :]
+    T = jnp.where(gas, 12000.0, jnp.where(z < cfg.tips[0][2] + 2e-3, 2500.0, 2000.0))  # too cold to emit 200 A at a low voltage
+    phi, volts = jnp.zeros(cfg.shape), []
+    for _ in range(8):  # each update is a Newton step for the layer voltages
+        em = fields(cfg, geo, T, phi)
+        phi = em["phi"]
+        volts.append(float(em["volts"]))
+    assert abs(volts[-1] - volts[-2]) < 1e-6 * volts[-1] and volts[-1] > 8.0
+    source, tot = cathode_surface(cfg, geo, T, em["Jf"], em["layer"])
+    assert float(tot["current"]) == pytest.approx(200.0, rel=1e-6)
+    power = sum(float(jnp.sum(jnp.abs(em["Jf"][ax] * _jump(phi, ax))[(slice(None),) * ax + (slice(1, -1),)] * la["face"] * _volume(w)[(slice(None),) * ax + (slice(1, None),)]
+                              / w[ax][1:].reshape([-1 if i == ax else 1 for i in range(3)]))) for ax, la in enumerate(em["layer"]))  # W dissipated on the layer faces
+    F = tuple(jnp.zeros(cfg.shape[:ax] + (cfg.shape[ax] + 1,) + cfg.shape[ax + 1:]) for ax in range(3))
+    terms = energy_terms(cfg, geo, T, F, em, geo["gas"](T))
+    to_rod = float(jnp.sum(source * _volume(w))) + float(tot["radiation"])
+    to_gas = float(jnp.sum(terms["electron"] * _volume(w))) + 2.5 * KB / QE * 12000.0 * 200.0  # the electrons arrive with 3.2 k_B T_e / e
+    assert power == pytest.approx(to_rod + to_gas + 200.0 * cfg.cathode_cooling, rel=1e-4)
+    inside = terms["conduction"] * ~gas * _volume(w)  # conduction moves heat within the tungsten and none across its surface
+    assert to_gas > 0.0 and abs(float(jnp.sum(inside))) < 1e-9 * float(jnp.sum(jnp.abs(inside)))

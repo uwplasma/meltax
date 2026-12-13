@@ -38,6 +38,7 @@ import numpy as np
 from scipy.interpolate import RegularGridInterpolator
 from solvax import fast_diagonal, flux_form_operator, pcg
 
+from . import sheath
 from .properties import load
 
 jax.config.update("jax_enable_x64", True)
@@ -125,6 +126,10 @@ class Arc:
     pcg_steps: int = 2000  # iteration cap of those solves
     radiation_scale: float = 1.0  # multiplies the net emission; other than 1 only in sensitivity studies
     electron_enthalpy: float = 1.0  # multiplies the electron enthalpy term; other than 1 only in sensitivity studies
+    sheath: bool = False  # thermionic cathode: a near-cathode layer (meltax.sheath) carries current and heat across every tungsten face
+    cathode_cooling: float = 4.5  # V, work function that cools the cathode per emitted electron when `sheath` (tungsten under the thoria)
+    emit_above: float = 0.0  # K, with `sheath` only surfaces hotter than this emit (3323 K: molten thoria, Javidi Shirvan et al. 2016)
+    sheath_floor: float = 3.0  # V, least layer voltage at which the layer's conductance is taken
     cold_emission: float = 0.0  # thermionic cathode: 1, emitted electrons enter the gas at the surface temperature; 0, at the gas temperature (heated in the sheath, which is not resolved)
     gas: str = "argon_lte_1atm_menart"  # Menart and Malik net emission (lines and continuum); other tables in meltax/data
 
@@ -172,12 +177,12 @@ def _cut(q, ax, a, b):
     return jax.lax.slice_in_dim(jnp.asarray(q), a, q.shape[ax] + b if b <= 0 else b, axis=ax)
 
 
-def _diffusion(q, k, w, z_wall, gas=None, potential=None):
+def _diffusion(q, k, w, z_wall, gas=None, potential=None, insulated=False):
     """div(k grad q) with harmonic face coefficients; q = z_wall on the anode, zero gradient on open faces.
 
     With `gas` (1 in gas, 0 in solid) and `potential` (the integral of the gas conductivity up to each cell's q), the
     gas half cell of every solid face conducts with the mean conductivity between the two temperatures,
-    (S2 - S1) / (T2 - T1) (Lowke, Morrow and Haidar 1997, Sec. 2.4)."""
+    (S2 - S1) / (T2 - T1) (Lowke, Morrow and Haidar 1997, Sec. 2.4); `insulated`: nothing crosses a solid face."""
     out = 0.0
     for ax in range(3):
         lo, klo = (z_wall, BIG) if ax == 2 else (None, None)
@@ -192,7 +197,7 @@ def _diffusion(q, k, w, z_wall, gas=None, potential=None):
             mean = jnp.where(jnp.abs(dq) > 1.0, mean, jnp.where(gl > 0, _cut(kp, ax, 0, -1), _cut(kp, ax, 1, 0)))
             face = gl + gr == 1.0
             rl = jnp.where(face & (gl > 0), _cut(wp, ax, 0, -1) / (2 * mean), rl)
-            rr = jnp.where(face & (gr > 0), _cut(wp, ax, 1, 0) / (2 * mean), rr)
+            rr = jnp.where(face & (gr > 0), _cut(wp, ax, 1, 0) / (2 * mean), rr) + BIG * (face & insulated)
         out = out + jnp.diff(jnp.diff(qp, axis=ax) / (rl + rr), axis=ax) / _r(w[ax], ax)
     return out
 
@@ -260,27 +265,30 @@ def _face_flux(op, values):
     return tuple(out)
 
 
-def _gradient_flux(op, ends, x):
+def _gradient_flux(conductances, ends, x):
     """Conductance times the jump of x on every face of each axis (zero on Neumann ends, x = 0 on Dirichlet ends)."""
     out = []
-    for ax, c in enumerate(op.conductances()):
+    for ax, c in enumerate(conductances):
         e = np.ones(c.shape[ax])
         e[0], e[-1] = (2.0 * (kind == "dirichlet") for kind in ends[ax])  # the wall is half a cell away
         out.append(c * _jump(x, ax) * _r(e, ax))
     return tuple(out)
 
 
-def _elliptic(op, laplacian, coefficient, rhs, x0, cfg, volume, scaled):
+def _elliptic(op, laplacian, coefficient, rhs, x0, cfg, volume, scaled, faces=None):
     """Solve -div(coefficient grad x) = rhs / volume by conjugate gradients, for the boundary kinds of `op`.
+
+    Returns the face conductances, x and the iteration count; `faces` maps the harmonic conductances to the ones used.
 
     The preconditioner is the constant-coefficient inverse `laplacian`, for a smooth coefficient (`scaled`) between
     two scalings by coefficient^(-1/2) (Concus and Golub, SIAM J. Numer. Anal. 10, 1103, 1973)."""
     op, s = op.with_coefficients(conductivity=coefficient), coefficient**-0.5 if scaled else 1.0
+    c = op.conductances() if faces is None else faces(op.conductances())
     def solve(matvec, b):  # wrapped below so that derivatives solve the same system instead of differentiating the iterations
         sol = pcg(matvec, b, x0=x0, precond=lambda r: s * laplacian.solve(s * r / volume), rtol=cfg.rtol, max_steps=cfg.pcg_steps)
         return sol.x, sol.iterations
-    x, iterations = jax.lax.custom_linear_solve(op.apply, rhs, solve, symmetric=True, has_aux=True)
-    return op, x, iterations
+    x, iterations = jax.lax.custom_linear_solve(lambda v: op._apply(v, c), rhs, solve, symmetric=True, has_aux=True)
+    return c, x, iterations
 
 
 def _centre(f, ax):
@@ -421,6 +429,8 @@ def setup(cfg: Arc):
         x=x, y=y, z=z, gasmask=jnp.asarray(~solid, jnp.float64), sink=jnp.asarray(sink),
         b_ext=jnp.asarray(np.moveaxis(b_ext + np.asarray(cfg.b_uniform), -1, 0)),
         T0=jnp.asarray(t0), gas=load(cfg.gas),
+        layer=sheath.table(jnp.linspace(1500.0, 5000.0, 141), jnp.linspace(cfg.sheath_floor, 60.0, 115), work_function=cfg.cathode_work_function, richardson=cfg.richardson,
+                           cooling_work_function=cfg.cathode_cooling) if cfg.sheath else None,
         op_phi=flux_form_operator(w, PHI_ENDS, 1.0, 0.0, 1.0), op_p=flux_form_operator(w, P_ENDS, 1.0, 0.0, 1.0),
         fd_phi=fast_diagonal(w, PHI_ENDS), fd_p=fast_diagonal(w, P_ENDS),
         fd_axy=fast_diagonal(w, ("dirichlet", "dirichlet", "dirichlet")),
@@ -498,13 +508,42 @@ def _sigma(cfg, geo, pr, T):
     return jnp.where(geo["gasmask"] > 0, gas, rod)
 
 
-def cathode_surface(cfg, geo, T, Jf):
+def _interior(ax):
+    return (slice(None),) * ax + (slice(1, -1),)
+
+
+def _layer(cfg, geo, T, phi):
+    """Per axis, the near-cathode layer on the interior faces between tungsten and gas, linearised about `phi`.
+
+    The layer voltage U is the potential of the gas cell above that of the tungsten cell (the two half cells are part
+    of the near-cathode region) and meltax.sheath gives the current density j(T_s, U) into the tungsten. About the
+    voltage U0 of `phi` the face carries j(U0) + j'(U0) (U - U0): a conductance j' and a current source, so that
+    successive field updates are Newton steps for the voltages at which the faces of each rod carry its current.
+    Below `sheath_floor` the face is ohmic, j(floor) U / floor. Also the heat to the tungsten per unit current, V, the
+    ion share of the current and the layer's electron temperature, K."""
+    g, out = geo["gasmask"], []
+    for ax in range(3):
+        gl, gr, tl, tr, pl, pr = (_cut(q, ax, a, b) for q in (g, T, phi) for a, b in ((0, -1), (1, 0)))
+        ts, u = jnp.where(gl > 0, tr, tl), jnp.where(gl > 0, pl - pr, pr - pl)
+        u0 = jnp.maximum(u, cfg.sheath_floor)
+        la, dj = jax.jvp(lambda v: sheath.interpolate(geo["layer"], ts, v), (u0,), (jnp.ones_like(u0),))
+        j = la["j"] * (ts > cfg.emit_above)
+        c = jnp.where(u > cfg.sheath_floor, jnp.maximum(dj["j"] * (ts > cfg.emit_above), 0.02 * j / u0), j / u0)
+        face = (gl + gr == 1.0) * 1.0
+        out.append(dict(face=face, conductance=c, source=face * jnp.where(gl > 0, 1.0, -1.0) * (j - c * u0) * (u > cfg.sheath_floor),
+                        heat=la["q"] / la["j"], te=la["te"], ions=la["ions"] / la["j"]))
+    return out
+
+
+def cathode_surface(cfg, geo, T, Jf, layer=None):
     """Heat sources of a thermionic cathode surface, W/m^3 in the cells on either side of it, and surface totals.
 
     On every face between tungsten at T_s and gas the current density j splits into electrons, at most the
     Richardson value A T_s^2 exp(-e phi / k_B T_s), and ions for the rest; the tungsten gains j_i V_i and loses
     j_e phi and the grey-body radiation eps(T_s) sigma_SB T_s^4 (Lowke, Morrow and Haidar, J. Phys. D 30, 2033,
-    1997, Eqs. 8 and 9). Nothing is taken from the gas, as in that paper."""
+    1997, Eqs. 8 and 9). Nothing is taken from the gas, as in that paper.
+
+    With `layer` (see _layer) the tungsten gains instead the layer's heat per unit current times j, less the radiation."""
     w, g = widths(cfg), geo["gasmask"]
     source, totals = 0.0, dict(current=0.0, ions=0.0, ion_heating=0.0, emission_cooling=0.0, radiation=0.0, radius2=0.0)
     for ax in range(3):
@@ -514,14 +553,18 @@ def cathode_surface(cfg, geo, T, Jf):
         j_e = jnp.minimum(j, cfg.richardson * ts**2 * jnp.exp(-QE * cfg.cathode_work_function / (KB * ts)))
         ions = (j - j_e) * cfg.ionisation_potential
         eps = jnp.clip(-0.0266 + 1.8197e-4 * ts - 2.1946e-8 * ts**2, 0.0, 1.0)  # tungsten, 400 to 3600 K
-        solid, gas = face * (ions - j_e * cfg.cathode_work_function - eps * STEFAN * ts**4), 0.0 * face
+        cooling = j_e * cfg.cathode_work_function
+        if layer is not None:
+            j_i = j * layer[ax]["ions"]
+            j_e, ions, cooling = j - j_i, j * layer[ax]["heat"], 0.0 * j  # the layer's net heat, booked as `ion_heating`
+        solid, gas = face * (ions - cooling - eps * STEFAN * ts**4), 0.0 * face
         pad = [(0, 0)] * 3
         pad[ax] = (0, 1)
         left = jnp.pad(jnp.where(gl > 0, gas, solid), pad) / _r(w[ax], ax)  # the cell below each face
         pad[ax] = (1, 0)
         source = source + left + jnp.pad(jnp.where(gr > 0, gas, solid), pad) / _r(w[ax], ax)
         area = _cut(_volume(w) / _r(w[ax], ax) * jnp.ones_like(g), ax, 1, 0) * face
-        for k, v in dict(current=j, ions=j - j_e, ion_heating=ions, emission_cooling=j_e * cfg.cathode_work_function, radiation=eps * STEFAN * ts**4,
+        for k, v in dict(current=j, ions=j - j_e, ion_heating=ions, emission_cooling=cooling, radiation=eps * STEFAN * ts**4,
                          radius2=j * _cut(geo["off_axis"], ax, 0, -1) ** 2).items():
             totals[k] = totals[k] + jnp.sum(v * area)
     return source, totals
@@ -543,19 +586,27 @@ def attachment(cfg, geo, Jf):
 def fields(cfg, geo, T, phi0):
     """Potential, face and cell current density, Joule heating, magnetic field and Lorentz force for T."""
     w, sigma = widths(cfg), _sigma(cfg, geo, geo["gas"](T), T)
-    op, phi, iterations = _elliptic(geo["op_phi"], geo["fd_phi"], sigma, -_volume(w) * geo["sink"], phi0, cfg, _volume(w), True)
-    Jf = tuple(-f for f in _gradient_flux(op, PHI_ENDS, phi))
+    layer = _layer(cfg, geo, T, phi0) if cfg.sheath else None
+    faces = None if layer is None else lambda c: tuple(ci.at[_interior(ax)].set(jnp.where(la["face"], la["conductance"], ci[_interior(ax)])) for ax, (ci, la) in enumerate(zip(c, layer)))
+    source = [jnp.zeros(T.shape[:ax] + (T.shape[ax] + 1,) + T.shape[ax + 1:]) for ax in range(3)]  # face currents that do not follow the potential
+    if layer is not None:
+        source = [so.at[_interior(ax)].set(la["source"]) for ax, (so, la) in enumerate(zip(source, layer))]
+    c, phi, iterations = _elliptic(geo["op_phi"], geo["fd_phi"], sigma, -_volume(w) * (geo["sink"] + _divergence(source, w)), phi0, cfg, _volume(w), True, faces)
+    Jf = tuple(so - f for so, f in zip(source, _gradient_flux(c, PHI_ENDS, phi)))
     J = jnp.stack([_centre(Jf[ax], ax) for ax in range(3)]) + geo["plane_j"]
     joule = 0.0
     for ax in range(3):  # each face dissipates J times the potential jump, shared by its two cells (a boundary face: one cell)
         e = np.ones(T.shape[ax] + 1)
         e[[0, -1]] = 2.0
-        joule = joule + _centre(-Jf[ax] * _jump(phi, ax) * _r(e, ax), ax) / _r(w[ax], ax)
+        heat = -Jf[ax] * _jump(phi, ax) * _r(e, ax)
+        if layer is not None:  # the power of a layer face goes to the tungsten and to the electrons (cathode_surface, energy_terms)
+            heat = heat.at[_interior(ax)].multiply(1.0 - layer[ax]["face"])
+        joule = joule + _centre(heat, ax) / _r(w[ax], ax)
     amps = geo["sink"] * _volume(w)  # current entering the cathode from each cell
     drop = amps * geo["path"] / sigma  # V across the half cell between the cell centre and the cathode surface
     volts = jnp.sum(amps * (drop - phi)) / jnp.sum(amps)  # current-weighted cathode potential below the anode
     B = magnetic_field(cfg, geo, J)
-    return dict(phi=phi, Jf=Jf, J=J, joule=joule + geo["sink"] * drop, sigma=sigma, volts=volts, B=B, force=jnp.cross(J, B, axis=0), pcg=iterations,
+    return dict(phi=phi, Jf=Jf, J=J, joule=joule + geo["sink"] * drop, sigma=sigma, volts=volts, B=B, force=jnp.cross(J, B, axis=0), pcg=iterations, layer=layer,
                 volts_axis=-phi.ravel()[geo["sink_peak"]])
 
 
@@ -566,9 +617,11 @@ def energy_terms(cfg, geo, T, F, em, pr):
     w, g = widths(cfg), geo["gasmask"]
     def carried(ax):  # temperature of the electrons crossing each face; across a cathode face, between the two choices of cold_emission
         up = _upwind(T, -em["Jf"][ax], w, ax)
-        if cfg.cathode != "thermionic" or cfg.cold_emission == 1.0:
+        if cfg.cathode != "thermionic" or cfg.cold_emission == 1.0 and not cfg.sheath:
             return up
         gl, gr, tl, tr = (_cut(_pad(q, ax), ax, i, i - 1) for q in (g, T) for i in (0, 1))
+        if cfg.sheath:  # the layer hands the gas 3.2 k_B T_e / e per unit current (Benilov, Cunha and Naidis 2005, Eq. 10)
+            return up.at[_interior(ax)].set(jnp.where(em["layer"][ax]["face"] > 0, 3.2 / 2.5 * em["layer"][ax]["te"], up[_interior(ax)]))
         return jnp.where(gl != gr, cfg.cold_emission * up + (1.0 - cfg.cold_emission) * jnp.where(gl > 0, tl, tr), up)
     electron = sum((jnp.diff(em["Jf"][ax] * carried(ax), axis=ax)  # electrons drift against J
                     - T * jnp.diff(em["Jf"][ax], axis=ax)) / _r(w[ax], ax) for ax in range(3))
@@ -576,9 +629,9 @@ def energy_terms(cfg, geo, T, F, em, pr):
     electron = g * (electron + wall) * 2.5 * KB / QE * cfg.electron_enthalpy
     h_in = geo["gas"](jnp.asarray(cfg.t_ambient))["h"]
     k = jnp.where(g > 0, pr["k"], 174.0 * (T / 300.0) ** -0.28 if cfg.cathode == "thermionic" else BIG)  # tungsten, W/(m K)
-    surface = cathode_surface(cfg, geo, T, em["Jf"])[0] if cfg.cathode == "thermionic" else 0.0 * T
+    surface = cathode_surface(cfg, geo, T, em["Jf"], em["layer"])[0] if cfg.cathode == "thermionic" else 0.0 * T
     return dict(cathode=surface, joule=em["joule"] * em["sigma"] / _sigma(cfg, geo, pr, T), radiation=-4 * jnp.pi * cfg.radiation_scale * pr["nec"] * g,
-                electron=electron, conduction=_diffusion(T, k, w, geo["anode_T"], *((g, pr["kint"]) if cfg.cathode == "thermionic" else ())), advection=-g * _advection(pr["h"], F, w, h_in, cfg.upwind))
+                electron=electron, conduction=_diffusion(T, k, w, geo["anode_T"], *((g, pr["kint"], cfg.sheath) if cfg.cathode == "thermionic" else ())), advection=-g * _advection(pr["h"], F, w, h_in, cfg.upwind))
 
 
 def step(cfg: Arc, geo, s: State, em):
@@ -620,8 +673,8 @@ def step(cfg: Arc, geo, s: State, em):
     pb = _opening(s.F, rho, g) if cfg.opening else {}
     b = _face_flux(geo["op_p"].with_coefficients(conductivity=jnp.maximum(g, 1e-8)), pb)
     rhs_p = -_volume(w) * (_divergence(F_hat, w) + drho_dt) / dt + _volume(w) * _divergence(b, w)
-    op, p, iterations = _elliptic(geo["op_p"], geo["fd_p"], jnp.maximum(g, 1e-8), rhs_p, s.p, cfg, _volume(w), False)
-    F = tuple(f_hat - dt * (f + bf) for f_hat, f, bf in zip(F_hat, _gradient_flux(op, P_ENDS, p), b))
+    c_p, p, iterations = _elliptic(geo["op_p"], geo["fd_p"], jnp.maximum(g, 1e-8), rhs_p, s.p, cfg, _volume(w), False)
+    F = tuple(f_hat - dt * (f + bf) for f_hat, f, bf in zip(F_hat, _gradient_flux(c_p, P_ENDS, p), b))
     u = []
     for ax in range(3):  # cell pressure gradient from face values: the gas-side value at a wall, p = 0 on open faces
         pp, gp, wp = _pad(p * g, ax, None if ax == 2 else "odd", "odd"), _pad(g, ax, 0.0 if ax == 2 else None), _wpad(w[ax], ax)
@@ -707,7 +760,7 @@ def diagnostics(cfg: Arc, geo, s: State):
     dist = np.where(gas_cells, np.min([np.linalg.norm(pts - t, axis=-1) for t in tips], axis=0), np.inf)
     near_tip = dist <= max(5e-4, dist.min())  # gas within 0.5 mm of a tip, or the nearest gas cell on a coarse grid
     hottest = np.unravel_index(np.argmax(np.asarray(g * s.T)), g.shape)
-    cathode = {f"cathode_{k}": float(v) for k, v in cathode_surface(cfg, geo, s.T, em["Jf"])[1].items()} if cfg.cathode == "thermionic" else {}
+    cathode = {f"cathode_{k}": float(v) for k, v in cathode_surface(cfg, geo, s.T, em["Jf"], em["layer"])[1].items()} if cfg.cathode == "thermionic" else {}
     if cathode:  # rms distance from the rod axis of the current crossing the cathode surface, m
         cathode["cathode_attachment_radius"] = float(np.sqrt(cathode.pop("cathode_radius2") / cathode["cathode_current"]))
     scal = dict(
