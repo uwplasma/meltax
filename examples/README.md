@@ -8,5 +8,6 @@ Run any case with `meltax run CASE.toml [table.key=value ...]`; results go to `r
 | `thermionic_arc.toml` | 200 A, 5 mm arc with a thermionic tungsten cathode: Lowke, Morrow and Haidar (1997) |
 | `cathode_pair.toml` | two vertical cathodes 6 mm apart, 100 A each |
 | `spot_weld.toml`, `spot_weld.py` | stationary spot weld on 304 stainless steel, 100 A: Zacharia and David (1991); the script prints the pool size |
+| `pool_free_surface.toml` | the spot weld with a deformable surface under 150 Pa of arc pressure (small-amplitude model); writes the height `eta` |
 | `tin_melting.toml` | tin melting in a side-heated square cavity: Hannoun, Alexiades and Mai (2003) |
 | `alloybot/` | the four-electrode arc-melting furnace, see its [README](alloybot/README.md) |
