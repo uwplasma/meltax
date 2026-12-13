@@ -519,8 +519,7 @@ def _layer(cfg, geo, T, phi):
     of the near-cathode region) and meltax.sheath gives the current density j(T_s, U) into the tungsten. About the
     voltage U0 of `phi` the face carries j(U0) + j'(U0) (U - U0): a conductance j' and a current source, so that
     successive field updates are Newton steps for the voltages at which the faces of each rod carry its current.
-    Below `sheath_floor` the face is ohmic, j(floor) U / floor. Also the heat to the tungsten per unit current, V, the
-    ion share of the current and the layer's electron temperature, K."""
+    Below `sheath_floor` the face is ohmic, j(floor) U / floor. Also the layer's electron temperature, K."""
     g, out = geo["gasmask"], []
     for ax in range(3):
         gl, gr, tl, tr, pl, pr = (_cut(q, ax, a, b) for q in (g, T, phi) for a, b in ((0, -1), (1, 0)))
@@ -530,8 +529,7 @@ def _layer(cfg, geo, T, phi):
         j = la["j"] * (ts > cfg.emit_above)
         c = jnp.where(u > cfg.sheath_floor, jnp.maximum(dj["j"] * (ts > cfg.emit_above), 0.02 * j / u0), j / u0)
         face = (gl + gr == 1.0) * 1.0
-        out.append(dict(face=face, conductance=c, source=face * jnp.where(gl > 0, 1.0, -1.0) * (j - c * u0) * (u > cfg.sheath_floor),
-                        heat=la["q"] / la["j"], te=la["te"], ions=la["ions"] / la["j"]))
+        out.append(dict(face=face, conductance=c, u=u, source=face * jnp.where(gl > 0, 1.0, -1.0) * (j - c * u0) * (u > cfg.sheath_floor), te=la["te"]))
     return out
 
 
@@ -543,7 +541,8 @@ def cathode_surface(cfg, geo, T, Jf, layer=None):
     j_e phi and the grey-body radiation eps(T_s) sigma_SB T_s^4 (Lowke, Morrow and Haidar, J. Phys. D 30, 2033,
     1997, Eqs. 8 and 9). Nothing is taken from the gas, as in that paper.
 
-    With `layer` (see _layer) the tungsten gains instead the layer's heat per unit current times j, less the radiation."""
+    With `layer` (see _layer) the tungsten gains instead the layer's heat per unit current, at the present T_s and the
+    layer's voltage, times j, less the radiation."""
     w, g = widths(cfg), geo["gasmask"]
     source, totals = 0.0, dict(current=0.0, ions=0.0, ion_heating=0.0, emission_cooling=0.0, radiation=0.0, radius2=0.0)
     for ax in range(3):
@@ -555,8 +554,8 @@ def cathode_surface(cfg, geo, T, Jf, layer=None):
         eps = jnp.clip(-0.0266 + 1.8197e-4 * ts - 2.1946e-8 * ts**2, 0.0, 1.0)  # tungsten, 400 to 3600 K
         cooling = j_e * cfg.cathode_work_function
         if layer is not None:
-            j_i = j * layer[ax]["ions"]
-            j_e, ions, cooling = j - j_i, j * layer[ax]["heat"], 0.0 * j  # the layer's net heat, booked as `ion_heating`
+            la = sheath.interpolate(geo["layer"], ts, jnp.maximum(layer[ax]["u"], cfg.sheath_floor))
+            j_e, ions, cooling = j * (1.0 - la["ions"] / la["j"]), j * la["q"] / la["j"], 0.0 * j  # the layer's net heat, booked as `ion_heating`
         solid, gas = face * (ions - cooling - eps * STEFAN * ts**4), 0.0 * face
         pad = [(0, 0)] * 3
         pad[ax] = (0, 1)
@@ -570,15 +569,17 @@ def cathode_surface(cfg, geo, T, Jf, layer=None):
     return source, totals
 
 
-def attachment(cfg, geo, Jf):
-    """Per cathode, the current-weighted mean distance of its surface from the tip along the rod, m: where its arc sits."""
+def attachment(cfg, geo, Jf, layer=None):
+    """Per cathode, the current-weighted mean distance of its surface from the tip along the rod, m: where its arc sits.
+
+    With `layer` (see _layer), the current-weighted mean of its voltage instead, V."""
     w, g = widths(cfg), geo["gasmask"]
     num, den = 0.0, 0.0
     for ax in range(3):
         gl, gr = _cut(g, ax, 0, -1), _cut(g, ax, 1, 0)
         ja = jnp.abs(_cut(Jf[ax], ax, 1, -1)) * (gl + gr == 1.0) * _cut(_volume(w) / _r(w[ax], ax) * jnp.ones_like(g), ax, 1, 0)
         body = jnp.stack([jnp.where(gl > 0, _cut(b, ax, 1, 0), _cut(b, ax, 0, -1)) for b in geo["bodies"]])  # tungsten side of each face
-        h = jnp.where(gl > 0, _cut(geo["height"], ax, 1, 0), _cut(geo["height"], ax, 0, -1))
+        h = jnp.where(gl > 0, _cut(geo["height"], ax, 1, 0), _cut(geo["height"], ax, 0, -1)) if layer is None else layer[ax]["u"]
         num, den = num + jnp.sum(body * ja * h, (1, 2, 3)), den + jnp.sum(body * ja, (1, 2, 3))
     return num / jnp.maximum(den, 1e-300)
 
@@ -657,7 +658,8 @@ def step(cfg: Arc, geo, s: State, em):
     T = jnp.where(g > 0, jnp.clip(s.T + dt_T * rate, gas.t0, gas.t0 + gas.dt * (gas.table.shape[0] - 1)), cfg.t_cathode)
     if cfg.cathode == "thermionic":  # tungsten: explicit conduction at its own stability limit (any heat capacity gives the same steady state)
         heat = sum(terms.values()) * cfg.cfl / (inv_d2 * 174.0 * (s.T / 300.0) ** -0.28)
-        T = jnp.where(g > 0, T, jnp.where(geo["held"] > 0, cfg.t_rod, s.T + jnp.clip(heat, -cfg.dT_max / 4, cfg.dT_max / 4)))
+        cap = cfg.dT_max / 4 / (cfg.em_every if cfg.sheath else 1)  # with a layer the emission follows T_s only at field updates
+        T = jnp.where(g > 0, T, jnp.where(geo["held"] > 0, cfg.t_rod, s.T + jnp.clip(heat, -cap, cap)))
     rho = gas(T)["rho"]
     drho_dt = 0.0 * rho if cfg.local_time else g * (rho - rho0) / dt  # unsteady mass continuity div(rho u) + drho/dt = 0
     mu, rho_inf = jnp.where(g > 0, pr["mu"], BIG), gas(jnp.asarray(cfg.t_ambient))["rho"]
@@ -700,6 +702,8 @@ def step(cfg: Arc, geo, s: State, em):
         mon.update({f"volts_{k}": -em["phi"].ravel()[cells[0]], f"p_tip_{k}": p.ravel()[cells[0]], f"jet_{k}": jnp.max(-u[2].ravel()[cells])})
     if cfg.cathode == "thermionic":
         mon.update({f"attach_{k}": v for k, v in enumerate(attachment(cfg, geo, em["Jf"]))})
+    if cfg.sheath:
+        mon.update({f"sheath_{k}": v for k, v in enumerate(attachment(cfg, geo, em["Jf"], em["layer"]))})
     for f, iz in zip((25, 50, 75), geo["planes"]):  # downward axial momentum flux int rho w^2 (w < 0) dA, N
         wz = u[2][:, :, iz]
         mon[f"thrust_{f}"] = jnp.sum(pr1["rho"][:, :, iz] * wz**2 * (wz < 0) * geo["area"])
