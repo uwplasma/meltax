@@ -27,7 +27,7 @@ than computes. Refining the grid from 100 to 50 µm changes these numbers by les
 
 `examples/thermionic_arc.toml` with a conducting tungsten cathode that emits thermionically, against Lowke, Morrow and
 Haidar (J. Phys. D 30, 2033, 1997), who computed a peak jet speed of about 440 m/s: meltax gives 351 to 364 m/s
-(−17 to −20 %). The conducting cathode is not yet the default; the work on it is in progress.
+(−17 to −20 %). The conducting cathode is an option (`cathode = "thermionic"`), not the default.
 
 ## Spot weld on 304 stainless steel
 
@@ -47,5 +47,10 @@ meltax gives 0.588 on a 50 × 50 grid and 0.599 on 100 × 100.
 
 - The four-electrode furnace: no measured temperatures or pool shapes are published for it. Its geometry is
   estimated from photographs, and its results are predictions.
-- Gradients through the arc solver, the deforming free surface, the arc-pool coupling and metal vapour in the arc
-  are in development and have no validation yet.
+- The arc-pool coupling has not been compared with a published coupled calculation; its tests check only that
+  the exchange conserves current, heat and force, keeps symmetry and settles.
+- The free surface is checked against analytic solutions (static shape, standing waves), not yet against a
+  measured weld.
+- Arc gradients are checked against finite differences of the solver itself. That shows they are derivatives
+  of the model; their use depends on the accuracy of the model.
+- Metal vapour in the arc is not modelled.
