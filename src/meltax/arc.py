@@ -317,7 +317,7 @@ def setup(cfg: Arc):
     x, y, z = (0.5 * (np.asarray(e)[1:] + np.asarray(e)[:-1]) for e in cfg.edges)
     pts, vol = np.stack(np.meshgrid(x, y, z, indexing="ij"), -1), _volume(w)
     solid, sink, b_ext, t0 = np.zeros(n, bool), np.zeros(n), np.zeros(n + (3,)), np.full(n, cfg.t_ambient)
-    off_axis = np.full(n, np.inf)  # distance from the nearest rod axis
+    off_axis, height = np.full(n, np.inf), np.zeros(n)  # distance from the nearest rod axis, and from its tip along it
     path = np.zeros(n)  # per sink cell: mean half-width between its centre and the cathode faces, over their area
     alpha, mirror, core = np.deg2rad(cfg.cone_half_angle), np.array([1.0, 1.0, -1.0]), 0.25 * min(v.min() for v in w)
     d_tip = float(min(np.min(w[0]), np.min(w[1])))
@@ -329,7 +329,7 @@ def setup(cfg: Arc):
         # Seal the sub-cell cone apex sliver (0 <= s < 1.5 d_tip) so gas cannot vent through the solid rod axis when tip_radius = 0
         r_cone = np.maximum(cfg.tip_radius + s * np.tan(alpha), 0.75 * d_tip * (s < 1.5 * d_tip))
         bodies.append((s >= 0) & (r <= np.minimum(cfg.rod_radius, r_cone)))
-        off_axis = np.minimum(off_axis, r)
+        height, off_axis = np.where(r < off_axis, s, height), np.minimum(off_axis, r)
         solid |= bodies[-1]
         top = tip + cfg.lead_length * axis
         # Inside the domain the rod current is part of the grid current: in the conducting rod ("thermionic") or as the
@@ -414,6 +414,7 @@ def setup(cfg: Arc):
     near = np.argmin([gap(t) if np.hypot(t[0], t[1]) > 0 else np.zeros_like(az) for t in cfg.tips], axis=0)
     sectors = np.array([near == k for k in range(len(cfg.tips))], float)
     return dict(path=jnp.asarray(path), anode_T=jnp.asarray(anode), axis_cells=jnp.asarray(lines), sink_peak=int(np.argmax(np.abs(sink))), held=jnp.asarray(held, jnp.float64), off_axis=jnp.asarray(off_axis),
+        bodies=jnp.asarray(np.array(bodies), jnp.float64), height=jnp.asarray(height),
         dead=jnp.asarray(above & ~solid, jnp.float64),
         j_rod=jnp.asarray(np.moveaxis(j_rod, -1, 0)), plane_j=jnp.asarray(np.moveaxis(plane_j, -1, 0)), boundary=_boundary_kernel(cfg, x, y, z),
         planes=planes, sectors=jnp.asarray(sectors), area=jnp.asarray(np.outer(w[0], w[1])),
@@ -526,6 +527,19 @@ def cathode_surface(cfg, geo, T, Jf):
     return source, totals
 
 
+def attachment(cfg, geo, Jf):
+    """Per cathode, the current-weighted mean distance of its surface from the tip along the rod, m: where its arc sits."""
+    w, g = widths(cfg), geo["gasmask"]
+    num, den = 0.0, 0.0
+    for ax in range(3):
+        gl, gr = _cut(g, ax, 0, -1), _cut(g, ax, 1, 0)
+        ja = jnp.abs(_cut(Jf[ax], ax, 1, -1)) * (gl + gr == 1.0) * _cut(_volume(w) / _r(w[ax], ax) * jnp.ones_like(g), ax, 1, 0)
+        body = jnp.stack([jnp.where(gl > 0, _cut(b, ax, 1, 0), _cut(b, ax, 0, -1)) for b in geo["bodies"]])  # tungsten side of each face
+        h = jnp.where(gl > 0, _cut(geo["height"], ax, 1, 0), _cut(geo["height"], ax, 0, -1))
+        num, den = num + jnp.sum(body * ja * h, (1, 2, 3)), den + jnp.sum(body * ja, (1, 2, 3))
+    return num / jnp.maximum(den, 1e-300)
+
+
 def fields(cfg, geo, T, phi0):
     """Potential, face and cell current density, Joule heating, magnetic field and Lorentz force for T."""
     w, sigma = widths(cfg), _sigma(cfg, geo, geo["gas"](T), T)
@@ -631,6 +645,8 @@ def step(cfg: Arc, geo, s: State, em):
                src_joule=jnp.max(g * dt_T * jnp.maximum(stiff, 0.0)))
     for k, cells in enumerate(geo["axis_cells"]):  # per electrode: axis voltage and pressure under the tip, largest downward speed on its axis
         mon.update({f"volts_{k}": -em["phi"].ravel()[cells[0]], f"p_tip_{k}": p.ravel()[cells[0]], f"jet_{k}": jnp.max(-u[2].ravel()[cells])})
+    if cfg.cathode == "thermionic":
+        mon.update({f"attach_{k}": v for k, v in enumerate(attachment(cfg, geo, em["Jf"]))})
     for f, iz in zip((25, 50, 75), geo["planes"]):  # downward axial momentum flux int rho w^2 (w < 0) dA, N
         wz = u[2][:, :, iz]
         mon[f"thrust_{f}"] = jnp.sum(pr1["rho"][:, :, iz] * wz**2 * (wz < 0) * geo["area"])

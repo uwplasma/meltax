@@ -210,6 +210,18 @@ def test_thermionic_surface_splits_the_current_and_balances_its_energy():
     assert tot["ions"] < 1.0 and j_r > 2e8  # at 4200 K the surface can emit the whole current
 
 
+def test_attachment_height_is_the_current_weighted_height_of_the_cathode_surface():
+    from meltax.arc import attachment
+    cfg = Arc(edges=uniform((24, 24, 18), (0.024, 0.024, 0.018)), cathode="thermionic", tip_radius=1e-3)
+    geo = setup(cfg)
+    gas, z, tip = jnp.asarray(geo["gasmask"]) > 0, jnp.asarray(geo["z"])[None, None, :], cfg.tips[0][2]
+    where = {}
+    for name, conducting in dict(tip=z < tip + 0.5e-3, flank=z > tip + 2e-3).items():  # the gas conducts only there
+        T = jnp.where(gas, jnp.where(conducting, 12000.0, 2000.0), 3000.0)
+        where[name] = float(attachment(cfg, geo, fields(cfg, geo, T, jnp.zeros(cfg.shape))["Jf"])[0])
+    assert 0.0 <= where["tip"] < 1e-3 and where["flank"] > 2e-3
+
+
 def test_cold_emission_cools_the_gas_by_the_enthalpy_the_electrons_lack():
     from meltax.arc import KB, QE, energy_terms
     out = {}
