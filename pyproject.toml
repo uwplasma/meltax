@@ -41,13 +41,15 @@ select = ["E", "F"]
 ignore = ["E501", "E701", "E702", "E731", "E741"]  # the code keeps long lines and one-line lambdas
 
 [tool.pytest.ini_options]
-addopts = "-ra"
+addopts = "-ra --strict-markers"
 markers = ["slow: longer than about 20 s on a CPU; run weekly in CI"]
 testpaths = ["tests"]
 pythonpath = ["src", "examples"]
 
 [tool.coverage.run]
-source = ["src/meltax"]
+source = ["meltax"]
+branch = true
 
 [tool.coverage.report]
 show_missing = true
+fail_under = 95

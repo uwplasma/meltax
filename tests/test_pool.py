@@ -101,6 +101,7 @@ def thermocapillary_error(n):
     return float(np.abs(u - slot_flow(z)).max())
 
 
+@pytest.mark.slow  # about 30 s: two grids
 def test_thermocapillary_return_flow_converges_at_second_order():
     e24, e48 = thermocapillary_error(24), thermocapillary_error(48)
     assert e48 < 3e-3 and np.log2(e24 / e48) > 1.8
@@ -117,6 +118,7 @@ def test_enthalpy_change_equals_net_heat_input(top):
     assert log[-1]["H_total"] - log[0]["H_total"] == pytest.approx(np.trapezoid(net, t), rel=5e-3)
 
 
+@pytest.mark.slow  # about 27 s
 def test_graded_grid_stays_divergence_free_with_flow():
     H = 0.012
     pool = P.Pool(9.5e-3, H, P.electrodes(H), lambda t: jnp.full(4, 115.0), n=16, top=4.0)
@@ -271,3 +273,14 @@ def test_eddy_conductivity_follows_kays_pr_t_and_vanishes_without_eddies():
         nut = r * nu
         assert P.eddy_conductivity(nut, nu, Pr, 1.0) == pytest.approx(nut / (0.85 + 0.7 / (Pr * r)), rel=1e-12)
     assert P.eddy_conductivity(0.0, nu, Pr, 1.0) == 0.0
+
+
+def test_side_heated_slab_reaches_the_linear_conduction_profile():
+    """Walls at x = -L, +L held at 300 and 500 K, adiabatic top and base, constant k: steady T is linear in x.
+    The half-cell wall distance makes the discrete steady state exactly linear."""
+    k, L = 30.0, 1e-3
+    pool = P.Pool(2 * L, 1e-3, P.electrodes(1e-3, n=1), ZERO(1), n=8, ny=2, margin=0.5, flow=False, film=None, walls=(300.0, 500.0),
+                  k_300=k, k_sol=k, emissivity=0.0, h_contact=1e-9)
+    s = pool.run(pool.init(400.0), 1.0)  # 10 diffusion times L^2 / alpha
+    x, Tx = pool.g["x"], np.asarray(pool.thermo(s["h"])[0]).mean((1, 2))
+    assert np.abs(Tx - (400.0 + 100.0 * x / L)).max() < 0.05
