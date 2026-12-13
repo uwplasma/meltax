@@ -68,8 +68,8 @@ def test_knudsen_and_diffusion_fluxes_are_the_metal_laws():
     assert float(M.evaporation(Ts)[0]["Al"]) == pytest.approx(M.al_flux_vacuum(Ts), rel=1e-12)
     D = 1e-4 * 3.0**1.75
     assert M.al_flux_diffusion(Ts, 1e-3) == pytest.approx(T.diffusion_limited_flux(p, M.M_AL, 3000.0, D, 1e-3), rel=1e-12)
-    # a thick film makes diffusion the bottleneck: the series law of evaporation tends to the diffusion-limited flux
-    thick = float(M.evaporation(1800.0, film=1.0, stefan=False)[0]["Al"])
+    # a thick film makes diffusion the bottleneck: the series law tends to the diffusion-limited flux (Stefan factor 1 + 1e-6 at 1800 K)
+    thick = float(M.evaporation(1800.0, film=1.0)[0]["Al"])
     assert thick == pytest.approx(M.al_flux_diffusion(1800.0, 1.0), rel=1e-3)
 
 

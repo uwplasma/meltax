@@ -69,14 +69,14 @@ def knight(M):
     return t, rho * t, rho * M * jnp.sqrt(2 * np.pi * GAMMA_V * t)
 
 
-def _knudsen(T, film, p, T_gas, D0, species, sherwood, iterations=50):
+def _knudsen(T, film, p, T_gas, D0, species, sherwood, iterations=6):
     """Equilibrium vapour pressures p_i, total vapour molar flux N (mol m^-2 s^-1), edge Mach number and edge pressure.
 
     The Knudsen layer (``knight``) feeds a Stefan-flow film of molar conductance g = D/(R T_gas film) carrying the vapour
     from its edge partial pressure p_e to zero: F(M) n_L = g p ln(p/(p - p_e)), p_e = p_s (p_e/p_s)(M), solved as
     p_e = p (1 - exp(-F n_L/(g p))) (well conditioned when the film saturates), n_L = sum p_i/sqrt(2 pi
-    R T M_i). The residual increases with M, so the root is bisected on [0, 1] (M = 1: choked) and one Newton step carries
-    the derivative. film 0 or None: no transport resistance, so the layer is choked (vacuum)."""
+    R T M_i). The residual increases with M: safeguarded Newton on [0, 1] from the linear-layer guess (M = 1: choked), and
+    one more Newton step carries the derivative. film 0 or None: no transport resistance, so the layer is choked (vacuum)."""
     import jax
     import jax.numpy as jnp
 
@@ -88,18 +88,30 @@ def _knudsen(T, film, p, T_gas, D0, species, sherwood, iterations=50):
     nL = sum(pv[n] / jnp.sqrt(2 * np.pi * R_GAS * T * table[n][2]) for n in table)
     gp = D0 * (T_gas / 1000.0) ** 1.75 * 101325.0 / (R_GAS * T_gas * jnp.asarray(film)) if film is not None else np.inf  # g p, mol m^-2 s^-1; 0: inf
 
-    def res(M):  # edge pressure the film needs for the Knight flux, minus Knight's edge pressure: both finite
+    q, k = p / ps, nL / gp  # the two groups: ambient over vapour pressure, Langmuir flux over film conductance
+
+    def res(M):  # edge pressure the film needs for the Knight flux, minus Knight's edge pressure, over p_s; increasing
         _, r, F = knight(M)
-        return -p * jnp.expm1(-F * nL / gp) - r * ps
+        return -q * jnp.expm1(-F * k) - r
 
-    def bisect(i, b):
-        up = res(0.5 * (b[0] + b[1])) > 0
-        return jnp.where(up, b[0], 0.5 * (b[0] + b[1])), jnp.where(up, 0.5 * (b[0] + b[1]), b[1])
+    def newton(i, b):  # safeguarded: kept inside the bracket
+        M, lo, hi = b
+        r, dr = jax.jvp(res, (M,), (jnp.ones_like(M),))
+        lo, hi = jnp.where(r < 0, M, lo), jnp.where(r < 0, hi, M)
+        n = M - r / jnp.where(dr > 0, dr, 1.0)
+        return jnp.where(dr > 0, jnp.clip(n, lo, hi), 0.5 * (lo + hi)), lo, hi
 
+    # initial guess: the root of the linear layer F = 3.24 M, p_e/p_s = 1 - 1.94 M with the film, q (1 - exp(-3.24 k M)) =
+    # 1 - 1.94 M; concave and increasing, so Newton from M = 0 approaches it from below
+    M0 = jnp.zeros_like(ps)
+    for _ in range(6):
+        e = jnp.exp(-3.24 * k * M0)
+        M0 = M0 - (q * (1 - e) - 1 + 1.94 * M0) / (3.24 * k * q * e + 1.94)
+    M0 = jax.lax.stop_gradient(jnp.clip(M0, 0.0, 1.0))
     z = jnp.zeros_like(ps)
-    lo, hi = jax.lax.fori_loop(0, iterations, bisect, (z, z + 1.0))
+    Mb = jax.lax.fori_loop(0, iterations, newton, (M0, z, z + 1.0), unroll=True)[0]
     choked = jax.lax.stop_gradient(res(z + 1.0) <= 0)
-    Mb = jax.lax.stop_gradient(jnp.where(choked, 1.0, 0.5 * (lo + hi)))
+    Mb = jax.lax.stop_gradient(jnp.where(choked, 1.0, Mb))
     r, dr = jax.jvp(res, (Mb,), (jnp.ones_like(Mb),))
     step = jnp.where(choked, 0.0, -r / jnp.where(choked, 1.0, dr))
     M = Mb + step - jax.lax.stop_gradient(step)
