@@ -153,7 +153,6 @@ def test_every_example_takes_a_step_on_a_coarse_grid(path, tmp_path):
         assert np.isfinite(T).all() and T.max() > 300.0 and T.min() > 250.0
 
 
-@pytest.mark.xfail(reason="arc.summary indexes history[-1], empty when steps < the record chunk (50): IndexError", strict=True)
 def test_arc_run_shorter_than_one_record(tmp_path):
     cli.run_arc(config.load(case(tmp_path, ARC)).system, tmp_path / "out", steps=10)
     assert (tmp_path / "out" / "summary.json").exists()

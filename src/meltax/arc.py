@@ -783,7 +783,7 @@ def solve(cfg: Arc, steps=20000, chunk=50, tol=5e6, drift=20.0, min_time=5e-4, s
     geo = setup(cfg)
     s = initial(geo) if state is None else state
     history, samples = list(history or []), list(samples or [])
-    for done in range(len(history) * chunk + chunk, steps + 1, chunk):
+    for done in range(len(history) * chunk + chunk, max(steps, chunk) + 1, chunk):  # at least one record
         s, mon = advance(cfg, geo, s, chunk)
         history.append({k: float(v) for k, v in mon.items()})
         h = history[-1]
@@ -838,7 +838,7 @@ def statistics(history, samples, cfg, chunk):
         power = np.abs(np.fft.rfft(v - v.mean())) ** 2
         out[k]["peak_hz"] = float(np.fft.rfftfreq(len(tt), tt[1] - tt[0])[1 + np.argmax(power[1:])]) if len(tt) > 3 else float("nan")
     kept = [m for i, m in samples if i > win.start]
-    maps = {k: np.array([m[k] for m in kept]) for k in kept[0]}
+    maps = {k: np.array([m[k] for m in kept]) for k in kept[0]} if kept else {}  # none in a run shorter than 50 updates
     return dict(monitors=out, updates=[win.start, len(history)], maps={k: dict(mean=v.mean(0), rms=v.std(0)) for k, v in maps.items()})
 
 
