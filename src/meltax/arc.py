@@ -125,6 +125,7 @@ class Arc:
     pcg_steps: int = 2000  # iteration cap of those solves
     radiation_scale: float = 1.0  # multiplies the net emission; other than 1 only in sensitivity studies
     electron_enthalpy: float = 1.0  # multiplies the electron enthalpy term; other than 1 only in sensitivity studies
+    cold_emission: float = 0.0  # thermionic cathode: 1, emitted electrons enter the gas at the surface temperature; 0, at the gas temperature (heated in the sheath, which is not resolved)
     gas: str = "argon_lte_1atm_menart"  # Menart and Malik net emission (lines and continuum); other tables in meltax/data
 
     @property
@@ -549,7 +550,13 @@ def energy_terms(cfg, geo, T, F, em, pr):
 
     Between field updates the current is held, so the Joule heating J^2 / sigma follows the present sigma."""
     w, g = widths(cfg), geo["gasmask"]
-    electron = sum((jnp.diff(em["Jf"][ax] * _upwind(T, -em["Jf"][ax], w, ax), axis=ax)  # electrons drift against J
+    def carried(ax):  # temperature of the electrons crossing each face; across a cathode face, between the two choices of cold_emission
+        up = _upwind(T, -em["Jf"][ax], w, ax)
+        if cfg.cathode != "thermionic" or cfg.cold_emission == 1.0:
+            return up
+        gl, gr, tl, tr = (_cut(_pad(q, ax), ax, i, i - 1) for q in (g, T) for i in (0, 1))
+        return jnp.where(gl != gr, cfg.cold_emission * up + (1.0 - cfg.cold_emission) * jnp.where(gl > 0, tl, tr), up)
+    electron = sum((jnp.diff(em["Jf"][ax] * carried(ax), axis=ax)  # electrons drift against J
                     - T * jnp.diff(em["Jf"][ax], axis=ax)) / _r(w[ax], ax) for ax in range(3))
     wall = geo["sink"] * (cfg.t_cathode - T) * (cfg.cathode != "plane")  # electrons emitted by a surface arrive at its temperature
     electron = g * (electron + wall) * 2.5 * KB / QE * cfg.electron_enthalpy

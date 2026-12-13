@@ -210,6 +210,21 @@ def test_thermionic_surface_splits_the_current_and_balances_its_energy():
     assert tot["ions"] < 1.0 and j_r > 2e8  # at 4200 K the surface can emit the whole current
 
 
+def test_cold_emission_cools_the_gas_by_the_enthalpy_the_electrons_lack():
+    from meltax.arc import KB, QE, energy_terms
+    out = {}
+    for cold in (0.0, 1.0):
+        cfg = Arc(edges=uniform((24, 24, 18), (0.024, 0.024, 0.018)), cathode="thermionic", cold_emission=cold)
+        geo, w = setup(cfg), widths(cfg)
+        gas = jnp.asarray(geo["gasmask"]) > 0
+        T = jnp.where(gas, 12000.0, 3000.0)
+        em = fields(cfg, geo, T, jnp.zeros(cfg.shape))
+        F = tuple(jnp.zeros(cfg.shape[:ax] + (cfg.shape[ax] + 1,) + cfg.shape[ax + 1:]) for ax in range(3))
+        out[cold] = float(jnp.sum(energy_terms(cfg, geo, T, F, em, geo["gas"](T))["electron"] * _volume(w)))
+    lacking = 2.5 * KB / QE * 200.0 * 9000.0  # W: 200 A of electrons emitted 9000 K below a uniform gas
+    assert out[1.0] == pytest.approx(-lacking, rel=1e-3) and abs(out[0.0]) < 1e-3 * lacking
+
+
 @pytest.mark.parametrize("cathode", ["cone", "surface"])
 def test_cone_options_put_the_current_on_the_cone_faces_only(cathode):
     xy = graded(-0.012, 0.012, 2.5e-4, -3e-3, 3e-3, 1e-3)
