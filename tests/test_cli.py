@@ -1,0 +1,134 @@
+"""Case files and the command line, on grids small enough to run in seconds."""
+import json
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from meltax import cli, config
+
+EXAMPLES = Path(__file__).parents[1] / "examples"
+ARC = """model = "arc"
+[arc]
+currents = [100]
+tips = [[0.0, 0.0, 5e-3]]
+local_time = false
+em_every = 2
+[grid]
+fine = 1e-3
+half = 6e-3
+core = 2e-3
+top = 2e-3
+coarse = 2e-3
+[run]
+steps = 50
+"""
+POOL = """model = "pool"
+[button]
+radius = 4e-3
+height = 4e-3
+[electrodes]
+currents = [60.0]
+[pool]
+n = 8
+film = "none"
+forces = ["marangoni"]
+[run]
+t_end = 0.02
+t_mix = 0.01
+chunk = 20
+"""
+
+
+def case(tmp_path, text, name="case.toml"):
+    (tmp_path / name).write_text(text)
+    return tmp_path / name
+
+
+@pytest.mark.parametrize("path", sorted(EXAMPLES.rglob("*.toml")), ids=lambda p: p.stem)
+def test_every_example_loads(path, monkeypatch):
+    monkeypatch.setattr(config.P, "Pool", lambda *a, **k: (a, k))  # check the inputs without the field set-up
+    c = config.load(path)
+    assert c.model in ("arc", "pool") and c.system is not None
+
+
+def test_overrides_types_and_relative_paths(tmp_path):
+    c = config.load(case(tmp_path, ARC), ["arc.currents=[150.0]", "arc.anode_field=map.npz", "arc.upwind=1", "grid.fine=2e-3"])
+    assert c.system.currents == (150.0,) and c.system.upwind == 1 and isinstance(c.system.tips[0][0], float)
+    assert c.system.anode_field == str(tmp_path / "map.npz") and c.system.edges[0][1] - c.system.edges[0][0] == pytest.approx(2e-3)
+    assert config.read(case(tmp_path, ARC), ["run.label=a b"])["run"]["label"] == "a b"  # not TOML: taken as a string
+
+
+@pytest.mark.parametrize("text, overrides, message", [
+    (ARC, ["arc.curent=[1.0]"], "unknown key curent"),
+    (ARC, ["arc.local_time=1"], "expected bool"),
+    (ARC, ["arc.upwind=1.5"], "expected int"),
+    (ARC, ["arc.gas=3"], "expected str"),
+    (ARC, ["run.stepz=3"], "[run]: unknown key stepz"),
+    (ARC, ["ring.radius=1e-3", "ring.spin=1"], "[ring]: unknown key spin"),
+    (ARC, ["bogus"], "not key=value"),
+    (ARC.replace('"arc"', '"plasma"'), [], "model must be"),
+    (ARC + "nonsense", [], "case.toml"),
+    (POOL, ["pool.viscosity=1"], "[pool]: unknown key viscosity"),
+    (POOL, ["electrodes.n=2"], "n = 2 but 1 currents"),
+    (POOL, ["button.volume=1e-6", "button.mass=1"], "[button]: unknown key mass"),
+    (POOL.replace("radius = 4e-3\n", ""), [], "needs radius and height, or volume"),
+    (POOL.replace("currents = [60.0]\n", ""), [], "needs currents"),
+    (POOL, ["electrodes=3"], "[electrodes] must be a table"),
+])
+def test_bad_cases_name_the_key(tmp_path, text, overrides, message):
+    with pytest.raises(config.ConfigError, match=message.replace("[", r"\[").replace("]", r"\]")):
+        config.load(case(tmp_path, text), overrides)
+
+
+def test_stepped_currents_turn_round_the_electrodes(tmp_path, monkeypatch):
+    monkeypatch.setattr(config.P, "Pool", lambda R, H, el, cur, **k: cur)
+    cur = config.load(case(tmp_path, POOL), ["electrodes.currents=[1.0, 2.0, 3.0, 4.0]", "electrodes.period=1.0", "electrodes.scale=2.0"]).system
+    assert np.asarray(cur(0.3)).tolist() == [4.0, 6.0, 8.0, 2.0]
+    c = config.load(case(tmp_path, POOL), ["button.volume=3.4e-6", "button.radius=0"])  # volume wins
+    assert c.system(0.0).tolist() == [60.0]
+
+
+def test_pool_run_writes_summary_and_fields(tmp_path, capsys):
+    cli.main(["run", str(case(tmp_path, POOL)), "pool.h_contact=1e4", "--out", str(tmp_path / "out")])
+    s = json.loads((tmp_path / "out" / "summary.json").read_text())
+    f = np.load(tmp_path / "out" / "fields.npz")
+    assert s["final"]["t"] == pytest.approx(0.03) and s["grid"][0] == 8 and len(s["history"]) >= 1 and "mixing_time_s" in s
+    assert f["T"].shape == (8, 8, s["grid"][2]) and np.isfinite(f["T"]).all() and f["T"].max() > 300.0
+    assert "results in" in capsys.readouterr().out
+
+
+def test_arc_run_restarts_and_resumes(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    path = case(tmp_path, ARC)
+    cli.main(["run", str(path), "run.restart_every=0"])  # default results/<case>_<overrides>
+    out = tmp_path / "results" / "case_restart_every=0"
+    s = json.loads((out / "summary.json").read_text())
+    assert len(s["history"]) == 5 and s["scalars"]["cells"] == [10, 10, 6] and "statistics" in s["scalars"] and (out / "restart.npz").exists()
+    maps, fields = np.load(out / "maps.npz"), np.load(out / "fields.npz")
+    assert maps["T_plane_y0"].shape == (10, 6) and maps["u_plane_zmid"].shape == (3, 10, 10) and "anode_q_conduction_mean" in maps
+    assert fields["T"].shape == (10, 10, 6)
+    c = config.load(path, ["run.steps=60", "run.restart=true"])
+    state, _, history = cli.run_arc(c.system, out, **c.run)  # continues from the restart file
+    assert len(history) == 6 and np.isfinite(np.asarray(state.T)).all()
+    state, _, history = cli.run_arc(c.system, tmp_path / "b", steps=50, start=str(out / "fields.npz"))
+    assert len(history) == 5
+
+
+def test_diverged_arc_keeps_its_record(tmp_path, monkeypatch):
+    def fail(*a, **k):
+        e = cli.A.Diverged("field update 10: Mach number >= 1")
+        e.history = [dict(stop=0.0, energy=1.0, change=1.0, solver_capped=0.0, pcg_phi=1.0, pcg_p=1.0, mach=1.2, volts=1.0, t_max=1.0, u_max=1.0)]
+        raise e
+    monkeypatch.setattr(cli.A, "solve", fail)
+    with pytest.raises(cli.A.Diverged):
+        cli.run_arc(config.load(case(tmp_path, ARC)).system, tmp_path / "out")
+    assert "Mach" in json.loads((tmp_path / "out" / "summary.json").read_text())["scalars"]["error"]
+
+
+def test_help_and_bad_case_exit(tmp_path, capsys):
+    with pytest.raises(SystemExit) as e:
+        cli.main(["--help"])
+    assert e.value.code == 0 and "run" in capsys.readouterr().out
+    with pytest.raises(SystemExit, match="unknown key"):
+        cli.main(["run", str(case(tmp_path, ARC)), "arc.nope=1"])

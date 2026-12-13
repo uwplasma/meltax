@@ -1,0 +1,122 @@
+"""Command line: ``meltax run CASE.toml [table.key=value ...] [--out DIR]``.
+
+Results go to ``results/<case>[_<overrides>]/`` under the working directory unless ``--out`` is given:
+``summary.json`` (scalars and history) and ``fields.npz`` for both models, ``maps.npz`` (anode maps and planes) and
+``restart.npz`` for arcs.
+"""
+import argparse
+import json
+import re
+import sys
+import time
+from pathlib import Path
+
+import jax
+import numpy as np
+
+from . import __version__
+from . import arc as A
+
+
+def _save(out, summary, **arrays):
+    out.mkdir(parents=True, exist_ok=True)
+    for name, a in arrays.items():
+        np.savez_compressed(out / f"{name}.npz", **{k: np.asarray(v, np.float32) for k, v in a.items()})
+    (out / "summary.json").write_text(json.dumps(summary, indent=1, default=float))
+
+
+def run_arc(cfg, out, steps=3000, min_time=4e-3, restart=False, restart_every=1800.0, start=""):
+    """Solve `cfg` for at most `steps` field updates and write the results to the directory `out`.
+
+    Every `restart_every` seconds of wall time the state goes to out/restart.npz; with `restart` a run continues
+    exactly from that file. `start` is the fields.npz of an earlier run to interpolate the initial state from.
+    Returns the state, the geometry and the history."""
+    out = Path(out)
+    # one cell at the thermionic emission limit keeps switching, so only the monitor drift is tested there;
+    # time-accurate runs sample every 10 field updates (about 0.1 ms) to resolve millisecond oscillations
+    rule = dict(tol=np.inf if cfg.cathode == "thermionic" else 1e6, drift=5.0, min_time=min_time, chunk=50 if cfg.local_time else 10)
+    meta = dict(cells=cfg.shape, version=__version__, device=str(jax.devices()[0]), config={k: v for k, v in vars(cfg).items() if k != "edges"})
+    rfile, last, t0 = out / "restart.npz", [time.perf_counter()], time.perf_counter()
+
+    def checkpoint(s, hist, samp):
+        if time.perf_counter() - last[0] >= restart_every:
+            A.save_restart(rfile, s, hist, samp)
+            last[0] = time.perf_counter()
+
+    print("cells", cfg.shape, flush=True)
+    try:
+        if restart and rfile.exists():
+            s0, h0, sm0 = A.load_restart(rfile)
+        else:
+            s0, h0, sm0 = (A.resume(cfg, start) if start else None), None, None
+        state, geo, history, stats = A.solve(cfg, steps=steps, state=s0, history=h0, samples=sm0, checkpoint=checkpoint, **rule)
+    except A.Diverged as e:  # keep the record of the failed run
+        _save(out, dict(scalars=dict(meta, error=str(e), convergence=A.summary(e.history, cfg, steps, rule["chunk"])), history=e.history))
+        raise
+    fields, scalars = A.diagnostics(cfg, geo, state)
+    scalars.update(meta, wall_seconds=time.perf_counter() - t0, flow_steps=len(history) * rule["chunk"] * cfg.em_every,
+                   convergence=A.summary(history, cfg, steps, rule["chunk"]))
+    maps = {k: v for k, v in fields.items() if v.ndim < 3 or k.startswith("anode")}
+    if stats:  # time-accurate run: mean and rms of the anode maps over the second half of the record
+        maps.update({f"anode_{k}_{m}": v[m] for k, v in stats["maps"].items() for m in ("mean", "rms")})
+        scalars["statistics"] = dict(monitors=stats["monitors"], updates=stats["updates"])
+    iy0, mxy = cfg.shape[1] // 2, min(cfg.shape[:2])
+    iz = int(np.argmin(np.abs(fields["z"] - 0.5 * min(t[2] for t in cfg.tips))))
+    for k in ("T", "u", "J", "B", "p", "phi", "solid"):  # the plane y = 0, the diagonal x = y and, but phi and solid, mid-gap
+        v = fields[k]
+        maps[f"{k}_plane_y0"] = v[..., :, iy0, :]
+        maps[f"{k}_plane_diagonal"] = np.moveaxis(np.array([v[..., i, i, :] for i in range(mxy)]), 0, -2)
+        if k not in ("phi", "solid"):
+            maps[f"{k}_plane_zmid"] = v[..., :, :, iz]
+    _save(out, dict(scalars=scalars, history=history), fields=fields, maps=maps)
+    if not scalars["convergence"]["converged"]:
+        print(f"warning: not converged: the stop test was not met in {steps} field updates", flush=True)
+    return state, geo, history
+
+
+def run_pool(pool, out, t_end=20.0, t_mix=0.0, T0=300.0, chunk=200, dt_scale=1.0):
+    """March `pool` from a uniform `T0` for `t_end` seconds and write the results to the directory `out`.
+
+    With `t_mix` > 0 a tracer is then put in the lower half of the liquid and followed for `t_mix` seconds; the mixing
+    time is when the coefficient of variation of the tracer in the liquid falls below 5 % of its start.
+    Returns the final state."""
+    out, t0 = Path(out), time.time()
+    pool.dt_scale = dt_scale
+    log = []
+    s = pool.run(pool.init(T0), t_end, chunk=chunk, log=log)
+    summary = dict(R=pool.g["R"], H=pool.g["H"], grid=pool.g["n"], retries=getattr(pool, "retries", 0))
+    if t_mix > 0:
+        f, Z = np.asarray(pool.thermo(s["h"])[1]), pool.g["Z"]
+        zmid = float(np.median(Z[f > 0.99])) if (f > 0.99).any() else 0.0
+        s["c"] = jax.numpy.asarray(((Z < zmid) & (f > 0.99)) * 1.0)
+        mix = [pool.diagnose(s)]
+        s = pool.run(s, t_mix, chunk=50, log=mix)
+        cov, tm = np.array([m["cov"] for m in mix]) / max(mix[0]["cov"], 1e-30), np.array([m["t"] for m in mix]) - mix[0]["t"]
+        below = np.nonzero(cov < 0.05)[0]
+        summary.update(mixing_time_s=float(tm[below[0]]) if len(below) else None, mixing=mix)
+    T, f = pool.thermo(s["h"], s["c"])
+    summary.update(final=pool.diagnose(s), wall_s=time.time() - t0, history=log)
+    _save(out, summary, fields=dict(T=T, f=f, U=s["U"], c=s["c"], x=pool.g["x"], z=pool.g["z"]))
+    print(json.dumps(summary["final"], indent=1), flush=True)
+    return s
+
+
+def main(argv=None):
+    from . import config
+
+    ap = argparse.ArgumentParser(prog="meltax", description="Arc and melt-pool simulation in JAX.")
+    sub = ap.add_subparsers(dest="command", required=True)
+    r = sub.add_parser("run", help="run a TOML case", description="Run a TOML case; overrides set table.key=value.")
+    r.add_argument("case", help="the case file")
+    r.add_argument("overrides", nargs="*", metavar="table.key=value")
+    r.add_argument("--out", help="results directory (default results/<case>[_<overrides>])")
+    a = ap.parse_args(argv)
+    jax.config.update("jax_enable_x64", True)
+    try:
+        case = config.load(a.case, a.overrides)
+    except (config.ConfigError, OSError) as e:
+        sys.exit(f"meltax: {e}")
+    tag = "".join("_" + re.sub(r"[^\w.=-]", "", o.rsplit(".", 1)[-1]) for o in a.overrides)
+    out = Path(a.out or Path("results") / (Path(a.case).stem + tag))
+    (run_arc if case.model == "arc" else run_pool)(case.system, out, **case.run)
+    print("results in", out)
