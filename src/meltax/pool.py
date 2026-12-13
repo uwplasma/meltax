@@ -21,7 +21,6 @@ from . import metal as M
 from . import surface as FS
 
 jax.config.update("jax_enable_x64", True)
-PIN_X = 1.0 - 1e-6  # vapour pressure / ambient above which the top face counts as pinned at boiling (3e-4 K below T_boil)
 
 
 # ---------------------------------------------------------------- zeroth-order balance
@@ -431,7 +430,7 @@ class Pool:
     foot) or a function t -> load (Pa, (nx, ny)) for a deformable top
     in the small-amplitude limit: the state gains the height ``eta`` and the top pressure ``ps``, d eta/dt = w_top on the
     fixed plane, ps = rho g eta - gamma lap(eta) + load (``surface.free_top_projector``, implicit in eta). Solid columns
-    keep their eta. Valid while eta/H and the slope stay small; heat and current maps do not see eta.
+    keep their eta. With evaporation on, the vapour recoil ``metal.recoil`` adds to the load. Valid while eta/H and the slope stay small; heat and current maps do not see eta.
     Properties default to :mod:`meltax.metal`.
     """
 
@@ -583,24 +582,17 @@ class Pool:
     def evaporated(self, T, k, t, par=None, c=None):
         """Face temperature and the evaporated mass flux per species, kg/(m^2 s), consistent with the face energy balance.
 
-        Where the face is pinned at the boiling point the film-limited rate jumps to the Hertz-Knudsen rate, and the flux
-        read at Ts is not the one the face balance removes. There the latent heat carried away is the surplus the face loses,
-        arc - conduction into the melt - radiation, and each species' flux is its Hertz-Knudsen flux at Ts scaled by one common
-        factor so that sum_i flux_i L_i equals that surplus (the species split by their Hertz-Knudsen flux ratio). Elsewhere it
-        is the flux of ``metal.evaporation`` at Ts. ``surface``, ``euler`` (composition sink) and ``diagnose`` use this flux."""
-        Ts, arc, out, pinned = self.surface(T, k, t, par=par, c=c, full=True)
-        J = M.evaporation(Ts, self.film or None, species=self.vapour(c))[0]
-        hk, heat = M.evaporation(Ts, None, species=self.vapour(c))
-        surplus = jnp.maximum(out - M.radiation(Ts, self.v) * self.metal[..., -1], 0.0)
-        scale = surplus / jnp.maximum(heat, 1e-300)
-        return Ts, {e: jnp.where(pinned, hk[e] * scale, J[e]) for e in J}
+        The flux law of ``metal.evaporation`` is smooth and increasing in Ts through the boiling point, so the face balance
+        has one root there too and the flux read at Ts is the one the balance removes. ``euler`` (composition sink) and
+        ``diagnose`` use this flux."""
+        Ts = self.surface(T, k, t, par=par, c=c)[0]
+        return Ts, M.evaporation(Ts, self.film or None, species=self.vapour(c))[0]
 
-    def surface(self, T, k, t, iterations=60, par=None, c=None, full=False):
+    def surface(self, T, k, t, iterations=60, par=None, c=None):
         """Temperature on the top face, the arc flux and the loss there.
 
         The face lies half a cell above the top cell centre: Ts = T_top + (q_arc - loss(Ts)) dz/(2 k). The residual is
-        increasing in Ts but nearly discontinuous at the boiling point (the film-limited evaporation jumps to the
-        Hertz-Knudsen rate), so the root is bracketed and bisected, between T_top - loss(T_top) dz/(2k) and the loss-free
+        increasing in Ts and smooth but steep just above the boiling point (``metal.evaporation``), so the root is bracketed and bisected, between T_top - loss(T_top) dz/(2k) and the loss-free
         value capped at T_boil + 500 K (where Hertz-Knudsen evaporation, ~2e9 W/m2, exceeds any arc flux). One Newton step on the
         bisected root carries the derivative (implicit function theorem); ``diagnose`` reports the relative residual.
         """
@@ -623,20 +615,13 @@ class Pool:
         r, dr = jax.jvp(res, (Tb,), (jnp.ones_like(Tb),))
         step = -r / jnp.maximum(dr, 1.0)
         Ts = Tb + step - jax.lax.stop_gradient(step)  # value: the bisected root; derivative: implicit function theorem
-        # pinned: the face sits at the boiling point, the summed vapour pressure within PIN_X of the ambient. There the
-        # residual jumps (film-limited to Hertz-Knudsen) or is too steep to resolve in float64 (the Stefan factor diverges),
-        # and the evaporation is set by the face balance instead (``evaporated``)
-        pinned = bool(self.film) & (M.vapour_pressure(hi, self.vapour(comp)) >= PIN_X * 101325.0)
-        pinned = pinned & (self.metal[..., -1] > 0)
-        self._newton_residual = jnp.max(jnp.abs(jax.lax.stop_gradient(r)) / Tb * self.metal[..., -1] * (hi - lo < 1e-6) * ~pinned)
-        self._pinned = pinned
+        self._newton_residual = jnp.max(jnp.abs(jax.lax.stop_gradient(r)) / Tb * self.metal[..., -1] * (hi - lo < 1e-6))
         Ts = jnp.where(self.metal[..., -1] > 0, Ts, T[..., -1])
         # the cell receives what half a cell of conduction carries from the face, (Ts - T_top)/c; the face loses the rest.
-        # This equals loss(Ts) wherever the balance holds and stays consistent where the face pins at the boiling point
-        # (evaporation takes up any extra arc flux). The cell then never loses more than loss(T_top), the loss it would have
+        # This equals loss(Ts) where the balance holds. The cell then never loses more than loss(T_top), the loss it would have
         # at its own temperature, which keeps coarse top cells positive.
         out = (arc - (Ts - T[..., -1]) / c) * self.metal[..., -1]
-        return (Ts, arc, out, pinned) if full else (Ts, arc, out)
+        return Ts, arc, out
 
     def fluxes(self, T, k, t, par=None, slopes=False, c=None):
         """Arc heating, radiation plus evaporation, and hearth loss, W/m^2, on the top and base faces. With ``slopes``
@@ -698,6 +683,10 @@ class Pool:
             bcs = [tuple((1.0, 1.0) if (ax in self.slip and i != ax) else b for ax, b in enumerate(bcs[i])) for i in range(3)]
             fs = self.load is not None
             if fs:  # free top: w has zero gradient there and the top face carries the pressure ps
+                load = self.load(s["t"])
+                if self.film is not None:  # plus the vapour recoil (metal.recoil) at the face temperature
+                    Ts = self.surface(T, k, s["t"], par=par, c=s["c"])[0]
+                    load = load + M.recoil(Ts, self.film or None, species=self.vapour(s["c"])) * self.metal[..., -1]
                 bcs[2] = bcs[2][:2] + ((-1.0, 1.0),)
             grad = lambda q, i: _fgrad(q, i, df[i]).at[..., -1].set((s["ps"] - q[..., -1]) * 2 / d[2][-1]) if fs and i == 2 else _fgrad(q, i, df[i])
             # eddy part of the viscous term in the simple form div(nu_t grad U) (no-flux faces; the molecular part keeps the wall ghosts)
@@ -717,7 +706,7 @@ class Pool:
                 uf2 = [uf2[i] * gate[i] for i in range(3)]
                 b = -(rho / dt) * sum(jnp.diff(uf2[i], axis=i) / d[i] for i in range(3))
                 if fs:
-                    B = FS.plane_pressure(s["eta"] + dt * uf2[2][..., -1], self.load(s["t"]), jnp.ones_like(ps), d[0], rho, v["gamma"], v.get("gravity", M.G), "free") - ps
+                    B = FS.plane_pressure(s["eta"] + dt * uf2[2][..., -1], load, jnp.ones_like(ps), d[0], rho, v["gamma"], v.get("gravity", M.G), "free") - ps
                     dp, gtop = self.top_solve(b, B, dt)
                     ps = ps + dp[..., -1] + 0.5 * d[2][-1] * gtop
                 else:
@@ -854,7 +843,7 @@ class Pool:
         P_side = ((self.side * M.radiation(T, self.v) * dV).sum())
         top = self.metal[..., -1] > 0
         al = J.get("Al", 0.0) if self.film is not None else 0.0
-        boil = M.vapour_pressure(Ts, self.vapour(s["c"])) >= PIN_X * 101325.0  # face at the boiling point
+        boil = M.vapour_pressure(Ts, self.vapour(s["c"])) >= 101325.0  # face at or above the boiling point
         sd = lambda w: (jnp.sqrt(jnp.sum(w * dV * (s["c"] - jnp.sum(w * dV * s["c"]) / jnp.sum(w * dV)) ** 2) / jnp.maximum(jnp.sum(w * dV), 1e-30)))
         fs = {} if "eta" not in s else dict(eta_min=jnp.min(s["eta"]), eta_max=jnp.max(s["eta"]), eta_over_H=jnp.max(jnp.abs(s["eta"])) / self.g["H"],
                                             slope=jnp.max(jnp.hypot(*jnp.gradient(s["eta"], self.d[0]))))  # small-amplitude model: both << 1
