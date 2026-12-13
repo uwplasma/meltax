@@ -1,21 +1,72 @@
 # Getting started
 
+## Install
+
+meltax needs Python 3.11 or later.
+
 ```bash
-pip install -e .
-meltax run examples/free_arc.toml
-meltax run examples/free_arc.toml "arc.currents=[300.0]" "grid.fine=1.4e-4" --out hsu300
+git clone https://github.com/uwplasma/meltax && cd meltax
+pip install -e .            # JAX on the CPU; for a GPU, install JAX for your accelerator first
+pip install -e ".[dev]"     # pytest, pytest-cov and ruff
 ```
 
-A case file names its `model` (`"arc"` or `"pool"`) and the tables that build it; unknown keys and wrong types are
-rejected with the name of the key. Overrides on the command line take TOML values (`[1.0, 2.0]`, `true`, `"none"` for
-None). Results go to `results/<case>[_<overrides>]/`: `summary.json` with the scalars and the history of the run and
-`fields.npz` with the fields; arc runs add `maps.npz` (anode maps and planes) and `restart.npz`
-(`run.restart=true` continues from it).
+## Run a case
 
-```{eval-rst}
-.. automodule:: meltax.config
-   :members: load, read, Case, ConfigError
+A case is a TOML file. It names the model (`"arc"` or `"pool"`) and gives the tables that build it; the
+[input reference](inputs.md) lists every key.
 
-.. automodule:: meltax.cli
-   :members: run_arc, run_pool
+```bash
+meltax run examples/spot_weld.toml                               # 304 steel spot weld, a few minutes on a CPU
+meltax run examples/free_arc.toml                                # the 200 A free-burning arc; a GPU is advised
+meltax run examples/free_arc.toml "arc.currents=[300.0]" --out hsu300
 ```
+
+Overrides take TOML values (`[1.0, 2.0]`, `true`, and `"none"` for None). Unknown keys and wrong types stop the run
+with the name of the key. Results go to `results/<case>[_<overrides>]/`:
+
+| file | contents |
+|---|---|
+| `summary.json` | scalars (peak temperature, voltage, melt fraction, ...) and the history of the run |
+| `fields.npz` | the three-dimensional fields |
+| `maps.npz` | arc only: anode maps (current density, heat flux, pressure, shear) and planes through the arc; time-accurate runs add mean and rms maps |
+| `restart.npz` | arc only: `run.restart=true` continues from it |
+
+## From Python
+
+```python
+from meltax import cli, config
+
+case = config.load("examples/spot_weld.toml", ["run.t_end=1.0"])
+state = cli.run_pool(case.system, "results/weld", **case.run)
+```
+
+`case.system` is a `meltax.arc.Arc` or a `meltax.pool.Pool`; both can be built directly as well.
+
+## Gradients
+
+The pool model is written in JAX throughout, so reverse-mode derivatives pass through the time march. The state
+carries a dictionary `par` of multipliers of the inputs; differentiating with respect to it gives sensitivities of
+any output. This example takes 0.5 s of heating of the furnace button and returns the derivative of its mean
+temperature with respect to the arc current, the arc efficiency, the hearth contact conductance and the Marangoni
+coefficient (about 30 s on a laptop CPU):
+
+```python
+import jax, jax.numpy as jnp
+from meltax import pool as P
+
+R, H = 9.5e-3, 12e-3
+pool = P.Pool(R, H, P.electrodes(H), lambda t: jnp.full(4, 115.0), n=12, h_contact=1e4)
+s0, dt, steps = pool.init(), 1e-3, 500
+dV = pool.d[0] * pool.d[1] * pool.d[2]
+
+def mean_T(par):
+    s = jax.lax.fori_loop(0, steps, lambda i, x: P.ssprk3(pool.euler, x, dt), dict(s0, par=par))
+    return (pool.thermo(s["h"])[0] * pool.metal * dV).sum() / (pool.metal * dV).sum()
+
+par = {"current": 1.0, "arc_efficiency": 1.0, "h_contact": 1.0, "dgamma_dT": 1.0}
+value, grad = jax.jit(jax.value_and_grad(mean_T))(par)    # 469 K; d/d(current) = 131 K
+```
+
+For long runs wrap blocks of steps in `jax.checkpoint` to bound the memory, as `gradcheck` in
+`examples/alloybot/studies.py` does; it also compares reverse mode with forward mode and finite differences.
+Gradients through the arc solver are in development.
