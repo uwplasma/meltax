@@ -147,33 +147,21 @@ def test_surface_temperature_solves_the_face_balance():
     assert np.abs(np.asarray(Ts - T[..., -1] - (arc - loss) * c))[m].max() < 1e-6 * float(jnp.max(Ts))
 
 
-def test_pinned_face_evaporates_exactly_the_energy_surplus():
+def test_hot_face_solves_its_balance_without_pinning():
+    # the smooth flux law leaves one root of the face balance at and above boiling: radiation plus latent heat of the
+    # evaporated flux equals what the face does not conduct into the melt, to round-off on every face
     H = 0.012
     pool = P.Pool(9.5e-3, H, P.electrodes(H), lambda t: jnp.full(4, 460.0), n=12, flow=False, top=4.0)
     T = jnp.asarray(3500.0 + 0 * pool.g["Z"])
     k = pool.conductivity(T, pool.thermo(pool.enthalpy(T))[1])
-    Ts, arc, out, pinned = pool.surface(T, k, 0.0, full=True)
-    pinned = np.asarray(pinned)
-    assert pinned.sum() > 0 and float(pool._newton_residual) < 1e-12  # the unpinned faces solve their balance to round-off
+    Ts, arc, out = pool.surface(T, k, 0.0)
+    m = np.asarray(pool.metal[..., -1]) > 0
+    assert float(jnp.max(Ts)) > M.T_BOIL and float(pool._newton_residual) < 1e-12
     Ts2, J = pool.evaporated(T, k, 0.0)
     L = {e: np.log(10.0) * M.R_GAS * abs(M.VAPOUR[e][1]) / M.VAPOUR[e][2] for e in J}
     evap = sum(np.asarray(J[e]) * L[e] for e in J)
     surplus = np.asarray(out - M.radiation(Ts, pool.v) * pool.metal[..., -1])
-    assert np.abs(evap - surplus)[pinned].max() < 1e-6 * surplus[pinned].max()
-    hk = M.evaporation(Ts, None)[0]  # above boiling the film-limited rate is Hertz-Knudsen: same species ratio
-    ratio = np.asarray(J["Al"] / J["Ti"])[pinned]
-    assert ratio == pytest.approx(np.asarray(hk["Al"] / hk["Ti"])[pinned], rel=1e-9)
-    assert (np.asarray(J["Al"])[pinned] <= np.asarray(hk["Al"])[pinned]).all()  # at most the Hertz-Knudsen (vacuum) flux
-
-
-def test_stefan_flow_evaporation_reduces_to_fick_when_dilute_and_caps_at_boiling():
-    for T in (2000.0, 2400.0):
-        st, fk = M.evaporation(T, 1e-3), M.evaporation(T, 1e-3, stefan=False)
-        assert float(st[1]) == pytest.approx(float(fk[1]), rel=1e-3)
-    Tb = M.boiling_point()
-    hot = M.evaporation(Tb + 50.0, 1e-3)[1]
-    assert float(hot) == pytest.approx(float(M.evaporation(Tb + 50.0)[1]), rel=1e-12)  # only Hertz-Knudsen limits above boiling
-    assert float(M.evaporation(Tb - 20.0, 1e-3)[1]) > 2 * float(M.evaporation(Tb - 20.0, 1e-3, stefan=False)[1])
+    assert np.abs(evap - surplus)[m].max() < 1e-6 * surplus[m].max()
 
 
 def test_coarse_uniform_grid_keeps_the_top_cells_positive():
@@ -182,7 +170,7 @@ def test_coarse_uniform_grid_keeps_the_top_cells_positive():
     s = pool.run(pool.init(), 3.0)
     T = np.asarray(pool.thermo(s["h"])[0])[np.asarray(pool.metal) > 0]
     assert np.isfinite(T).all() and T.min() > 250.0
-    assert float(pool.surface(*pool.thermo(s["h"])[:1], pool.conductivity(*pool.thermo(s["h"])), s["t"])[0].max()) <= M.T_BOIL + 1e-6
+    assert float(pool.surface(*pool.thermo(s["h"])[:1], pool.conductivity(*pool.thermo(s["h"])), s["t"])[0].max()) <= M.T_BOIL + 25.0  # the film saturates within ~10 K above boiling (metal.evaporation)
 
 
 @pytest.mark.slow  # about 100 s on a CPU

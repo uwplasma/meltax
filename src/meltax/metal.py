@@ -51,40 +51,96 @@ def al_vapour_pressure(T):
     return 101325.0 * 10.0 ** (VAPOUR["Al"][0] + VAPOUR["Al"][1] / T)
 
 
-BOIL_X = 1.0 - 1e-9  # summed vapour pressure / ambient at which the film-limited evaporation gives way to Hertz-Knudsen
+GAMMA_V = 5.0 / 3.0  # monatomic vapour
 
 
-def evaporation(T, film=None, p=101325.0, T_gas=3000.0, D0=1.0e-4, species=None, stefan=True):
-    """Mass flux (kg m^-2 s^-1) per species and total heat flux (W m^-2) leaving a surface at T.
+def knight(M):
+    """Knight (1979, AIAA J. 17, 519) jump conditions across the Knudsen layer of a monatomic vapour leaving its liquid
+    with Mach number M (0..1) at the layer edge: T_e/T_s, p_e/p_s, and the net mass flux as a fraction of the one-sided
+    Hertz-Knudsen-Langmuir flux (unit accommodation). At M = 1: 0.669, 0.206, 0.816 (18 % recondenses)."""
+    import jax.numpy as jnp
+    from jax.scipy.special import erfc
 
-    ``film=None``: Hertz-Knudsen, the vacuum bound, p_i sqrt(M_i/(2 pi R T)). ``film`` in metres: transport through an
-    argon film of that thickness, D = D0 (T_gas/1000 K)^1.75 (1 atm/p) [assumed], in series with Hertz-Knudsen:
-    flux_i = p_i / (sqrt(2 pi R T/M_i) + 1/(g M_i phi)), g = D/(R T_gas film). With ``stefan`` the film carries the
-    Stefan flow of the vapour, phi(x) = -ln(1 - x)/x with x = p_s/p the summed partial pressure; phi -> 1 is the dilute
-    (Fick) law, phi diverges as p_s -> p and above the boiling point only Hertz-Knudsen limits. Written so that value and
-    derivative stay finite and smooth at every temperature (no ratios of tiny numbers). The latent heat is the
-    Clausius-Clapeyron value ln(10) R |B| / M of the same fit. ``species`` replaces the Ti-6Al-4V table VAPOUR (same layout).
+    m = M * np.sqrt(GAMMA_V / 2)
+    a = np.sqrt(np.pi) * (GAMMA_V - 1) / (GAMMA_V + 1) * m / 2
+    t = (jnp.sqrt(1 + a * a) - a) ** 2
+    e = jnp.exp(m * m) * erfc(m)
+    rho = ((m * m + 0.5) * e - m / np.sqrt(np.pi)) / jnp.sqrt(t) + 0.5 / t * (1 - np.sqrt(np.pi) * m * e)
+    return t, rho * t, rho * M * jnp.sqrt(2 * np.pi * GAMMA_V * t)
+
+
+def _knudsen(T, film, p, T_gas, D0, species, sherwood, iterations=50):
+    """Equilibrium vapour pressures p_i, total vapour molar flux N (mol m^-2 s^-1), edge Mach number and edge pressure.
+
+    The Knudsen layer (``knight``) feeds a Stefan-flow film of molar conductance g = D/(R T_gas film) carrying the vapour
+    from its edge partial pressure p_e to zero: F(M) n_L = g p ln(p/(p - p_e)), p_e = p_s (p_e/p_s)(M), solved as
+    p_e = p (1 - exp(-F n_L/(g p))) (well conditioned when the film saturates), n_L = sum p_i/sqrt(2 pi
+    R T M_i). The residual increases with M, so the root is bisected on [0, 1] (M = 1: choked) and one Newton step carries
+    the derivative. film 0 or None: no transport resistance, so the layer is choked (vacuum)."""
+    import jax
+    import jax.numpy as jnp
+
+    table = VAPOUR if species is None else species
+    if sherwood is not None:  # (Sh, L): mass-transfer coefficient Sh D/L, i.e. film = L/Sh
+        film = sherwood[1] / sherwood[0]
+    pv = {name: act * 101325.0 * 10.0 ** (A + B / T) for name, (A, B, mm, act) in table.items()}
+    ps = sum(pv.values())
+    nL = sum(pv[n] / jnp.sqrt(2 * np.pi * R_GAS * T * table[n][2]) for n in table)
+    gp = D0 * (T_gas / 1000.0) ** 1.75 * 101325.0 / (R_GAS * T_gas * jnp.asarray(film)) if film is not None else np.inf  # g p, mol m^-2 s^-1; 0: inf
+
+    def res(M):  # edge pressure the film needs for the Knight flux, minus Knight's edge pressure: both finite
+        _, r, F = knight(M)
+        return -p * jnp.expm1(-F * nL / gp) - r * ps
+
+    def bisect(i, b):
+        up = res(0.5 * (b[0] + b[1])) > 0
+        return jnp.where(up, b[0], 0.5 * (b[0] + b[1])), jnp.where(up, 0.5 * (b[0] + b[1]), b[1])
+
+    z = jnp.zeros_like(ps)
+    lo, hi = jax.lax.fori_loop(0, iterations, bisect, (z, z + 1.0))
+    choked = jax.lax.stop_gradient(res(z + 1.0) <= 0)
+    Mb = jax.lax.stop_gradient(jnp.where(choked, 1.0, 0.5 * (lo + hi)))
+    r, dr = jax.jvp(res, (Mb,), (jnp.ones_like(Mb),))
+    step = jnp.where(choked, 0.0, -r / jnp.where(choked, 1.0, dr))
+    M = Mb + step - jax.lax.stop_gradient(step)
+    _, rp, F = knight(M)
+    return table, pv, ps, nL, F * nL, M, rp * ps
+
+
+def evaporation(T, film=None, p=101325.0, T_gas=3000.0, D0=1.0e-4, species=None, sherwood=None):
+    """Mass flux (kg m^-2 s^-1) per species and total heat flux (W m^-2) leaving a surface at T into argon at p.
+
+    ``film=None``: the Hertz-Knudsen-Langmuir vacuum bound, p_i sqrt(M_i/(2 pi R T)). Otherwise one law for every
+    T (``_knudsen``): Knight's kinetic layer in series with a Stefan-flow film of thickness ``film`` (m), or L/Sh for
+    ``sherwood`` = (Sh, L), with D = D0 (T_gas/1000 K)^1.75 (1 atm/p) [assumed]. Well below boiling it is the film law
+    g p_i phi(x), phi = -ln(1 - x)/x, x = p_s/p; above, p_e -> p and the flux is Knight's fraction F(M) of Langmuir with
+    p_e/p_s = p/p_s; smooth and increasing in T, choked (M = 1, F = 0.816) only near p_s = 4.85 p. The molar flux splits
+    as theta n_i/n_L + (1 - theta) p_i/p_s with theta = M [assumed]: partial pressures in the film limit, Langmuir at M = 1.
+    Calibrated: vapour-pressure fits and the Al activity coefficient. Assumed: the film thickness (or Sherwood number), the
+    main unknown with D0. A measurement that fixes it: alloy composition before and after melting at known power and time.
+    The latent heat is the Clausius-Clapeyron value ln(10) R |B| / M of the same fit. ``species``: table in VAPOUR layout.
     """
     import jax.numpy as jnp
 
     table = VAPOUR if species is None else species
-    pv = {name: act * 101325.0 * 10.0 ** (A + B / T) for name, (A, B, mm, act) in table.items()}
-    kin = {name: jnp.sqrt(2 * np.pi * R_GAS * T / table[name][2]) for name in table}  # p_i / Hertz-Knudsen flux
-    if film is None:
-        res = {name: 0.0 for name in table}
+    if film is None and sherwood is None:
+        flux = {n: act * 101325.0 * 10.0 ** (A + B / T) * jnp.sqrt(mm / (2 * np.pi * R_GAS * T)) for n, (A, B, mm, act) in table.items()}
     else:
-        g = D0 * (T_gas / 1000.0) ** 1.75 * 101325.0 / p / (R_GAS * T_gas * film)
-        if stefan:
-            x = sum(pv.values()) / p
-            below = x < BOIL_X
-            xs = jnp.where(below, x, 0.5)  # keeps the unused branch finite
-            phi = jnp.where(xs < 1e-4, 1.0 + xs / 2 + xs**2 / 3, -jnp.log1p(-xs) / jnp.where(xs < 1e-4, 1.0, xs))
-            res = {name: jnp.where(below, 1.0 / (g * table[name][2] * phi), 0.0) for name in table}
-        else:
-            res = {name: 1.0 / (g * table[name][2]) for name in table}
-    flux = {name: pv[name] / (kin[name] + res[name]) for name in table}
+        table, pv, ps, nL, N, M, _ = _knudsen(T, film, p, T_gas, D0, species, sherwood)
+        theta = M
+        flux = {n: N * mm * (theta * pv[n] / jnp.sqrt(2 * np.pi * R_GAS * T * mm) / nL + (1 - theta) * pv[n] / ps) for n, (A, B, mm, act) in table.items()}
     heat = sum(flux[name] * np.log(10.0) * R_GAS * abs(table[name][1]) / table[name][2] for name in table)
     return flux, heat
+
+
+def recoil(T, film=None, p=101325.0, T_gas=3000.0, D0=1.0e-4, species=None, sherwood=None):
+    """Vapour recoil on the surface net of the ambient, Pa, from the same Knight solution as ``evaporation``.
+
+    Convention: in the film the vapour partial pressure p_e and the argon make up the ambient p, so the net load is the
+    vapour momentum flux rho_e u_e^2 = gamma p_e M^2: O(M^2), negligible below boiling, -> gamma p M^2 above. With no film
+    (vacuum) it is the whole p_e (1 + gamma M^2) = 0.550 p_s (Anisimov 1968: 0.54-0.56 p_s)."""
+    *_, M, pe = _knudsen(T, film, p, T_gas, D0, species, sherwood)
+    return pe * (GAMMA_V * M**2 + (0.0 if (film or sherwood is not None) else 1.0))  # film concrete here
 
 
 def vapour_pressure(T, species=None):
