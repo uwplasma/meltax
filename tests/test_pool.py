@@ -1,4 +1,4 @@
-"""Verification of alloybot.pool against closed-form answers."""
+"""Verification of meltax.pool against closed-form answers."""
 import jax.numpy as jnp
 import numpy as np
 import pytest
@@ -6,8 +6,8 @@ from scipy.interpolate import RegularGridInterpolator
 from scipy.optimize import brentq
 from scipy.special import erf
 
-from alloybot import metal as M
-from alloybot import pool as P
+from meltax import metal as M
+from meltax import pool as P
 
 ZERO = lambda n: (lambda t: jnp.zeros(n))
 
@@ -183,6 +183,7 @@ def test_coarse_uniform_grid_keeps_the_top_cells_positive():
     assert float(pool.surface(*pool.thermo(s["h"])[:1], pool.conductivity(*pool.thermo(s["h"])), s["t"])[0].max()) <= M.T_BOIL + 1e-6
 
 
+@pytest.mark.slow  # about 100 s on a CPU
 def test_four_gaussian_arcs_stay_finite_and_bounded_past_ten_seconds():
     # regression: with the face-temperature bracket at a fixed 250 K this case went non-finite near t = 11 s
     H = 0.012
@@ -215,11 +216,25 @@ def test_ideal_lens_and_butler_reduce_to_the_pure_elements():
             assert float(M.butler(2500.0, x, "Ti", B)) == pytest.approx(M.ELEMENTS[e][4] + M.ELEMENTS[e][5] * (2500.0 - M.ELEMENTS[e][0]), abs=1e-6)
 
 
+def couple(n=32, axis=2, D=1e-6, t_end=1.0):
+    """Diffusion couple without flow, Ti-Ta liquid held at 3400 K (above both liquidi): c = 1 for x > 0, 0 below, in
+    -L < x < L with no-flux walls; exact: the period-4L even extension, c = sum_m [erf((x - 4mL)/w) - erf((x - 4mL - 2L)/w)]/2,
+    w = 2 sqrt(D t). axis 2 (vertical) runs through the implicit solve, axis 0 through the explicit flux. Largest error."""
+    R = H = 8e-3
+    pool = P.Pool(R, H, P.electrodes(H, n=1), lambda t: jnp.zeros(1), n=int(n), margin=0.5, flow=False, frozen=True, film=None, D=D, alloy=("Ti", "Ta"))
+    x, L = (pool.g["Z"] - H / 2, H / 2) if axis == 2 else (pool.g["X"], 0.5 * R)
+    s = pool.init(3400.0)
+    s["c"] = jnp.asarray((x > 0) * 1.0)
+    s["h"] = pool.enthalpy(3400.0 + 0 * s["c"], s["c"])
+    s = pool.run(s, float(t_end))
+    w = 2 * np.sqrt(D * t_end)
+    exact = sum(0.5 * (erf((x - 4 * m * L) / w) - erf((x - 4 * m * L - 2 * L) / w)) for m in range(-3, 4))
+    return float(np.abs(np.asarray(s["c"]) - exact).max())
+
+
 @pytest.mark.parametrize("axis", [2, 0])
 def test_diffusion_couple_follows_erfc(axis):
-    import run_pool
-
-    assert run_pool.couple(16, axis) < 0.02
+    assert couple(16, axis) < 0.02
 
 
 def test_march_skips_rounding_remainders_and_honours_the_step_scale():

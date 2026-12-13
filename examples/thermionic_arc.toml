@@ -1,0 +1,26 @@
+# 200 A argon arc, 5 mm gap, with a thermionic tungsten cathode: Lowke, Morrow and Haidar, J. Phys. D 30, 2033 (1997),
+# Secs. 2.5, 3 and 4.1. Flat tip of 0.2 mm radius, 30 mm of rod ending at 300 K, all boundaries at 300 K, the radiation
+# of Evans and Tankin, and no electron enthalpy term (their Eq. 2 has none).
+model = "arc"
+
+[arc]
+currents = [200.0]
+tips = [[0.0, 0.0, 5e-3]]
+axes = [[0.0, 0.0, 1.0]]
+cathode = "thermionic"
+tip_radius = 2e-4
+t_rod = 300.0
+t_ambient = 300.0
+t_anode = 300.0
+electron_enthalpy = 0.0
+gas = "argon_lte_1atm_evans_tankin"
+
+[grid]
+fine = 2e-4
+half = 0.015
+core = 3e-3
+top = 0.03
+coarse = 3.5e-4
+
+[run]
+steps = 3000

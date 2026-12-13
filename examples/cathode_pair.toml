@@ -1,0 +1,17 @@
+# Two vertical cathodes 6 mm apart, 100 A each, 5 mm above the anode: the arcs attract and bend toward each other.
+model = "arc"
+
+[arc]
+currents = [100.0, 100.0]
+tips = [[-3e-3, 0.0, 5e-3], [3e-3, 0.0, 5e-3]]
+axes = [[0.0, 0.0, 1.0], [0.0, 0.0, 1.0]]
+
+[grid]
+fine = 2e-4
+half = 0.016
+core = 6e-3
+top = 4e-3
+coarse = 3.5e-4
+
+[run]
+steps = 3000

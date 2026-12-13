@@ -1,0 +1,12 @@
+# Examples
+
+Run any case with `meltax run CASE.toml [table.key=value ...]`; results go to `results/<case>/`.
+
+| file | case |
+|---|---|
+| `free_arc.toml` | free-burning argon arc, 200 A (100 and 300 A by override), 10 mm: Hsu, Etemadi and Pfender (1983) |
+| `thermionic_arc.toml` | 200 A, 5 mm arc with a thermionic tungsten cathode: Lowke, Morrow and Haidar (1997) |
+| `cathode_pair.toml` | two vertical cathodes 6 mm apart, 100 A each |
+| `spot_weld.toml`, `spot_weld.py` | stationary spot weld on 304 stainless steel, 100 A: Zacharia and David (1991); the script prints the pool size |
+| `tin_melting.toml` | tin melting in a side-heated square cavity: Hannoun, Alexiades and Mai (2003) |
+| `alloybot/` | the four-electrode arc-melting furnace, see its [README](alloybot/README.md) |

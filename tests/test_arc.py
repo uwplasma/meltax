@@ -1,14 +1,14 @@
 """Operator checks of the arc model against closed forms, and a coarse end-to-end balance."""
 import jax
-
-jax.config.update("jax_enable_x64", True)
 import jax.numpy as jnp
 import numpy as np
 import pytest
 from solvax import flux_form_operator
 
-from alloybot.arc import MU0, P_ENDS, PHI_ENDS, Arc, _gradient_flux, _volume, diagnostics, fields, graded, magnetic_field, setup, solve, uniform, widths
-from alloybot.properties import load
+from meltax.arc import MU0, P_ENDS, PHI_ENDS, Arc, _gradient_flux, _volume, diagnostics, fields, graded, magnetic_field, setup, solve, uniform, widths
+from meltax.properties import load
+
+jax.config.update("jax_enable_x64", True)
 
 
 def test_properties_ideal_gas_limit_and_monotone_enthalpy():
@@ -79,7 +79,7 @@ def test_field_of_a_uniform_current_column_matches_ampere():
 
 
 def test_cone_apex_has_no_open_axis_pinhole_and_unsteady_step_conserves_mass():
-    from alloybot.arc import initial, step
+    from meltax.arc import initial, step
     xy = graded(-0.012, 0.012, 2.5e-4, -3e-3, 3e-3, 1e-3)
     cfg = Arc(edges=(xy, xy, graded(0.0, 0.013, 2.5e-4, 8e-3, 11e-3, 1e-3)), local_time=False)
     geo, w = setup(cfg), widths(cfg)
@@ -103,7 +103,7 @@ def test_projection_balances_a_bennett_pinch_in_a_hot_column():
     # A static column with J_z = j0 exp(-r^2 / a^2), hot inside (density ratio ~40): the pressure the projection builds
     # from rest must be the Bennett pinch p(0) - p_inf = ln(2) mu0 j0^2 a^2 / 4 (closed form of int J_z B_theta dr) and
     # the cell velocities must stay a small fraction of the unbalanced acceleration dt f / rho.
-    from alloybot.arc import State, step
+    from meltax.arc import State, step
     xy = graded(-0.012, 0.012, 1.0e-4, -3e-3, 3e-3, 5e-4)
     cfg = Arc(edges=(xy, xy, uniform((1, 1, 48), (1, 1, 0.024))[2]), tips=((0.0, 0.0, 1.0),), currents=(0.0,), t_anode=1000.0, gravity=0.0)
     geo, n = setup(cfg), cfg.shape
@@ -191,7 +191,7 @@ def test_tip_plane_current_follows_hsu_and_nothing_flows_above_the_plane():
 
 
 def test_thermionic_surface_splits_the_current_and_balances_its_energy():
-    from alloybot.arc import KB, QE, cathode_surface
+    from meltax.arc import KB, QE, cathode_surface
     cfg = Arc(edges=uniform((24, 24, 18), (0.024, 0.024, 0.018)), cathode="thermionic")
     geo, w = setup(cfg), widths(cfg)
     solid = np.asarray(geo["gasmask"]) == 0
@@ -230,7 +230,7 @@ def test_cone_options_put_the_current_on_the_cone_faces_only(cathode):
 
 
 def test_electron_enthalpy_term_scales_with_its_multiplier_and_the_anode_profile_is_imposed():
-    from alloybot.arc import energy_terms
+    from meltax.arc import energy_terms
     xy = graded(-0.012, 0.012, 5e-4, -2e-3, 2e-3, 2e-3)
     edges = (xy, xy, graded(0.0, 0.013, 5e-4, 8e-3, 11e-3, 1.5e-3))
     terms = {}
@@ -260,7 +260,7 @@ def test_enthalpy_is_the_integral_of_the_specific_heat_including_ionisation(name
 
 
 def test_split_thrust_and_merged_ring_validity():
-    from alloybot.theory import MU0, jet_thrust, merged_ring_thrust, split_thrust_ratio
+    from meltax.theory import MU0, jet_thrust, merged_ring_thrust, split_thrust_ratio
     a_c = lambda i: np.sqrt(i / (np.pi * 1.2e8))  # equivalent radius of the tip-plane current
     a = lambda i: 3.7e-3 * np.sqrt(i / 460.0)  # radiation-limited column, a proportional to sqrt(I)
     # four separate channels from jet_thrust itself, against the closed ratio and the manuscript's 0.20 at 35 deg
@@ -279,10 +279,10 @@ def test_coarse_furnace_march_keeps_the_minimum_principle_and_a_quiet_far_field(
     # Four tilted 115 A arcs at 0.8 mm. With the temperature on local pseudo-time and the flow on the global step, the
     # gas fell below every boundary temperature by update 375 and the cold far field accelerated until the run blew up
     # (Mach 1 at update 1340 at 0.4 mm); the time-accurate march keeps T >= 1000 K and Mach < 0.2 (Mach 0.18 at 0.4 mm).
-    import sys
-    sys.path.insert(0, "scripts")
-    from run_arc import CASES
-    cfg = CASES["alloybot_4x115"](fine=8e-4, coarse=1.6e-3)
+    from pathlib import Path
+
+    from meltax import config
+    cfg = config.load(Path(__file__).parents[1] / "examples" / "alloybot" / "arc_4x115.toml", ["grid.fine=8e-4", "grid.coarse=1.6e-3"]).system
     assert not cfg.local_time
     _, _, history, stats = solve(cfg, steps=450, chunk=25, min_time=1.0, log=None)
     assert min(h["t_min"] for h in history) >= min(cfg.t_ambient, cfg.t_anode) - 1e-6
@@ -292,7 +292,7 @@ def test_coarse_furnace_march_keeps_the_minimum_principle_and_a_quiet_far_field(
 def test_opening_faces_take_total_pressure_on_inflow_and_ambient_enthalpy_on_backflow():
     # The open-face condition: static pressure 0 where gas leaves, static -rho u_n^2 / 2 (total pressure 0) where it enters;
     # backflow carries the ambient enthalpy in; the projected step still closes the continuity budget.
-    from alloybot.arc import _advection, _opening, initial, step
+    from meltax.arc import _advection, _opening, initial, step
     n = (6, 5, 4)
     shape = lambda ax: tuple(k + (a == ax) for a, k in enumerate(n))
     # x: in at x-lo (1.5), out at x-hi (1.0); y: in at y-lo (2.0); top: in (2.0). The (x-hi, y-lo) edge cells have outflow
@@ -322,13 +322,11 @@ def test_opening_faces_take_total_pressure_on_inflow_and_ambient_enthalpy_on_bac
     s_static, _ = step(Arc(edges=cfg.edges, local_time=False, opening=False), geo, s0, em)
     assert float(mon["mass"]) < 1e-5 * float(mon["drho_dt"])
     drop = float(jnp.mean((s1.p - s_static.p)[:, :, -1][np.asarray(geo["gasmask"][:, :, -1]) > 0]))
-    assert drop < 0.0 and abs(drop) < 0.5 * float(gas_rho := geo["gas"](jnp.asarray(cfg.t_ambient))["rho"]) * 400.0
+    assert drop < 0.0 and abs(drop) < 0.5 * float(geo["gas"](jnp.asarray(cfg.t_ambient))["rho"]) * 400.0
 
 
 def test_restart_file_continues_a_run_exactly(tmp_path):
-    import sys
-    sys.path.insert(0, "scripts")
-    from run_arc import load_restart, save_restart
+    from meltax.arc import load_restart, save_restart
     xy = graded(-0.012, 0.012, 1e-3, -3e-3, 3e-3, 2e-3)
     cfg = Arc(edges=(xy, xy, graded(0.0, 0.013, 1e-3, 8e-3, 11e-3, 2e-3)), em_every=2)  # pseudo-time: the coarse cold start is too violent time-accurately
     rule = dict(chunk=2, min_time=1.0, log=None, tol=0.0)

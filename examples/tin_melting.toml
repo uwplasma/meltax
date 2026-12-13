@@ -1,0 +1,40 @@
+# Tin melting in a 0.1 m square cavity heated from the left wall (508 K, right wall at the melting point), Ra 2.5e5:
+# Hannoun, Alexiades and Mai, Numer. Heat Transfer B 44, 253 (2003), Table 1. Quasi-two-dimensional (two cells in y,
+# free-slip walls), buoyancy only, no arc. Their reference liquid fraction at 2500 s is about 0.6 (conduction alone: 0.45).
+model = "pool"
+
+[button]
+radius = 0.1
+height = 0.1
+
+[electrodes]
+currents = [0.0]
+
+[pool]
+n = 50
+margin = 0.5
+ny = 2
+slip_y = true
+walls = [508.0, 504.95]
+forces = ["buoyancy"]
+film = "none"
+rho = 7500.0
+cp_sol = 200.0
+cp_liq = 200.0
+k_300 = 60.0
+k_sol = 60.0
+k_liq = 60.0
+mu = 6e-3
+beta = 2.67e-4
+latent = 6.0e4
+T_sol = 504.95
+T_liq = 505.05
+gravity = 10.0
+emissivity = 0.0
+h_contact = 1e-12
+darcy = 1e9
+
+[run]
+t_end = 2500.0
+T0 = 504.949999
+chunk = 2000

@@ -1,0 +1,46 @@
+# Stationary gas tungsten arc spot weld on 304 stainless steel, 100 A, 13.2 V: Zacharia and David (1991), OSTI 6292869,
+# Table 3 case 4 (measured diameter 5.8 mm, depth 2.4 mm; arc efficiency 0.8 from their Table 2). The paper gives neither
+# the weld time nor the arc radius: 5 s and 1.22 mm (r_b / sqrt(6), r_b = 3 mm) are from the companion report OSTI
+# 6302008 (1989), which also uses about 8-9 times the molecular viscosity and conductivity (mu = 0.05, k_liq = 155).
+# Properties: Kim, ANL-75-55 (1975), Tables 2, 7, 10, 11 and Eq. 13 (vapour pressure), 304L; viscosity is iron's and the
+# liquid conductivity Kim's estimate; sigma_e, emissivity and the bottom conductance are assumed. The 0.022 wt.% sulphur
+# of the heat sets d(gamma)/dT (Sahoo, DebRoy and McNallan 1988). spot_weld.py prints the pool size.
+model = "pool"
+
+[button]
+radius = 12e-3
+height = 10e-3
+
+[electrodes]
+currents = [100.0]
+gap = 3e-3
+
+[pool]
+n = 48
+top = 4.0
+film = 0.0
+arc_voltage = 13.2
+sigma_q = 1.22e-3
+sigma_j = 1.22e-3
+dgamma_dT = -0.35e-4
+sulphur = 0.022
+T_sol = 1670.0
+T_liq = 1730.0
+rho = 6926.0
+beta = 1.0e-4
+mu = 6.0e-3
+k_300 = 13.0
+k_sol = 35.6
+k_liq = 17.8
+cp_sol = 699.0
+cp_liq = 795.0
+latent = 2.678e5
+sigma_e = 7.7e5
+emissivity = 0.3
+h_contact = 10.0
+arc_efficiency = 0.8
+vapour = { steel = [6.1210, -18836.0, 55.85e-3, 1.0] }
+
+[run]
+t_end = 5.0
+chunk = 100
