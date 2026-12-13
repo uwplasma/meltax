@@ -1,0 +1,79 @@
+import jax
+import jax.numpy as jnp
+import numpy as np
+import pytest
+from scipy.special import i0, i1, k0, k1
+
+from meltax import surface as S
+
+RHO, SIG, G = 4100.0, 1.5, 9.81  # Ti-like liquid; capillary length 6.1 mm
+
+
+def disk(n, R=5e-3):
+    dx = 2 * R / n
+    x = -R + (np.arange(n) + 0.5) * dx
+    X, Y = np.meshgrid(x, x, indexing="ij")
+    return np.hypot(X, Y), dx
+
+
+def bessel_top_hat(r, P, a, R):
+    """rho g eta - sigma lap eta = p0 - P [r < a], eta(R) = 0, zero volume: I0/K0 inside and out, matched at r = a."""
+    l, c = np.sqrt(SIG / (RHO * G)), RHO * G
+    # unknowns A (inner I0), B, C (outer I0, K0), p0
+    M = np.array([[i0(a / l), -i0(a / l), -k0(a / l), 1 / c - 1 / c],
+                  [i1(a / l), -i1(a / l), k1(a / l), 0.0],
+                  [0.0, i0(R / l), k0(R / l), 1 / c],
+                  [l * a * i1(a / l), l * (R * i1(R / l) - a * i1(a / l)), -l * (R * k1(R / l) - a * k1(a / l)), R**2 / (2 * c)]])
+    rhs = np.array([P / c, 0.0, 0.0, P * a**2 / (2 * c)])
+    A, B, C, p0 = np.linalg.solve(M, rhs)
+    return np.where(r < a, (p0 - P) / c + A * i0(r / l), p0 / c + B * i0(r / l) + C * k0(r / l))
+
+
+def test_small_load_matches_the_bessel_solution_on_a_pinned_disk():
+    r, dx = disk(96)
+    p = 1e-3 * (r < 2e-3)  # tiny load: linear regime
+    eta, info = S.static_shape(jnp.asarray(p), r < 5e-3, dx, RHO, SIG, G)
+    exact = bessel_top_hat(r, 1e-3, 2e-3, 5e-3) * (r < 5e-3)
+    err = np.max(np.abs(eta - exact)) / np.max(np.abs(exact))
+    print("bessel rel err", err)
+    assert err < 0.03
+
+
+def test_volume_is_conserved_and_order_two_on_a_square():
+    errs = []
+    sols = []
+    for n in (16, 32, 64):
+        L = 6e-3
+        dx = L / n
+        x = (np.arange(n) + 0.5) * dx
+        X, Y = np.meshgrid(x, x, indexing="ij")
+        p = 600.0 * np.exp(-((X - L / 2) ** 2 + (Y - L / 2) ** 2) / (2 * 1e-3**2))
+        eta, info = S.static_shape(jnp.asarray(p), np.ones((n, n), bool), dx, RHO, SIG, G, volume=1e-10)
+        assert abs(float(jnp.sum(eta)) * dx * dx - 1e-10) < 1e-9 * 1e-10
+        sols.append(np.asarray(eta))
+    # cell centres of the coarse grid are averages of 2x2 fine cells: compare block means
+    coarse = lambda a: a.reshape(a.shape[0] // 2, 2, a.shape[1] // 2, 2).mean((1, 3))
+    e1 = np.max(np.abs(sols[0] - coarse(sols[1])))
+    e2 = np.max(np.abs(sols[1] - coarse(sols[2])))
+    print("orders", np.log2(e1 / e2))
+    assert np.log2(e1 / e2) > 1.8
+
+
+def test_gradients_match_finite_differences():
+    r, dx = disk(32)
+    mask = r < 5e-3
+
+    def depth(amp, sig):
+        p = amp * jnp.exp(-(jnp.asarray(r) ** 2) / (2 * 1.2e-3**2))
+        return -jnp.min(S.static_shape(p, mask, dx, RHO, sig, G)[0])
+
+    g = jax.grad(depth, argnums=(0, 1))(800.0, SIG)
+    for i, (x, h) in enumerate(((800.0, 1.0), (SIG, 1e-3))):
+        args = [800.0, SIG]
+        fd = []
+        for s in (1, -1):
+            args[i] = x + s * h
+            fd.append(float(depth(*args)))
+        fd = (fd[0] - fd[1]) / (2 * h)
+        print("grad", float(g[i]), fd)
+        assert abs(float(g[i]) - fd) < 1e-5 * abs(fd)
