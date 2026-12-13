@@ -70,6 +70,13 @@ resistance (the paper puts it below 6 % of the total) can only lower the model f
 five times the Al partial pressure: γ_Al near 0.2, outside the quoted 0.028-0.063, or a surface about 150 K hotter.
 The film law also gives a far steeper pressure dependence than the measured factor of two over 5-1000 Pa.
 
+The activity coefficient is the likeliest cause. The evaporation constant that Siwiec tabulates at 1973 K
+(1.90 × 10⁻⁵ m/s) corresponds to γ_Al of about 0.17 with the same vapour pressure, while values near 0.03 to 0.06
+come from electron-beam melting studies (Isawa et al., ISIJ Int. 32, 607, 1992, and the sources they quote), whose
+evaporation constants the present law reproduces to within 8 %. The published values of γ_Al therefore differ by a
+factor of four, and the predicted aluminium loss carries that uncertainty until it is calibrated against composition
+measured on the melt in question.
+
 ## Not yet validated
 
 - The four-electrode furnace: no measured temperatures or pool shapes are published for it. Its geometry is
