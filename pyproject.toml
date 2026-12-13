@@ -49,6 +49,7 @@ pythonpath = ["src", "examples"]
 [tool.coverage.run]
 source = ["meltax"]
 branch = true
+omit = ["*/meltax/__main__.py"]
 
 [tool.coverage.report]
 show_missing = true

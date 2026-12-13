@@ -273,3 +273,12 @@ def test_side_heated_slab_reaches_the_linear_conduction_profile():
     s = pool.run(pool.init(400.0), 1.0)  # 10 diffusion times L^2 / alpha
     x, Tx = pool.g["x"], np.asarray(pool.thermo(s["h"])[0]).mean((1, 2))
     assert np.abs(Tx - (400.0 + 100.0 * x / L)).max() < 0.05
+
+
+def test_a_run_that_goes_invalid_halves_the_step_then_says_where():
+    H = 0.012
+    pool = P.Pool(0.0095, H, P.electrodes(H), lambda t: jnp.full(4, 115.0), n=8, top=4.0)
+    pool.dt_scale = 1e4  # far beyond the stable step
+    with pytest.raises(FloatingPointError, match="pool state became invalid.*last good state"):
+        pool.run(pool.init(), 1.0, chunk=20)
+    assert pool.retries >= 3
