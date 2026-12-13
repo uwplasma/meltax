@@ -689,7 +689,7 @@ def confirm():
         pl = {k: np.asarray(v) for k, v in d["pool"].items() if k != "t_full"}
         at = lambda t: np.interp(t, red["t"], red["melt"])
         rows.append([d["tag"], "4 x %g A, %g s, %g cm3, h %.2g, n %d" % (d["current"], d["t_on"], d["volume_cm3"], d["h_contact"], d["n"]),
-                     "%.3g / %.3g" % (pl["melt"][-1], red["melt"][-1]), "%s / %s" % tuple("%.1f" % x if x else "-" for x in (d["pool"]["t_full"], full(red["t"], red["melt"]))),
+                     "%.3g / %.3g" % (pl["melt"][-1], red["melt"][-1]), "%s / %s" % tuple("%.1f" % x if x else "-" for x in (d["pool"]["t_full"], full(red["t"], red["skull"]))),
                      " ".join("%.2f/%.2f" % (np.interp(t, pl["t"], pl["melt"]), at(t)) for t in (2, 5, 10) if t <= d["t_on"]),
                      "%.0f / %.0f" % (pl["P_hearth"][-1], red["P_hearth"][-1]), "%.0f / %.0f" % (pl["T_surf_max"][-1], red["T_spot"][-1]), "%.0f" % d["wall_s"]])
     write("confirm.md", "\n".join(["# 3-D checks of the recommended setting", "",

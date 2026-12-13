@@ -19,8 +19,10 @@ from alloybot import design as D  # noqa: E402
 SQ = 2.5e-3
 
 
-def full(t, f):
-    return float(t[np.argmax(f >= D.FULL)]) if (f >= D.FULL).any() else None
+def full(t, skull):
+    """First time the solid skull (m) is D.FULL thin or thinner, the melt-through test of the reduced model; None if never."""
+    t, thin = np.asarray(t), np.asarray(skull) <= D.FULL
+    return float(t[np.argmax(thin)]) if thin.any() else None
 
 
 def setup(I, t_on, vol, h):
@@ -47,7 +49,7 @@ if __name__ == "__main__":
     mh = np.array([(m["t"], m["melt_fraction"], m["T_surf_max"], m["T_surf_mean"], m["P_hearth"], m["skull_mean"]) for m in log])
     res = dict(tag=tag, current=I, t_on=t_on, volume_cm3=vol * 1e6, h_contact=h, n=n, R=R, H=H, landed=landed, wall_s=time.time() - t0, retries=getattr(pool, "retries", 0),
                pool=dict(t=mh[:, 0].tolist(), melt=mh[:, 1].tolist(), T_surf_max=mh[:, 2].tolist(), T_surf_mean=mh[:, 3].tolist(), P_hearth=mh[:, 4].tolist(),
-                         skull_mm=(1e3 * mh[:, 5]).tolist(), t_full=full(mh[:, 0], mh[:, 1])),
-               reduced=dict(t_full=full(red["t"], red["melt"]), melt=float(red["melt"][-1])))
+                         skull_mm=(1e3 * mh[:, 5]).tolist(), t_full=full(mh[:, 0], mh[:, 5])),
+               reduced=dict(t_full=full(red["t"], red["skull"]), melt=float(red["melt"][-1])))
     (D.RES / "design" / f"confirm_{tag}.json").write_text(json.dumps(res, indent=1))
     print(tag, "3-D melt %.3f t_full %s | reduced melt %.3f t_full %s | wall %.0f s" % (mh[-1, 1], res["pool"]["t_full"], red["melt"][-1], res["reduced"]["t_full"], res["wall_s"]))
