@@ -102,13 +102,13 @@ def load(path, overrides=()):
     """Read and check the case file at `path` and build its model."""
     case, base = read(path, overrides), Path(path).parent
     model = case.get("model")
-    if model not in ("arc", "pool"):
-        raise ConfigError(f"{path}: model must be \"arc\" or \"pool\", got {model!r}")
+    if model not in ("arc", "pool", "coupled"):
+        raise ConfigError(f"{path}: model must be \"arc\", \"pool\" or \"coupled\", got {model!r}")
     for k in PATHS:  # file names relative to the case file
         for table in case.values():
             if isinstance(table, dict) and isinstance(table.get(k), str) and table[k] not in ("", "none"):
                 table[k] = str(base / table[k])
-    return (arc if model == "arc" else pool)(case)
+    return dict(arc=arc, pool=pool, coupled=coupled)[model](case)
 
 
 def arc(case):
@@ -161,3 +161,16 @@ def pool(case):
 
     _check(run, _args(run_pool, ("pool", "out")), "[run]")
     return Case("pool", P.Pool(R, H, P.electrodes(H, **el), currents, **kw), dict(run))
+
+
+def coupled(case):
+    """Arc tables and pool tables in one file; ``[electrodes]`` currents default to the arc's; ``[run]`` holds the
+    arguments of :func:`meltax.coupled.run`."""
+    from .coupled import run
+
+    _check(case, {"model", "arc", "ring", "grid", "button", "electrodes", "pool", "run"}, "case")
+    a = arc({k: v for k, v in case.items() if k in ("arc", "ring", "grid")}).system
+    el = {"currents": list(a.currents), **case.get("electrodes", {})}
+    p = pool({**{k: v for k, v in case.items() if k in ("button", "pool")}, "electrodes": el}).system
+    _check(case.get("run", {}), _args(run, ("arc_cfg", "pool", "log")), "[run]")
+    return Case("coupled", (a, p), dict(case.get("run", {})))

@@ -118,5 +118,6 @@ def main(argv=None):
         sys.exit(f"meltax: {e}")
     tag = "".join("_" + re.sub(r"[^\w.=-]", "", o.rsplit(".", 1)[-1]) for o in a.overrides)
     out = Path(a.out or Path("results") / (Path(a.case).stem + tag))
-    (run_arc if case.model == "arc" else run_pool)(case.system, out, **case.run)
+    from .coupled import run_case
+    dict(arc=run_arc, pool=run_pool, coupled=run_case)[case.model](case.system, out, **case.run)
     print("results in", out)
