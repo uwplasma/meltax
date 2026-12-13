@@ -43,6 +43,27 @@ radius are not given in the paper and are taken from the authors' companion repo
 Heat Transfer B 44, 253, 2003): their liquid fraction at 2500 s is about 0.60 (conduction alone gives 0.45);
 meltax gives 0.588 on a 50 × 50 grid and 0.599 on 100 × 100.
 
+## Aluminium loss from liquid Ti-6Al-4V (fails)
+
+Siwiec (Arch. Metall. Mater. 57, 951, 2012) held 1 kg of Ti-6Al-4V (5.50 wt.% Al) in a 0.09 m graphite crucible of
+a vacuum induction furnace at 1973 K for 600 s at a set system pressure (gas not stated; no argon mentioned). A
+well-mixed 0-D melt of the same mass and free area, integrating `metal.evaporation` with the Al activity updated
+as Al is lost, gives:
+
+| p (Pa) | measured Al loss, % (Table 3) | measured k_Al, 10⁻⁵ m/s (Table 4) | meltax, film 0.1 mm | film 45 mm (crucible radius) |
+|---|---|---|---|---|
+| 1000 | 14.41, 14.18 | 1.07, 0.97 | 4.0 | 0.07 |
+| 100 | 20.54, 20.36 | 1.54, 1.50 | 5.4 | 0.7 |
+| 50 | 21.69, 23.63 | 1.54, 1.75 | 5.4 | 1.3 |
+| 10 | 23.27, 24.18 | 1.78, 1.82 | 5.4 | 4.2 |
+| 5 | 26.12, 25.81 | 1.88, 1.93 | 5.4 | 5.2 |
+
+(T_gas = 1973 K; meltax columns are Al loss in %.) The free-evaporation bound itself, 6.6 % (k_Al = 0.44 × 10⁻⁵ m/s,
+Hertz-Knudsen-Langmuir with γ_Al = 0.044), is below every measurement, so no film thickness fits, and a liquid-side
+resistance (the paper puts it below 6 % of the total) can only lower the model further. Matching would need about
+five times the Al partial pressure: γ_Al near 0.2, outside the quoted 0.028-0.063, or a surface about 150 K hotter.
+The film law also gives a far steeper pressure dependence than the measured factor of two over 5-1000 Pa.
+
 ## Not yet validated
 
 - The four-electrode furnace: no measured temperatures or pool shapes are published for it. Its geometry is
