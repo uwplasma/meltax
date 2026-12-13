@@ -11,11 +11,10 @@ from http.server import ThreadingHTTPServer
 import numpy as np
 import pytest
 
-from alloybot import metal as M
-from alloybot import pool as P
-from alloybot import theory as T
+from meltax import metal as M
+from meltax import theory as T
 from alloybot import web as W
-from alloybot.properties import load
+from meltax.properties import load
 
 
 @pytest.fixture(scope="module")
@@ -59,7 +58,7 @@ def test_instant_equals_theory_and_design():
     out = {o["key"]: o for o in W.instant(p)["outputs"]}
     gas, u = load(), {k: v[0] for k, v in W.UNKNOWN.items()}
     u.update(W.ranges()[2])  # the posterior nominal values the page and the CLI use
-    gc, gj = gas(np.asarray(u["T_col"])), gas(np.asarray(u["T_jet"]))
+    gc = gas(np.asarray(u["T_col"]))
     r_f = 6e-3 - 5e-3 * np.tan(np.deg2rad(35.0))
     ref = dict(E_col=1e-3 * float(T.column_field(gc["sigma"], gc["nec"])), a_col=1e3 * float(T.column_radius(50.0, gc["sigma"], gc["nec"])),
                p_pinch=T.pinch_pressure_exponential(50.0, u["j_max"]), u_L=T.lorentz_speed_ring(140.0, 4, u["sigma_j"], r_f, M.V["rho"]))
@@ -126,7 +125,7 @@ def node(cases):
     return json.loads(subprocess.run(["node", "-e", NODE, str(W.HERE / "web.js"), str(SITE / "meta.json")], input=json.dumps(cases), capture_output=True, text=True, check=True).stdout)
 
 
-@pytest.mark.skipif(shutil.which("node") is None or not (SITE / "meta.json").exists(), reason="needs node and a built site (scripts/build_site.py)")
+@pytest.mark.skipif(shutil.which("node") is None or not (SITE / "meta.json").exists(), reason="needs node and a built site (examples/alloybot/build_site.py)")
 def test_browser_design_equals_python():
     """web.js's port of design.predict against Python over random points of the whole design input space, and the energy
     balance of every JS run: storage equals the integrated net power to 1e-3 of the gross flow."""
@@ -153,7 +152,7 @@ def test_browser_design_equals_python():
         assert j["energy_rel"] < 1e-3
 
 
-@pytest.mark.skipif(shutil.which("node") is None or not (SITE / "meta.json").exists(), reason="needs node and a built site (scripts/build_site.py)")
+@pytest.mark.skipif(shutil.which("node") is None or not (SITE / "meta.json").exists(), reason="needs node and a built site (examples/alloybot/build_site.py)")
 def test_browser_instant_equals_python():
     """web.js instant (value and interval, posterior ranges as on the page) against web.instant on random page inputs."""
     rng, cases, ref = np.random.default_rng(7), [], []
@@ -201,7 +200,7 @@ def test_physical_limits():
 def test_privacy_check(tmp_path):
     import importlib.util
 
-    spec = importlib.util.spec_from_file_location("build_site", W.ROOT / "scripts" / "build_site.py")
+    spec = importlib.util.spec_from_file_location("build_site", W.HERE / "build_site.py")
     B = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(B)
     assert "office" not in B.public_markdown("# A\nkeep\nrun on the office machine\n## Running jobs\nhidden\n## B\nok").lower()

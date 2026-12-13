@@ -1,9 +1,9 @@
-"""3-D pool check of a design setting: python scripts/design_confirm.py TAG CURRENT_A T_ON_S VOLUME_CM3 H_CONTACT [N].
+"""3-D pool check of a design setting: python examples/alloybot/design_confirm.py TAG CURRENT_A T_ON_S VOLUME_CM3 H_CONTACT [N].
 
 Equal currents on the four electrodes, Gaussian spots of radius 2.5 mm (pool default) carrying the reduced model's anode
 heat per ampere scaled so the landed power equals that of the fitted arc-map spread; nominal geometry and emissivity
 of alloybot.metal. Runs the 3-D Pool to T_ON and the reduced model on the same inputs; writes results/design/confirm_TAG.json.
-``python scripts/design_study.py confirm`` tabulates every confirm_*.json against the reduced model of the current code.
+``python examples/alloybot/design_study.py confirm`` tabulates every confirm_*.json against the reduced model of the current code.
 """
 import json
 import sys
@@ -37,7 +37,7 @@ def setup(I, t_on, vol, h):
 
 
 if __name__ == "__main__":
-    from alloybot import pool as P
+    from meltax import pool as P
 
     tag, I, t_on, vol, h = sys.argv[1], float(sys.argv[2]), float(sys.argv[3]), float(sys.argv[4]) * 1e-6, float(sys.argv[5])
     n = int(sys.argv[6]) if len(sys.argv) > 6 else 24

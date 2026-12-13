@@ -1,12 +1,12 @@
-"""Checks of the reduced design model (alloybot/design.py). One compiled configuration (40 s, 16 cells) keeps this under a minute."""
+"""Checks of the reduced design model (examples/alloybot/design.py). One compiled configuration (40 s, 16 cells) keeps this under a minute."""
 import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
 
 from alloybot import design as D
-from alloybot import pool as P
-from alloybot import theory
+from meltax import pool as P
+from meltax import theory
 
 KW = dict(t_on=30.0, t_end=40.0, n=16)
 NOM = {k: jnp.asarray(v) for k, v in D.NOMINAL.items()}

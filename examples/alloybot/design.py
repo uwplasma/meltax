@@ -12,7 +12,7 @@ liquid, a solid skull and the contact conductance), made transient on a 1-D colu
 and implicit steps (``pool.heat_balance`` has Python branches and a bisection and cannot be traced). Radiation,
 evaporation and the two-state contact follow ``metal.radiation``, ``metal.evaporation`` and ``pool.Pool``. Liquid convection enters as a conductivity multiplier ``NU``
 fitted to one 3-D pool run (furnace_edge_base_n24) and checked against the others (results/design/validation.md).
-Regenerate everything with ``python scripts/design_study.py``.
+Regenerate everything with ``python examples/alloybot/design_study.py``.
 """
 import inspect
 import json
@@ -26,11 +26,11 @@ import numpy as np
 from jax.lax.linalg import tridiagonal_solve
 from jax.scipy.special import i0e, ndtr
 
-from . import metal as M
-from . import theory
+from meltax import metal as M
+from meltax import theory
 
 jax.config.update("jax_enable_x64", True)
-RES = Path(__file__).parent.parent / "results"
+RES = Path(__file__).resolve().parents[2] / "results"  # outputs of the studies, not tracked
 
 _g = dict(vars(theory), np=jnp)  # theory's one-line formulas with jax.numpy, so they trace and differentiate
 for _k, _f in list(_g.items()):
@@ -47,8 +47,8 @@ FULL = 1.0e-3  # m: the button counts as melted through once its solid skull is 
 # toward the thin steady value; a threshold on the melt fraction (formerly 0.965) moved with the grid, 1 mm is resolved by
 # the 16-cell column (cells 0.67-0.77 mm for 3.4-25 cm3). Mirrored in web.js (D.dsn.FULL).
 NEWTON = 6  # Newton sweeps per implicit step; the residual left, in kelvin, is the 'residual' column of the history
-NU_FILE = RES / "design" / "nu.json"  # liquid conductivity multiplier standing in for convection, fitted by scripts/design_study.py
-NU = json.loads(NU_FILE.read_text())["nu"] if NU_FILE.exists() else 4.0
+NU_FILE = RES / "design" / "nu.json"  # liquid conductivity multiplier standing in for convection, fitted by examples/alloybot/design_study.py
+NU = json.loads(NU_FILE.read_text())["nu"] if NU_FILE.exists() else 3.0  # 3.0: the fit of 2026-12
 DROP_VOLUMES = np.array([0.5, 1.0, 2.0, 3.4, 5.0, 7.0, 10.0, 14.0, 20.0, 25.0, 35.0, 50.0]) * 1e-6
 
 # ---------------------------------------------------------------- unknown inputs and their priors
@@ -71,10 +71,12 @@ PRIOR = {
     "chi": (0.3, 0.8, "lin", "share of the non-anode arc power that reaches the electrode cooling water [assumed]"),
 }
 NAMES = tuple(PRIOR)
-POSTERIOR_FILE = RES / "design" / "posterior.json"  # the one record of the posterior (scripts/design_study.py ensemble)
+POSTERIOR_FILE = RES / "design" / "posterior.json"  # the one record of the posterior (examples/alloybot/design_study.py ensemble)
 NOMINAL = dict(h=1e3, h_liquid=3e4, nu=NU, qa=1.0, width=1.0, eta=0.77, emissivity=V["emissivity_liquid"], tilt=35.0, gap=5e-3, r_tip=6e-3, pressure=101325.0, film=1e-3, spot=1.0, chi=0.55)
-if POSTERIOR_FILE.exists():  # nominal = posterior median of the inputs the published observations constrain
-    NOMINAL.update({k: v["p50"] for k, v in json.loads(POSTERIOR_FILE.read_text())["params"].items() if k in ("h", "h_liquid", "nu", "qa", "film", "width")})
+# nominal = posterior median of the inputs the published observations constrain (without a posterior file: that of 2026-12)
+NOMINAL.update({k: v["p50"] for k, v in json.loads(POSTERIOR_FILE.read_text())["params"].items() if k in ("h", "h_liquid", "nu", "qa", "film", "width")}
+               if POSTERIOR_FILE.exists() else dict(h=1523.6567889986181, qa=0.9617097656183833, width=1.3164790889960096,
+                                                    film=0.0010299048785133457, h_liquid=31411.47835784852, nu=13.332047494860683))
 
 
 def from_unit(u):
@@ -135,6 +137,8 @@ def arc_fit():
     """Anode heat per ampere of one electrode, q(I) = q115 (I/115 A)^b (gap/5 mm)^g, least squares in the logarithm over
     FIT_RUNS (multi-electrode runs enter through their totals); g from the earlier 4 x 115 A runs at gaps of 3, 5 and
     8 mm (results/arc/earlier). The arc model's voltage is not used: it is 20-27 % below Hsu et al.'s."""
+    if not (MAPS / "totals.json").exists():  # the fit of 2026-12 to the opening-condition runs (rows and checks not kept)
+        return dict(q115=11.408478262646717, bq=-0.2345510157050575, gap_q=0.07794806262111414, rms_q=1.994078644586591e-09, rows=[], checks=[])
     from scipy.optimize import least_squares
 
     rows = _arc_rows()
@@ -163,6 +167,8 @@ def spread_fit(stem=None):
     """Anode heat of one spot as a two-Gaussian mixture (weight w on radius s1, the rest on s2), fitted to the fraction of
     the arc-model anode heat inside radius R (2-17 mm, feet at 2.5 mm) and to the peak flux of the map. Returns w, s1,
     s2, the rms misfit of the fraction and the peak flux of the map and of the fit."""
+    if not (MAPS / f"{stem or FIT_RUNS[0]}.npz").exists():  # the fit of 2026-12 to the 4 x 115 A map
+        return dict(w=0.1810767515486531, s1=0.0009000000000000001, s2=0.006722213526324518, rms=0.11155352302400136, peak_map=55773592.0, peak_fit=50463286.08049252)
     from scipy.optimize import least_squares
 
     d = np.load(MAPS / f"{stem or FIT_RUNS[0]}.npz")
@@ -187,7 +193,7 @@ def drop_table():
         t = json.loads(f.read_text())
         if np.allclose(t["volume"], DROP_VOLUMES):
             return np.array(t["volume"]), np.array(t["height"])
-    from . import pool as P
+    from meltax import pool as P
 
     H = np.array([P.sessile_drop(float(v))["height"] for v in DROP_VOLUMES])
     f.parent.mkdir(parents=True, exist_ok=True)
@@ -275,7 +281,7 @@ def column(R, H, power, q_peak, n_spots, a_spot, t_on, p, t_end=150.0, n=32, T0=
     evaporation of metal.evaporation takes the rest); radiation by metal.radiation with the liquid emittance p["emissivity"]; the side radiates per
     cell; the base sees h, rising to p["h_liquid"] (default h) where the bottom is molten, plus the seat resistance. Returns one row per step (KEYS)."""
     nu = NU if nu is None else nu
-    dz, A, rho, Tw, sb = H / n, jnp.pi * R**2, V["rho"], V["T_water"], M.SB
+    dz, A, rho, Tw = H / n, jnp.pi * R**2, V["rho"], V["T_water"]
     alpha, nu_k = V["k_liq"] / (rho * V["cp_liq"]), V["mu"] / rho
     qpk = jnp.max(q_peak) + 1.0
     uM = TH.marangoni_speed(V["dgamma_dT"], qpk, V["mu"], V["k_liq"], nu_k, alpha)

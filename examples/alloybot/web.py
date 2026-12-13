@@ -8,7 +8,7 @@ Serves ``alloybot/web.html`` and a JSON API, by default on 127.0.0.1 only. Three
 3. precomputed: the ``.npz`` files under ``results/arc`` and ``results/pool``, downsampled.
 
 The API takes only the numbers named in ``PARAMS`` (clamped to their hard limits), the alloy names of ``ALLOYS`` and the
-case names found under ``results/``; anything else is rejected with HTTP 400. See docs/web.md.
+case names found under ``results/``; anything else is rejected with HTTP 400. See web.md.
 """
 import hashlib
 import json
@@ -27,10 +27,11 @@ from urllib.parse import parse_qs, urlparse
 
 import numpy as np
 
-from . import metal as M
-from . import theory as T
+from meltax import metal as M
+from meltax import theory as T
 
-HERE, ROOT = Path(__file__).parent, Path(__file__).parent.parent
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]  # the repository: results/ and site/ are read from there
 RESULTS = ROOT / "results"
 CACHE = Path(os.environ.get("ALLOYBOT_WEB_CACHE", Path.home() / ".cache" / "alloybot-web"))
 TIP = "published (Selvaraj & Kube 2026)"
@@ -156,7 +157,7 @@ def si(p):
 
 @lru_cache(maxsize=1)
 def _gas():
-    from .properties import KEYS, LOG, load
+    from meltax.properties import KEYS, LOG, load
 
     g = load()
     tab = np.asarray(g.table)
@@ -304,14 +305,14 @@ def run_job(p, out, frames=20, dt_scale=1.0):
 
     The top cell is 4 times thinner than the others (as in the furnace runs): with equal cells the surface Newton
     balance of a coarse grid drives the top cells under the arcs to negative temperatures.
-    A tracer is put in the lower half of the liquid at half the melt time (as in run_pool.simulate)."""
+    A tracer is put in the lower half of the liquid at half the melt time (as in studies.simulate)."""
     import jax.numpy as jnp
 
-    from . import pool as P
+    from meltax import pool as P
 
     s, out, t0 = si(p), Path(out), time.time()
     H = P.sessile_drop(s["volume"])["height"]
-    R = math.sqrt(s["volume"] / (math.pi * H))  # cylinder of the drop's height and volume (run_pool.balance)
+    R = math.sqrt(s["volume"] / (math.pi * H))  # cylinder of the drop's height and volume (studies.balance)
     # pool.electrodes puts electrode j at 45 + 90 j degrees: top right, top left, bottom left, bottom right
     I = jnp.asarray([s["I2"], s["I1"], s["I4"], s["I3"]])
     per = s["period"]
@@ -365,7 +366,7 @@ class Jobs:
             shutil.rmtree(d, ignore_errors=True)
             d.mkdir(parents=True)
             (d / "params.json").write_text(json.dumps(p))
-            env = {**os.environ, "PYTHONPATH": str(ROOT) + os.pathsep + os.environ.get("PYTHONPATH", "")}
+            env = {**os.environ, "PYTHONPATH": str(HERE.parent) + os.pathsep + os.environ.get("PYTHONPATH", "")}
             with open(d / "log.txt", "w") as log:
                 self.proc = subprocess.Popen([sys.executable, "-m", "alloybot.web", "job", "--out", str(d)] + [f"{k}={p[k]!r}" for k in PARAMS] + [f"alloy={p['alloy']}"],
                                              cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
@@ -552,7 +553,7 @@ class Handler(BaseHTTPRequestHandler):
             if method == "GET" and m:
                 f = ROOT / "site" / "data" / m.group(1)
                 if not f.is_file():
-                    return self.send(404, dict(error="site data missing, so run python scripts/build_site.py"))
+                    return self.send(404, dict(error="site data missing, so run python examples/alloybot/build_site.py"))
                 return self.send(200, f.read_bytes(), "application/json" if f.suffix == ".json" else "application/octet-stream")
             if method == "GET" and url.path == "/api/meta":
                 return self.send(200, meta())

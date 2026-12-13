@@ -1,13 +1,13 @@
-# AlloyBot furnace model: the web page
+# The furnace web page
 
 A local page for experimentalists: set the furnace inputs, read predictions with intervals, run a coarse 3-D melt,
-and browse the high-resolution results in `results/`. Server `alloybot/web.py` (standard library only), page
-`alloybot/web.html` (Plotly from a CDN), tests `tests/test_web.py`.
+and browse the high-resolution results in `results/`. Server `web.py` (standard library only), page
+`web.html` (Plotly from a CDN), tests `tests/test_web.py`.
 
 ## Start
 
 ```bash
-pip install -r requirements.txt          # jax, solvax, scipy, numpy: the same environment as the models
+pip install -e .                          # from the repository root; then cd examples
 python -m alloybot.web                    # serves http://localhost:8765/ on 127.0.0.1 only
 python -m alloybot.web serve --port 9000  # another port
 ```
@@ -26,14 +26,14 @@ python -m alloybot.web job n=16 t_melt=20 --out run1                            
 
 | tier | what | source | time on a laptop |
 |---|---|---|---|
-| 1 instant | column field and radius, pinch pressure (exponential cathode profile), jet speed, gas thrust (split law), landed arc heat, peak heat flux, radiated and hearth power, Lorentz (merged spots) and Marangoni speeds, spot superheat, skull, melt fraction, bulk and peak temperature, time-to-melt and mixing-time lower bounds, Al loss | `alloybot/theory.py`, `pool.captured_fraction`, `pool.drop_balance`, `metal.evaporation`; in the browser `alloybot/web.js` | 7 ms in the browser; 0.1-0.3 s in Python |
+| 1 instant | column field and radius, pinch pressure (exponential cathode profile), jet speed, gas thrust (split law), landed arc heat, peak heat flux, radiated and hearth power, Lorentz (merged spots) and Marangoni speeds, spot superheat, skull, melt fraction, bulk and peak temperature, time-to-melt and mixing-time lower bounds, Al loss | `meltax.theory`, `pool.captured_fraction`, `pool.drop_balance`, `metal.evaporation`; in the browser `web.js` | 7 ms in the browser; 0.1-0.3 s in Python |
 | 2 minutes | coarse 3-D melt-pool run: melt front, surface temperature, flow, tracer; 20 frames | `pool.Pool` with Gaussian arc spots, one run at a time in a child process | 12 cells, 6 s: 1.5 min; 16 cells, 6 s: 2.5 min; 16 cells, 20 s: about 10 min (measured at load average 100-300) |
 | 3 precomputed | anode maps and temperature planes of the arc runs, final 3-D state of the pool runs | `results/arc/*.npz`, `results/pool/*.npz` | instant |
 
 Intervals: each unknown input (arc efficiency and voltage, heat and current radii, liquid properties, Al activity,
 column and jet temperatures, cathode current density, argon film thickness; listed with sources on the page) is moved
 to its low and high value one at a time; the changes are added in quadrature above and below the nominal value.
-This is a sensitivity range, not a probability interval. When `alloybot/design.py` lands, `web.reduced` is the
+This is a sensitivity range, not a probability interval. When `design.py` lands, `web.reduced` is the
 one place to swap.
 
 Every input shows whether its default is published, estimated from photographs, taken from the literature or
@@ -113,30 +113,14 @@ shadow. Light and dark palettes are separate sets (dark uses lifted panels, a li
 furnace view is dark in both. Controls are at least 36 px high, 44 px on touch screens. Transitions are 160-200 ms and
 off under reduced motion.
 
-## UX audit (December 2026, before the restructuring)
-
-Full-page screenshots of the deployed page at 1280 and 390 px, read as a first-time visitor:
-
-- Within ten seconds a newcomer could not tell what the page answers. The first screen held a two-line tagline, three
-  numbered step cards, four buttons, then a 3-D scene with four result cards laid over it; at 390 px no result was
-  visible on the first screen (the page was 30 900 px tall, 14 100 px at 1280).
-- Competing for attention: the overlaid cards against the scene, a long input panel (presets, dial, every geometry and
-  contact input, an "unknown inputs" drawer), four bright current labels stacked on the button, and a sticky bar of
-  section links.
-- Redundant: the headline cards repeated four of the 30 result cards; the cycle section repeated ten cards again;
-  every card carried a range bar, a sparkline, a source chip, a qualifier chip, a model-error line and a "why" drawer at
-  once; "How accurate is it?", "Model and accuracy" and "Assumptions and limitations" overlapped.
-- The four questions an operator asks (does it melt through, how long, how hot, how many melts) were spread over three
-  sections and named differently in each.
-
 ## The public static site
 
-`python scripts/build_site.py` writes `site/` (about 1 MB plus the 3-D library), which needs no server and works on
+`python build_site.py` writes `site/` (about 1 MB plus the 3-D library), which needs no server and works on
 GitHub Pages or any static host:
 
 | file | content |
 |---|---|
-| `index.html`, `web.js` | the page (copied from `alloybot/web.html`) and the browser port of tier 1 (`alloybot/web.js`) |
+| `index.html`, `web.js` | the page (copied from `web.html`) and the browser port of tier 1 (`web.js`) |
 | `data/meta.json` | inputs, unknown inputs, outputs with formulas, constants, the argon table and the sessile-drop table |
 | `data/reference.json` | Python results of `web.instant` on 24 inputs; the page checks itself against them (footer; full table with `#diag`) |
 | `data/status.json` | the assumptions and limitations list, build date and commit |
@@ -144,7 +128,7 @@ GitHub Pages or any static host:
 | `data/library.json`, `data/library/*.bin` | the 3-D library: gzip of uint16 temperature, uint8 liquid fraction and tracer, int8 velocity per frame |
 
 Commands: `build_site.py` (all tables, a few minutes), `build_site.py light` (page, status and privacy check only;
-what the Pages workflow runs, needs only numpy and scipy), `build_site.py library-run DIR` (the coarse 3-D runs of
+needs only numpy and scipy), `build_site.py library-run DIR` (the coarse 3-D runs of
 `LIBRARY`, one at a time, retrying runs that stop early at half the time step), `build_site.py library-pack DIR...`.
 Every build ends with a privacy check that fails on home-directory paths, host or user names and e-mail addresses.
 
@@ -154,35 +138,19 @@ The only tabulated part is the sessile-drop shape (61 volumes, 0.2-80 cm3, inter
 skull volume on 201 heights). Measured against Python on the reference cases and in `tests/test_web.py`: closed forms
 agree to 3e-7 (the argon table is stored to 12 decimals), the drop-balance outputs to 8e-4 (largest, melt fraction;
 temperatures 1e-5). A multilinear emulator over (current, split, volume, conductance, emissivity, time) would have
-been coarser and larger than this; it remains the plan for `alloybot/design.py` if that model is too slow to port.
+been coarser and larger than this; it remains the plan for `design.py` if that model is too slow to port.
 
-The 3-D library (`LIBRARY` in `scripts/build_site.py`): 3 current patterns (4 x 115 A, 50/20/30/40 A stepped every
+The 3-D library (`LIBRARY` in `build_site.py`): 3 current patterns (4 x 115 A, 50/20/30/40 A stepped every
 1 s, one electrode at 460 A) x 2 button volumes (3.4, 25 cm3) x 2 contact conductances (3e3, 1e4 W/m2K), 24 cells,
 20 s, 40 frames, Gaussian arc spots. About 45 min per run on one shared workstation core pair. The page shows the run
 nearest to the inputs (distance in log total current, current split, log volume, half log conductance and stepping)
 and says when it is far. The section is hidden while `library.json` lists no run (and the local server is not used).
 
 Every asset URL carries the build id (`web.js?v=<commit>`, `data/*.json?v=<commit>`), and `meta.json` repeats it: a
-browser holding a cached page from an older build reloads once with the new id. The Pages workflow runs the full build
-and then `python scripts/build_site.py smoke`, which opens the built site in headless Chromium and fails the deploy on
-any console error, any failing diagnostics check or a self-check difference above 1e-3.
+browser holding a cached page from an older build reloads once with the new id. `python build_site.py smoke` opens the built site in headless Chromium and fails on any console error, any failing
+diagnostics check or a self-check difference above 1e-3.
 
-### Publishing
-
-On this repository: Settings, Pages, Source "GitHub Actions"; the workflow `.github/workflows/pages.yml` then deploys
-`site/` on every push to main that touches the page, the build script, `site/` or the results notes (or by hand from
-the Actions tab). A private repository needs a plan that allows Pages from private repositories.
-
-As a separate public repository: `site/` is self-contained (relative paths, no calls to this repository):
-
-```bash
-python scripts/build_site.py light
-cd site && git init -b main && git add -A && git commit -m "AlloyBot furnace model site"
-git remote add origin <public repository URL> && git push -u origin main
-# then Settings, Pages, "Deploy from a branch", main, / (root)
-```
-
-One model evaluation drives every panel. `web.reduced` (Python) and `Twin.reduced` (`alloybot/web.js`) call the
+One model evaluation drives every panel. `web.reduced` (Python) and `Twin.reduced` (`web.js`) call the
 transient design model `design.predict` (arc heat, landed heat, the 1-D enthalpy column with melting, the two-state
 contact, phase-dependent emittance, boiling-pinned hot spots, evaporation) and add theory's closed forms for the arc and
 the melt flow. `web.js` contains a line-by-line port of `design.predict`: implicit Euler on the same time grid, Newton on
@@ -210,11 +178,11 @@ button for tier 2.
 
 ## Maintaining the site
 
-**Files.** `alloybot/web.html` (the page: markup, styles, the three.js scene, all panels), `alloybot/web.js` (the model in
-the browser: closed forms and the port of `design.predict`), `alloybot/web.py` (the same model in Python, the local
-server and the API), `scripts/build_site.py` (build, library, smoke test), `tests/test_web.py`, `site/` (build output).
+**Files.** `web.html` (the page: markup, styles, the three.js scene, all panels), `web.js` (the model in
+the browser: closed forms and the port of `design.predict`), `web.py` (the same model in Python, the local
+server and the API), `build_site.py` (build, library, smoke test), `tests/test_web.py`, `site/` (build output).
 
-**Build modes** (`python scripts/build_site.py ...`):
+**Build modes** (`python build_site.py ...`):
 
 | command | does | needs |
 |---|---|---|
@@ -235,9 +203,9 @@ wording changes), `results/design/arc_maps/*.npz` and `totals.json`, `results/ar
 `remelt_*_n32.json` (gallery, `results_extras`; the cases are `ARC_CASES`),
 `docs/media/alloybot_twin_{720p.mp4,poster.png}` (Overview film, copied to `site/media`, not committed there).
 
-**When `alloybot/design.py` changes.** The browser port must follow line by line: `column` (residual, losses, contact
+**When `design.py` changes.** The browser port must follow line by line: `column` (residual, losses, contact
 and spot lagging, time grid), `summarize` (every output key) and `predict` (arc fit, capture, Lorentz) in
-`alloybot/web.js`; new constants go into `design_constants()` in `build_site.py`; new unknowns into `UNKNOWN` in
+`web.js`; new constants go into `design_constants()` in `build_site.py`; new unknowns into `UNKNOWN` in
 `web.py` (they appear in the panel, the intervals and the posterior members automatically); new outputs into `OUTPUTS`
 and, if they reach the card logic, `reduced` in both languages. Then run the full build and
 `pytest tests/test_web.py`: `test_browser_design_equals_python` compares the port with Python at random points of the
@@ -251,9 +219,6 @@ many of the planned ones exist.
 **Arc fields.** The public page shows the time-mean anode maps of `ARC_CASES` (Arcs tab, section "3-D arc simulations", and one
 tour slide). Adding a case: put its map in `results/design/arc_maps/` and its summary in `results/arc/perlmutter/`, add
 it to `ARC_CASES`. The scene still draws schematic cones, not arc isosurfaces.
-
-**Deploy.** Push to main: `.github/workflows/pages.yml` runs the full build, the smoke test and the Pages upload; a
-failing smoke test stops the deploy. Asset URLs carry the build id, so visitors never mix an old page with new data.
 
 **Caching.** GitHub Pages serves `index.html` with a ten-minute cache, so a returning visitor can see the previous page
 for up to ten minutes after a deploy. Scripts and data are versioned with the build id, and a page that finds newer

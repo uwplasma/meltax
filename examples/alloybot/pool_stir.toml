@@ -1,0 +1,18 @@
+# The published stepped-stirring pattern (Selvaraj et al. 2026, Fig. 5i: 20, 50, 40, 30 A at 45, 135, 225, 315 degrees)
+# stepped clockwise once per quarter of a 1 s period, on the 3.4 cm3 button of pool_4x115.toml.
+model = "pool"
+
+[button]
+radius = 9.5e-3
+height = 12.0e-3
+
+[electrodes]
+currents = [20.0, 50.0, 40.0, 30.0]
+period = 1.0
+
+[pool]
+n = 32
+
+[run]
+t_end = 20.0
+t_mix = 10.0

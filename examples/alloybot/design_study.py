@@ -1,4 +1,4 @@
-"""Design study of the AlloyBot twin: python scripts/design_study.py [stage ...] (default: all stages, in order).
+"""Design study of the AlloyBot reduced model: python examples/alloybot/design_study.py [stage ...] (default: all stages, in order).
 
 Stages: calibrate (arc fits, Nu fit, validation against the 3-D pool runs), ensemble (prior and conditioned Monte Carlo),
 sobol, fisher (measurement ranking), optimise, predict. Writes results/design/*.md and *.json.
@@ -260,7 +260,7 @@ def ensemble():
                    nu_note=f"the effective Nusselt number absorbs model discrepancy. The 3-D runs fit 3 and the observations push it to a median near {q5('nu', sets['F1 + F3 (used below)'])['p50']:.0f}. No "
                            "separate discrepancy term is modelled",
                    units=dict(h="W/m2K, solid contact", h_liquid="W/m2K, liquid contact", film="m", pressure="Pa", gap="m", r_tip="m", tilt="deg"),
-                   source="scripts/design_study.py ensemble"), open(OUT / "posterior.json", "w"), indent=1)
+                   source="examples/alloybot/design_study.py ensemble"), open(OUT / "posterior.json", "w"), indent=1)
     rows = []
     for lab, w in [("prior", np.ones(len(u))), ("F1 (3.4 cm3 melts)", L["F1"]), ("F3 (Al 6.5 -> 6.4 wt.%, assumed 5 x 2 min, mass kept)", L["F3"])] + list(sets.items()) + [
             ("F1 + F3 + F2a (25 cm3 melts in one pass)", L["F1"] * L["F3"] * L["F2a"]), ("F1 + F3 + F2b (25 cm3 does not)", L["F1"] * L["F3"] * L["F2b"])]:
@@ -435,7 +435,7 @@ def fisher(m=48):
         greedy.append([len(chosen), best, "%.2f" % e] + ["%.0f %%" % (100 * r[k]) for k in JT])
     hdr = ["measurement", "unknowns it constrains (std reduction)", "EIG (nats)"] + [f"{k} std reduction" for k in JT] + ["cost"]
     write("measurements.md", "\n".join([
-        "# Which measurements pin down the twin", "",
+        "# Which measurements pin down the reduced model", "",
         f"Linearised Bayesian analysis about {m} members of the F1+F3-conditioned ensemble: prior N(0, I) in the copula variable z of the 11 unknowns, "
         "observation y = g(z) + noise, noise = measurement error combined with the reduced model's validation error for that output. EIG is "
         "0.5 log det(I + J^T R^-1 J), averaged; the target columns give the mean fractional reduction of the linearised standard deviation of each "
@@ -678,7 +678,7 @@ def opmap(nv=13, ni=14):
 
 
 def confirm():
-    """3-D checks (results/design/confirm_*.json from scripts/design_confirm.py) against the reduced model of the current code."""
+    """3-D checks (results/design/confirm_*.json from examples/alloybot/design_confirm.py) against the reduced model of the current code."""
     sys.path.insert(0, str(Path(__file__).parent))
     from design_confirm import full, setup
 
@@ -709,7 +709,7 @@ def flips_pool(level=0.02):
         runs.append([d["case"], "-".join(d["alloy"]) if isinstance(d["alloy"], list) else d["alloy"], str(d["n"]), "%g" % d["t_on"], "%g" % d["t_off"], " / ".join("%.3f" % x for x in sd),
                      str(k) if k else f"not within {len(sd)}"])
     lines = ["# Melts to homogeneity", "",
-             f"## 3-D pool runs (results/pool/remelt.md)", "",
+             "## 3-D pool runs (results/pool/remelt.md)", "",
              "Binary Ti-Nb button with a Nb-rich layer in the bottom third, four Gaussian arcs, two-state contact; after each melt the "
              "arcs are off, the button is flipped and remelted. Column: volume-weighted standard deviation of the Nb mass fraction "
              f"after cooling, relative to the initial one; 'melts' = first melt at which it is below {level:g}. Gaussian (pre-fix) heat "

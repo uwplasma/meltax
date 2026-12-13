@@ -1,0 +1,25 @@
+# Stepped stirring currents of the furnace, 50 A top left, then 20, 30, 40 A clockwise seen from above (Selvaraj et al.
+# 2026, Fig. 5i), as currents of the electrodes at 45, 135, 225, 315 degrees. Geometry as in arc_4x115.toml.
+model = "arc"
+
+[arc]
+currents = [20.0, 50.0, 40.0, 30.0]
+t_anode = 2500.0
+local_time = false
+
+[ring]
+n = 4
+radius = 6e-3
+gap = 5e-3
+tilt = 35.0
+phase = 45.0
+
+[grid]
+fine = 2e-4
+half = 0.018
+core = 9e-3
+top = 0.011
+coarse = 3.5e-4
+
+[run]
+steps = 3000

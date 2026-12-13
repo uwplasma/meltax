@@ -1,0 +1,19 @@
+# 3.4 cm3 button as the cylinder of the volume and height of the 150-degree sessile drop, two-state hearth contact
+# (1e3 W/m2K under solid, 3e4 under liquid), four 115 A arcs with feet on a 2.5 mm ring: steady after about 7 s.
+model = "pool"
+
+[button]
+volume = 3.4e-6
+
+[electrodes]
+currents = [115.0, 115.0, 115.0, 115.0]
+foot = 2.5e-3
+
+[pool]
+n = 32
+h_contact = 1e3
+h_liquid = 3e4
+
+[run]
+t_end = 30.0
+t_mix = 2.0

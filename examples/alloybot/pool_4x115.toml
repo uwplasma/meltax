@@ -1,0 +1,20 @@
+# 3.4 cm3 Ti-6Al-4V button (cylinder of radius 9.5 mm, height 12 mm) under four Gaussian arc spots of 115 A each,
+# properties of meltax.metal: 20 s of melting, then a tracer in the lower half of the liquid followed for 10 s.
+# The 25 cm3 button: "button.radius=0.025" "button.height=0.0127"; hearth contact: "pool.h_contact=1e4".
+# Driven by the anode maps of a steady arc run instead of the Gaussian spots: "pool.maps='PATH/maps.npz'"
+# (time-accurate runs: studies.mean_map writes their time-mean maps in that layout).
+model = "pool"
+
+[button]
+radius = 9.5e-3
+height = 12.0e-3
+
+[electrodes]
+currents = [115.0, 115.0, 115.0, 115.0]
+
+[pool]
+n = 32
+
+[run]
+t_end = 20.0
+t_mix = 10.0

@@ -1,4 +1,4 @@
-"""Static public site of the AlloyBot furnace model: python scripts/build_site.py [site|emulator|library-run DIR|library-pack DIR ...].
+"""Static public site of the AlloyBot furnace model: python build_site.py [site|emulator|library-run DIR|library-pack DIR ...].
 
 site          (default, light) copy alloybot/web.html to site/index.html and write site/data/{meta,status,reference}.json; privacy check
 emulator      (heavy) tabulate the reduced heat balance over a design grid into site/data/emulator.json
@@ -16,8 +16,8 @@ from pathlib import Path
 
 import numpy as np
 
-ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT))
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "examples"))
 from alloybot import web as W  # noqa: E402
 
 SITE, DATA = ROOT / "site", ROOT / "site" / "data"
@@ -39,17 +39,17 @@ def library_run(out, names=None, dt_scale=1.0):
         (out / name).mkdir(parents=True, exist_ok=True)
         args = [f"{k}={v!r}" for k, v in p.items()]
         print(name, dt_scale, flush=True)
-        subprocess.run([sys.executable, "-m", "alloybot.web", "job", *args, "--frames", "40", "--dt-scale", str(dt_scale), "--out", str(out / name)], cwd=ROOT, check=False)
+        subprocess.run([sys.executable, "-m", "alloybot.web", "job", *args, "--frames", "40", "--dt-scale", str(dt_scale), "--out", str(out / name)], cwd=ROOT, env={**os.environ, "PYTHONPATH": str(ROOT / "examples")}, check=False)
 
 
 def site_meta(old=None):
     """Everything the page needs for tier 1: inputs, unknowns, outputs, constants, argon table, drop-shape table.
 
     With ``old`` (a previous meta.json) the argon and drop tables are kept and only the light parts are rewritten."""
-    from alloybot import metal as M
+    from meltax import metal as M
 
     if old is None:
-        from alloybot.properties import KEYS, load
+        from meltax.properties import KEYS, load
 
         g = load()
         tab = np.asarray(g.table)
@@ -77,7 +77,7 @@ def design_constants():
 
 def drop_table(n=61, ns=201):
     """pool.sessile_drop over a log grid of volumes (0.2-80 cm3) and the volume below height s (drop_balance's slab)."""
-    from alloybot import pool as P
+    from meltax import pool as P
 
     logv = np.linspace(np.log(0.2e-6), np.log(80e-6), n)
     out = {k: [] for k in ("contact_radius", "height", "area_free", "area_contact", "max_radius", "slab", "profile_r", "profile_z")}
@@ -146,7 +146,7 @@ def library_pack(dirs):
 
 
 
-MODEL_FILES = ("docs/media", "alloybot/design.py", "alloybot/metal.py", "alloybot/theory.py", "alloybot/properties.py", "alloybot/pool.py", "alloybot/web.py", "alloybot/data", "results/design", "results/arc")
+MODEL_FILES = ("src/meltax", "examples/alloybot/design.py", "examples/alloybot/web.py", "results/design", "results/arc")
 
 
 def git_head(*paths):
@@ -182,7 +182,6 @@ def model_error():
 def design_extras():
     """Measurement ranking, greedy protocol, settings study and the operating map of results/design, for the page."""
     d = W.RESULTS / "design"
-    m = json.loads((d / "measurements.json").read_text())
     md = (d / "measurements.md").read_text()
     rank = [l.split("|")[1:-1] for l in md.splitlines() if l.startswith("| ") and not l.startswith(("| measurement", "| step", "|---"))]
     single = [r for r in rank if len(r) == 9]
@@ -202,7 +201,7 @@ def design_extras():
 
 
 SECTION_DROP = re.compile(r"(?i)running|hand-?back|queue|office")
-PRIVATE = re.compile(r"(?i)(/Users/|/home/|~/|\b[\w.+-]+@[\w-]+\.[a-z]{2,}\b|\boffice\b|pscratch/sd|global/homes|\brogerio\b|wisc\.edu|(?<!Math)\.log\b|\bssh\b|rsync)")
+PRIVATE = re.compile(r"(?i)(/Users/|/home/|~/|\b[\w.+-]+@[\w-]+\.[a-z]{2,}\b|\boffice\b|pscratch/sd|global/homes|wisc\.edu|(?<!Math)\.log\b|\bssh\b|rsync)")
 
 
 def public_markdown(text):
@@ -331,8 +330,8 @@ def build(heavy=True):
     """Write site/: index.html, web.js and data/{meta,status,reference}.json; then the privacy check."""
     DATA.mkdir(parents=True, exist_ok=True)
     build_id = git_head()
-    (SITE / "index.html").write_text((ROOT / "alloybot" / "web.html").read_text().replace("__BUILD__", build_id))  # versioned asset URLs
-    shutil.copy(ROOT / "alloybot" / "web.js", SITE / "web.js")
+    (SITE / "index.html").write_text((W.HERE / "web.html").read_text().replace("__BUILD__", build_id))  # versioned asset URLs
+    shutil.copy(W.HERE / "web.js", SITE / "web.js")
     (SITE / ".nojekyll").write_text("")
     media = ROOT / "docs" / "media"
     for f in ("alloybot_twin_720p.mp4", "alloybot_twin_poster.png"):  # the film for the Overview section

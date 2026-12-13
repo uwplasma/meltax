@@ -1,0 +1,27 @@
+# The furnace arc: four cathodes at 115 A each, tips on a 6 mm ring 5 mm above the melt, rods tilted 35 degrees outward,
+# at azimuths 45, 135, 225, 315 degrees. Time-accurate: the colliding jets have no steady state. The anode is the melt
+# surface (Ti-6Al-4V liquidus 1928 K, surface 2000-3500 K). Other settings: "arc.currents=[80.0, 80.0, 80.0, 80.0]",
+# one electrode off "arc.currents=[115.0, 115.0, 115.0, 0.0]", a return-lead field "arc.b_uniform=[0.0, 1e-3, 0.0]".
+model = "arc"
+
+[arc]
+currents = [115.0, 115.0, 115.0, 115.0]
+t_anode = 2500.0
+local_time = false
+
+[ring]
+n = 4
+radius = 6e-3
+gap = 5e-3
+tilt = 35.0
+phase = 45.0
+
+[grid]
+fine = 2e-4
+half = 0.018
+core = 9e-3
+top = 0.011
+coarse = 3.5e-4
+
+[run]
+steps = 3000
