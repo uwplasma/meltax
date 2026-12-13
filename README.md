@@ -58,15 +58,15 @@ value, grad = jax.jit(jax.value_and_grad(mean_T))(par)    # 469 K; d/d(current) 
 |---|---|
 | steady 3-D LTE arcs, any number of tilted cathodes, prescribed cathode current | available |
 | time-accurate arcs with mean and rms anode maps | available |
-| thermionic, conducting tungsten cathode | available as an option; becoming the default is in development |
+| thermionic, conducting tungsten cathode | available as an option (`cathode = "thermionic"`); the default is the prescribed cathode |
 | 3-D melt pool: enthalpy-porosity melting, Marangoni, Lorentz, buoyancy, gas shear | available |
 | evaporation through an argon film, binary alloy composition, WALE turbulence model | available |
 | pool driven by the arc's anode maps (one-way) | available |
 | reverse- and forward-mode gradients of the pool | available |
-| gradients through the arc solver | in development |
-| two-way arc-pool coupling | in development |
-| deforming free surface | in development |
-| metal vapour in the arc | in development |
+| gradients through the arc solver: tangents, reverse mode, steady adjoint, window gradient | available; checked against finite differences |
+| two-way arc-pool coupling, quasi-steady, conservative remap | available; not yet compared with a published coupled case |
+| deforming free surface, capillary-gravity, implicit in the pressure projection | available; small slopes only, no contact angle, heat and current maps do not follow the surface |
+| metal vapour in the arc | not modelled |
 
 ## Validation
 
@@ -86,7 +86,7 @@ value, grad = jax.jit(jax.value_and_grad(mean_T))(par)    # 469 K; d/d(current) 
 
 Temperature and mass flow of the arc agree with Hsu et al.; the jet speed, the pressure and the voltage do not yet,
 because the prescribed cathode boundary does not concentrate the current enough at the tip. The conducting cathode
-narrows the gap and is being developed. The [validation page](docs/validation.md) gives the details and sources.
+narrows the gap; it is an option, not yet the default. The [validation page](docs/validation.md) gives the details and sources.
 
 ## Examples
 
@@ -96,6 +96,8 @@ narrows the gap and is being developed. The [validation page](docs/validation.md
 | `examples/thermionic_arc.toml` | 200 A, 5 mm arc with a thermionic cathode (Lowke, Morrow and Haidar, J. Phys. D 1997) |
 | `examples/cathode_pair.toml` | two cathodes 6 mm apart, 100 A each |
 | `examples/spot_weld.toml` | stationary spot weld on 304 stainless steel (Zacharia and David 1991) |
+| `examples/pool_free_surface.toml` | the spot weld with a deforming top under a 150 Pa arc pressure |
+| `examples/coupled_spot.toml` | 150 A TIG spot on 304 steel, arc and pool coupled both ways (configuration of Tanaka et al., Metall. Mater. Trans. A 2002) |
 | `examples/tin_melting.toml` | tin melting in a side-heated cavity (Hannoun, Alexiades and Mai, Numer. Heat Transfer B 2003) |
 | `examples/alloybot/` | four-electrode arc-melting furnace |
 
@@ -118,7 +120,7 @@ are in the [examples gallery](docs/examples.md).
 ## Documentation
 
 The documentation in [`docs/`](docs/index.md) covers getting started, the TOML input reference (generated from the
-code), the examples with figures and movies, the arc and pool physics with their assumptions, the validation record
+code), the examples with figures and movies, the arc, pool and coupling physics with their assumptions, the validation record
 and development. Build it with
 
 ```bash

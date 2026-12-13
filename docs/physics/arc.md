@@ -29,7 +29,9 @@ current.
   radius, as in Hsu, Etemadi and Pfender (J. Appl. Phys. 54, 1293, 1983). `"cone"` and `"surface"` put the same
   density on the faces of the cone. With `"thermionic"` the rods conduct current and heat and the surface emits
   electrons up to the Richardson-Dushman limit, the rest of the current being carried by ions; the surface balance
-  is that of Lowke, Morrow and Haidar (J. Phys. D 30, 2033, 1997, Eqs. 8 and 9).
+  is that of Lowke, Morrow and Haidar (J. Phys. D 30, 2033, 1997, Eqs. 8 and 9). The emitted electrons enter the
+  gas at the gas temperature by default (`cold_emission = 0`, as if heated in the unresolved sheath); with
+  `cold_emission = 1` they enter at the surface temperature of the tungsten. Values in between mix the two.
 - **Open faces:** total pressure zero on inflow and static pressure zero on outflow; inflowing gas at `t_ambient`.
 - **Magnetic field:** Biot-Savart values of $\mathbf A$ on the side and top faces, mirrored in the anode; the rods
   beyond the domain are carried as filaments; `b_uniform` adds an external field.
@@ -38,9 +40,9 @@ current.
 
 - LTE throughout, so the sheaths and the non-equilibrium layers next to the electrodes are not resolved; the anode
   and cathode fall voltages are not part of the computed voltage.
-- Pure argon: metal vapour from the pool is not included (in development).
-- The anode is a flat, fixed boundary. The coupling to a deforming pool is in development; today the pool model
-  takes the arc's anode maps (heat flux, current density, shear, pressure) one way.
+- Pure argon: metal vapour from the pool is not included.
+- The anode is the flat plane $z = 0$. Its temperature can come from the pool, one way through `anode_field` or two
+  ways through `meltax.coupled` ([coupling](coupled.md)), but a deformed pool surface does not change its shape.
 - Radiation is optically thin with the net emission coefficient of Menart and Malik (lines and continuum).
 
 ## Numerical method
@@ -52,6 +54,25 @@ The potential, the vector potential and the pressure are solved by preconditione
 with `local_time=false` the march is time-accurate and the anode maps are averaged over the second half of the
 record.
 
+## Gradients
+
+Continuous inputs (any float or tuple field of `Arc`: `currents`, `t_anode`, `j_max`, `tips`, ...) are passed as a
+dict `par`. `linearise(cfg, par)` builds the geometry and its derivative with respect to `par` by central differences
+of `setup`; `with_par` gives the configuration and geometry at traced values of `par`, so `jax.jvp` and `jax.grad`
+pass through the field update, the conjugate-gradient solves and the time step. Two derivatives are provided:
+
+- `sensitivity(cfg, geo, lin, s, objective, par)`: the gradient of `objective` at a steady state $s = G(s, p)$ of one
+  field update and its flow steps (`block`), from the adjoint equation $(I - G_s^{\mathsf T})\lambda = J_s$, solved by
+  restarted GMRES or by the fixed-point iteration, then $\mathrm dJ/\mathrm dp = J_p + G_p^{\mathsf T}\lambda$. Memory is
+  that of one block. The gradient is only as accurate as the steady state is converged.
+- `window_gradient(cfg, geo, lin, s, objective, par, n)`: reverse mode through `n` blocks of a time-accurate run, each
+  recomputed (`jax.checkpoint`). For an oscillating arc this is the sensitivity of a finite window, meaningful only
+  averaged over whole periods; chaotic records would need shadowing methods, which are not implemented.
+
+Limiters, clips and table ends give subgradients; integer settings and `cathode` are not differentiable. Cell masks
+do not move with the tips, so a tip derivative holds the masks fixed. `tests/test_arc_gradients.py` checks tangents of
+one step, the steady adjoint and the window gradient against finite differences of the solver on coarse grids.
+
 ## API
 
 ```{eval-rst}
@@ -60,4 +81,7 @@ record.
 .. autofunction:: meltax.arc.diagnostics
 .. autofunction:: meltax.arc.arc_grid
 .. autofunction:: meltax.arc.ring
+.. autofunction:: meltax.arc.linearise
+.. autofunction:: meltax.arc.sensitivity
+.. autofunction:: meltax.arc.window_gradient
 ```

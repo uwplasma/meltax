@@ -15,6 +15,7 @@ inputs
 examples
 physics/arc
 physics/pool
+physics/coupled
 validation
 development
 ```

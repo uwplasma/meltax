@@ -24,9 +24,11 @@ map, and $\mathbf B$ from all currents, including the electrode rods, by Biot-Sa
 
 ## Boundaries
 
-- **Top surface:** flat. Heat flux from the arcs (Gaussian spots of efficiency $\eta$ and voltage $V$, or the anode
-  heat-flux map of an arc run), less radiation and evaporation. Evaporation of Al and Ti from Ti-6Al-4V goes through
-  an argon film in series with the Hertz-Knudsen limit, with Stefan flow. The Marangoni stress
+- **Top surface:** flat, or deforming with `free_surface` (below). Heat flux from the arcs (Gaussian spots of efficiency $\eta$ and voltage $V$, or the anode
+  heat-flux map of an arc run), less radiation and evaporation. Evaporation (`film`, m; None turns it off, 0 is the
+  vacuum bound) of Al and Ti from Ti-6Al-4V, or of the species in `vapour`, goes through an argon film of that
+  thickness in series with a kinetic (Knudsen) layer at the surface; `meltax.metal.evaporation` states its
+  assumptions. The Marangoni stress
   $\mu\,\partial u_t/\partial z = (\mathrm d\gamma/\mathrm dT)\,\nabla_t T$ and, optionally, the gas shear of the arc
   act on the liquid.
 - **Side wall:** radiation; no slip.
@@ -34,13 +36,36 @@ map, and $\mathbf B$ from all currents, including the electrode rods, by Biot-Sa
 
 ## Assumptions and limits
 
-- The free surface is flat (deformation in development); the pressure of the arc does not depress it.
+- The free surface, when enabled, is linearised: valid while $\eta/H$ and the slope stay well below one. There is no
+  contact-angle condition at its edge, and the heat and current maps do not follow its shape.
 - The flow is laminar unless `les` turns on the WALE subgrid model (Nicoud and Ducros, Flow Turbul. Combust. 62,
   183, 1999).
 - Properties of Ti-6Al-4V with a value, a range and a source for each (`meltax.metal.P`, listed in the
   [input reference](../inputs.md)); other metals by overriding them in `[pool]`.
 - With `alloy=(A, B)` the scalar $c$ is a mass fraction with an ideal-solution solidus and liquidus, solutal
   buoyancy and species evaporation; otherwise it is a passive tracer used to measure mixing.
+
+## Free surface
+
+`free_surface` in `[pool]` makes the top deformable in the small-amplitude limit. `true` applies no external load; a
+number is the peak arc pressure (Pa) on a Gaussian of radius `sigma_j` under each electrode; from Python it may also
+be a function $t \mapsto$ load (Pa, shape $(n_x, n_y)$). The state gains the height $\eta(x, y)$ and the top pressure
+$p_s$. On the fixed top plane
+
+$$
+\frac{\partial\eta}{\partial t} = w_\text{top},\qquad p_s = \rho g\eta - \gamma\nabla_h^2\eta + p_\text{load},
+$$
+
+with the vapour recoil (`meltax.metal.recoil`) added to the load when evaporation is on. Both conditions are taken
+implicitly in the pressure projection, which stays one tridiagonal solve per horizontal cosine mode
+(`meltax.surface.free_top_projector`), so capillary and gravity waves do not limit the time step. The side walls are
+free with a 90° contact angle; solid columns keep their height. The diagnostics `eta_over_H` and `slope` say whether
+the linearisation holds. `meltax.surface.static_shape` gives the static shape under a load with the full curvature
+and a fixed volume, differentiable by the implicit function theorem. `tests/test_surface.py` checks the static shape
+against the Bessel-function solution on a pinned disc, volume conservation and second-order convergence, gradients
+against finite differences, the frequency and damping of a standing capillary-gravity wave (Lamb 1932), and the
+relaxation of the dynamic surface to the static shape. `examples/pool_free_surface.toml` is the spot weld with a
+150 Pa arc pressure.
 
 ## Numerical method
 

@@ -10,6 +10,8 @@ from such runs and are drawn by `docs/make_media.py` (its docstring gives the co
 | `cathode_pair.toml` | two vertical cathodes 6 mm apart, 100 A each | |
 | `spot_weld.toml` | stationary spot weld on 304 stainless steel, 100 A | Zacharia and David (1991) |
 | `tin_melting.toml` | tin melting in a side-heated cavity | Hannoun, Alexiades and Mai, Numer. Heat Transfer B 44, 253 (2003) |
+| `pool_free_surface.toml` | the spot weld with a deforming top under a 150 Pa arc pressure | |
+| `coupled_spot.toml` | 150 A TIG spot on 304 steel, arc and pool coupled both ways | configuration of Tanaka et al., Metall. Mater. Trans. A 33, 2043 (2002) |
 | `alloybot/` | the four-electrode arc-melting furnace | Selvaraj et al., Research Square (2026) |
 
 ## Free-burning arc

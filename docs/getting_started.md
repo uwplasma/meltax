@@ -12,7 +12,7 @@ pip install -e ".[dev]"     # pytest, pytest-cov and ruff
 
 ## Run a case
 
-A case is a TOML file. It names the model (`"arc"` or `"pool"`) and gives the tables that build it; the
+A case is a TOML file. It names the model (`"arc"`, `"pool"` or `"coupled"`) and gives the tables that build it; the
 [input reference](inputs.md) lists every key.
 
 ```bash
@@ -40,7 +40,8 @@ case = config.load("examples/spot_weld.toml", ["run.t_end=1.0"])
 state = cli.run_pool(case.system, "results/weld", **case.run)
 ```
 
-`case.system` is a `meltax.arc.Arc` or a `meltax.pool.Pool`; both can be built directly as well.
+`case.system` is a `meltax.arc.Arc`, a `meltax.pool.Pool`, or for a coupled case the pair of them; all can be
+built directly as well.
 
 ## Gradients
 
@@ -69,4 +70,5 @@ value, grad = jax.jit(jax.value_and_grad(mean_T))(par)    # 469 K; d/d(current) 
 
 For long runs wrap blocks of steps in `jax.checkpoint` to bound the memory, as `gradcheck` in
 `examples/alloybot/studies.py` does; it also compares reverse mode with forward mode and finite differences.
-Gradients through the arc solver are in development.
+The arc solver has its own derivatives: tangents and reverse mode through its steps, a steady adjoint and the
+gradient over a window of a time-accurate run (see the [arc model](physics/arc.md)).
