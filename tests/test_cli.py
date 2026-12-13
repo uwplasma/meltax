@@ -49,7 +49,7 @@ def case(tmp_path, text, name="case.toml"):
 def test_every_example_loads(path, monkeypatch):
     monkeypatch.setattr(config.P, "Pool", lambda *a, **k: (a, k))  # check the inputs without the field set-up
     c = config.load(path)
-    assert c.model in ("arc", "pool") and c.system is not None
+    assert c.model in ("arc", "pool", "coupled") and c.system is not None
 
 
 def test_overrides_types_and_relative_paths(tmp_path):

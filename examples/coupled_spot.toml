@@ -1,0 +1,62 @@
+# Two-way coupled stationary TIG spot: 150 A argon arc, 5 mm gap, over a 304 stainless steel plate, the configuration
+# of the unified model of Tanaka, Terasaki, Ushio and Lowke, Metall. Mater. Trans. A 33, 2043 (2002). Differences from
+# that model: the arc and the pool are exchanged quasi-steadily (meltax.coupled) rather than solved as one domain; the
+# anode sheath is the arc model's work-function term, not their anode-region treatment; no shielding-gas inflow (open
+# faces); the plate is a disc of 25 mm radius and 10 mm thickness on a cooled base; the 304 data and the sulphur
+# d(gamma)/dT are those of spot_weld.toml, not theirs. Smoke run: meltax run coupled_spot.toml run.t_end=0.2 grid.fine=5e-4
+model = "coupled"
+
+[arc]
+currents = [150.0]
+tips = [[0.0, 0.0, 5e-3]]
+axes = [[0.0, 0.0, 1.0]]
+cathode = "thermionic"
+rod_radius = 1.6e-3
+cone_half_angle = 30.0
+t_rod = 300.0
+t_ambient = 300.0
+t_anode = 300.0
+
+[grid]
+fine = 2e-4
+half = 0.015
+core = 3e-3
+top = 0.03
+coarse = 3.5e-4
+
+[button]
+radius = 25e-3
+height = 10e-3
+
+[electrodes]
+gap = 5e-3
+
+[pool]
+n = 48
+top = 4.0
+film = 0.0
+sigma_j = 1.22e-3
+dgamma_dT = -0.35e-4
+sulphur = 0.022
+T_sol = 1670.0
+T_liq = 1730.0
+rho = 6926.0
+beta = 1.0e-4
+mu = 6.0e-3
+k_300 = 13.0
+k_sol = 35.6
+k_liq = 17.8
+cp_sol = 699.0
+cp_liq = 795.0
+latent = 2.678e5
+sigma_e = 7.7e5
+emissivity = 0.3
+h_contact = 10.0
+vapour = { steel = [6.1210, -18836.0, 55.85e-3, 1.0] }
+
+[run]
+t_end = 2.0
+exchange_every = 0.1
+arc_updates = 400
+samples = 4
+relax = 0.5

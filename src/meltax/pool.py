@@ -8,6 +8,7 @@ Advection uses the Koren limiter with SSP-RK3; the solid is held by Darcy dampin
 (Voller & Prakash 1987) and an incremental-pressure projection on face velocities.
 """
 from functools import lru_cache, partial
+from os import PathLike
 
 import jax
 import jax.numpy as jnp
@@ -218,18 +219,18 @@ def anode_maps(path, g, el):
     foot, the shear stress and the arc pressure (zero when absent), the pressure force on the button, and the
     fractions of the arc's anode current and heat that fall inside the button radius. Other keys are ignored.
     """
-    d = np.load(path)
+    d = np.load(path) if isinstance(path, (str, PathLike)) else path  # a file or a dict of the same arrays
     xy = np.stack([g["X"][..., 0], g["Y"][..., 0]], -1)
     on = lambda a: RegularGridInterpolator((d["x"], d["y"]), a, bounds_error=False, fill_value=0.0)(xy) * g["metal"][..., 0]
-    q = sum(d[k] for k in d.files if k.startswith("anode_q_"))
+    q = sum(d[k] for k in d if k.startswith("anode_q_"))
     dA = np.gradient(d["x"])[:, None] * np.gradient(d["y"])[None, :]
     inside = np.hypot(*np.meshgrid(d["x"], d["y"], indexing="ij")) <= g["R"]
     near = np.argmax(xy @ el["foot"][:, :2].T, -1) if len(el["foot"]) > 1 else np.zeros(xy.shape[:2], int)
     jz = on(d["anode_jz"])
-    shear = np.stack([on(d["anode_shear"][i]) for i in (0, 1)]) if "anode_shear" in d.files else np.zeros((2, *xy.shape[:2]))
-    pressure = on(d["anode_pressure"]) if "anode_pressure" in d.files else np.zeros(xy.shape[:2])
+    shear = np.stack([on(d["anode_shear"][i]) for i in (0, 1)]) if "anode_shear" in d else np.zeros((2, *xy.shape[:2]))
+    pressure = on(d["anode_pressure"]) if "anode_pressure" in d else np.zeros(xy.shape[:2])
     return dict(q=on(q), spots=[jz * (near == k) for k in range(len(el["foot"]))], near=near, shear=shear, pressure=pressure,
-                pressure_force=float((d["anode_pressure"] * dA)[inside].sum()) if "anode_pressure" in d.files else 0.0,
+                pressure_force=float((d["anode_pressure"] * dA)[inside].sum()) if "anode_pressure" in d else 0.0,
                 current_fraction=float((d["anode_jz"] * dA)[inside].sum() / (d["anode_jz"] * dA).sum()), heat_fraction=float((q * dA)[inside].sum() / (q * dA).sum()),
                 current_total=float((d["anode_jz"] * dA).sum()), heat_total=float((q * dA).sum()))
 
@@ -442,7 +443,7 @@ class Pool:
             v["emissivity_liquid"] = over["emissivity"]
         g, gu = grid(R, H, n, margin, top, ny=ny), grid(R, H, n, margin, ny=ny)
         self.walls, self.slip = walls, ((1,) if slip_y is True else tuple(slip_y or ()))
-        self.g = g
+        self.g, self.gu, self.el = g, gu, el
         self.d, self.df = (g["d"][0], g["d"][1], jnp.asarray(g["d"][2])), (g["df"][0], g["df"][1], jnp.asarray(g["df"][2]))
         self.metal, self.flow, self.frozen, self.on = jnp.asarray(g["metal"], float), flow, frozen, {k: float(k in forces) for k in ("lorentz", "marangoni", "buoyancy", "shear")}
         self.currents, self.tau, self.D, self.sweeps = currents, tau, D, sweeps
