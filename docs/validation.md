@@ -9,19 +9,25 @@ seconds.
 ## Free-burning arc, 200 A, 10 mm
 
 `examples/free_arc.toml` against the values computed by Hsu, Etemadi and Pfender (J. Appl. Phys. 54, 1293, 1983,
-Table II), with the default prescribed cathode current density, on grids of 50 to 100 µm at the tip:
+Table II). The middle column is the example as it stands, with the conducting, thermionically emitting cathode, on
+grids of 100, 140 and 200 µm at the tip; the last is the same arc with their prescribed cathode current density
+(`cathode = "plane"`) on grids of 50 to 100 µm:
 
-| quantity | Hsu et al. (computed) | meltax | difference |
+| quantity | Hsu et al. (computed) | conducting cathode | prescribed current density |
 |---|---|---|---|
-| peak temperature | 21.2 kK | 19.9 kK | −6 % |
-| mass flow above 10 kK | 68.8 mg/s | 74.3 mg/s | +8 % |
-| voltage along the axis | 13.3 V | 11.2 V | −16 % |
-| peak speed on the axis | 294 m/s | 171 m/s | −42 % |
-| pressure at the cathode tip | 842 Pa | 438 Pa | −48 % |
+| peak temperature | 21.2 kK | 18.5 to 18.7 kK (−12 %) | 19.9 kK (−6 %) |
+| peak speed on the axis | 294 m/s | 282 to 290 m/s (−1 to −4 %) | 171 m/s (−42 %) |
+| pressure at the cathode tip | 842 Pa | 760 to 825 Pa (−2 to −10 %) | 438 Pa (−48 %) |
+| voltage along the axis | 13.3 V | 11.1 to 11.7 V (−12 to −17 %) | 11.2 V (−16 %) |
 
-Temperature and mass flow agree to within 10 %; the jet is too slow and the pressure under the cathode too low. Both
-depend on how the current is concentrated at the cathode tip, which the prescribed boundary condition fixes rather
-than computes. Refining the grid from 100 to 50 µm changes these numbers by less than 10 %, so the gap lies in the model rather than the resolution.
+With the conducting cathode the jet and the pressure under the tip agree with Hsu et al. to within 10 % on all three
+grids; the peak temperature and the voltage stay about 12 % low. Two choices behind these numbers are not fixed by
+Hsu et al. and move the result by more than the grid does. The flat end of the cathode is taken as 0.33 mm in radius,
+as in Wang et al. (arXiv:2201.05383): a 0.2 mm flat raises the jet to 343 m/s and the pressure to 1090 Pa. The
+emitted electrons enter the gas at the gas temperature (`cold_emission = 0`), the sheath that heats them being
+unresolved: letting them enter at the surface temperature lowers the jet to 258 m/s. At 100 A and 300 A the same
+settings give 104 and 534 m/s, 15.2 and 23.1 kK, and 8.3 and 14.2 V along the axis; these have not yet been set
+against Hsu's values.
 
 ## Thermionic cathode, 200 A, 5 mm
 

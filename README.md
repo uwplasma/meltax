@@ -58,7 +58,7 @@ value, grad = jax.jit(jax.value_and_grad(mean_T))(par)    # 469 K; d/d(current) 
 |---|---|
 | steady 3-D LTE arcs, any number of tilted cathodes, prescribed cathode current | available |
 | time-accurate arcs with mean and rms anode maps | available |
-| thermionic, conducting tungsten cathode | available as an option (`cathode = "thermionic"`); the default is the prescribed cathode |
+| thermionic, conducting tungsten cathode | available (`cathode = "thermionic"`), validated for a single arc; the default and the furnace cases use the prescribed cathode |
 | 3-D melt pool: enthalpy-porosity melting, Marangoni, Lorentz, buoyancy, gas shear | available |
 | evaporation through an argon film, binary alloy composition, WALE turbulence model | available |
 | pool driven by the arc's anode maps (one-way) | available |
@@ -74,19 +74,20 @@ value, grad = jax.jit(jax.value_and_grad(mean_T))(par)    # 469 K; d/d(current) 
 
 | case | quantity | reference | meltax |
 |---|---|---|---|
-| 200 A, 10 mm free arc (Hsu et al. 1983, computed) | peak temperature | 21.2 kK | −6 % |
-| | mass flow above 10 kK | 68.8 mg/s | +8 % |
-| | voltage along the axis | 13.3 V | −16 % |
-| | peak jet speed | 294 m/s | −42 % |
-| | pressure at the cathode tip | 842 Pa | −48 % |
+| 200 A, 10 mm free arc (Hsu et al. 1983, computed) | peak temperature | 21.2 kK | −12 % |
+| | peak jet speed | 294 m/s | −1 to −4 % |
+| | pressure at the cathode tip | 842 Pa | −2 to −10 % |
+| | voltage along the axis | 13.3 V | −12 to −17 % |
 | 200 A, 5 mm arc, thermionic cathode (Lowke et al. 1997) | peak jet speed | 440 m/s | 351 to 364 m/s |
 | tin melting, Ra 2.5 × 10⁵ (Hannoun et al. 2003) | liquid fraction at 2500 s | about 0.60 | 0.588 to 0.599 |
 | 304 steel spot weld, 100 A (Zacharia and David 1991) | pool width | 5.8 mm | 5.5 to 5.7 mm |
 | | pool depth | 2.4 to 2.6 mm | 0.8 to 1.1 mm; 2.4 to 3.0 mm with their enhanced transport |
 
-Temperature and mass flow of the arc agree with Hsu et al.; the jet speed, the pressure and the voltage do not yet,
-because the prescribed cathode boundary does not concentrate the current enough at the tip. The conducting cathode
-narrows the gap; it is an option, not yet the default. The [validation page](docs/validation.md) gives the details and sources.
+With a conducting, thermionically emitting cathode the jet speed and the pressure under the tip of the 200 A arc
+agree with Hsu et al. to within 10 % on three grids; the peak temperature and the voltage are about 12 % low. The
+result depends on the radius of the cathode's flat end and on the temperature at which emitted electrons enter the
+gas, neither of which the reference fixes. The four-cathode furnace case does not yet reach a steady or statistically
+steady state with this cathode and still runs with the prescribed one. The [validation page](docs/validation.md) gives the details and sources.
 
 ## Examples
 

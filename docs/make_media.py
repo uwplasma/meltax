@@ -114,8 +114,9 @@ def pool(path, R=9.5e-3):
 
 # computed / reference for the 200 A, 10 mm argon arc (Hsu, Etemadi and Pfender 1983, computed values), default
 # prescribed cathode current density; and the jet speed of the conducting thermionic cathode against Lowke et al. (1997)
-VALIDATION = [("peak temperature", 0.94), ("mass flow above 10 kK", 1.08), ("axis voltage", 0.84),
-              ("peak jet speed", 0.58), ("pressure under cathode tip", 0.52), ("jet speed, thermionic cathode,\n5 mm (Lowke et al. 1997)", 357.5 / 440)]
+# Hsu et al. (1983) case with the conducting cathode on the 100 um grid (docs/validation.md), then the 5 mm case
+VALIDATION = [("peak temperature", 18.64 / 21.2), ("axis voltage", 11.7 / 13.3), ("peak jet speed", 285.0 / 294.0),
+              ("pressure under cathode tip", 771.6 / 842.0), ("jet speed, 5 mm gap\n(Lowke et al. 1997)", 357.5 / 440)]
 
 
 def validation():
