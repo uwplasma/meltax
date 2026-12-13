@@ -1,11 +1,18 @@
 __pycache__/
 *.pyc
 .DS_Store
-pages/
-preprint_text.txt
-alloybot_preprint.pdf
-results/sample_trajectories.npz
-results/fig*.png
-plot_confinement.py
-results/arc/full/
-site/media/
+.coverage
+*.egg-info/
+build/
+dist/
+docs/_build/
+# simulation outputs and restarts, wherever they are written
+results/
+restart/
+*.npz
+!src/meltax/data/*.npz
+# the furnace web page as built by examples/alloybot/build_site.py, and media products
+site/
+media/
+*.mp4
+*.webm

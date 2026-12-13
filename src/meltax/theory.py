@@ -39,7 +39,7 @@ def pinch_pressure_exponential(current, j_max):
     """Axis pressure above ambient for the exponential current density j = j_max exp(-b r) that carries `current`.
 
     Assumes the Hsu-Etemadi-Pfender cathode profile, I = 2 pi j_max / b^2; integrating dp/dr = -j B gives
-    p(0) = (ln 2 - 1/2) mu0 I j_max / (2 pi) (as in results/arc/scaling.md)."""
+    p(0) = (ln 2 - 1/2) mu0 I j_max / (2 pi)."""
     return (np.log(2.0) - 0.5) * MU0 * current * j_max / (2 * np.pi)
 
 
@@ -137,6 +137,6 @@ def lorentz_speed_ring(current, n, spot_radius, ring_radius, rho):
     When r_f is not large compared with a and the pool depth the spots' currents merge into one column below the surface;
     a Gaussian with the same radial second moment, 2 a_eff^2 = 2 a^2 + r_f^2, gives u = I/(2 pi a_eff) sqrt(mu0/rho),
     so u_n/u_1 = a/sqrt(a^2 + r_f^2/2) at equal total current. For r_f >> a and depth the spots act separately and the
-    speed tends to lorentz_speed(current/n, a). Returns the merged-column value (results/pool/lorentz_ring_note.md)."""
+    speed tends to lorentz_speed(current/n, a). Returns the merged-column value."""
     a_eff = np.sqrt(spot_radius**2 + 0.5 * ring_radius**2 * (n > 1))
     return lorentz_speed(current, a_eff, rho)

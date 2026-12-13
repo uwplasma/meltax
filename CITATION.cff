@@ -1,0 +1,19 @@
+cff-version: 1.2.0
+message: "If you use meltax in published work, cite the software and the benchmark sources used by your case."
+title: "meltax: arc and melt-pool simulation in JAX"
+type: software
+authors:
+  - name: "UW Plasma group, University of Wisconsin-Madison"
+version: 0.1.0
+repository-code: "https://github.com/uwplasma/meltax"
+license: MIT
+keywords:
+  - electric arc
+  - magnetohydrodynamics
+  - weld pool
+  - arc melting
+  - JAX
+abstract: >-
+  meltax solves three-dimensional low-Mach magnetohydrodynamic models of one or several argon arcs and
+  enthalpy-porosity models of the melt pool they drive, with Marangoni, Lorentz and buoyancy forces and
+  evaporation, in JAX. A four-electrode arc-melting furnace is the central worked example.

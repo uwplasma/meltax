@@ -1,4 +1,4 @@
-"""Generate the LTE argon property table used by alloybot.properties.
+"""Generate the LTE argon property table used by meltax.properties.
 
 Thermodynamic and transport properties: Mutation++ (Scoggins et al., SoftwareX 12, 100575, 2020),
 species e-, Ar, Ar+ with the RRHO thermodynamic database, run through its `mppequil` tool.
@@ -11,9 +11,13 @@ thin sum over the NIST lines of Ar I and Ar II with a non-ground lower level plu
 scaled to join at 10 kK; that sum is also saved as nec_lines.
 
 Usage: python make_argon_table.py MPPEQUIL NIST_ArI.tsv NIST_ArII.tsv SPECIES_XML OUT.npz [pressure_Pa]
-Second ionisation is not included (Mutation++ has no Ar2+ data): use below 20 kK (results/arc/properties.md).
+Second ionisation is not included (Mutation++ has no Ar2+ data): use below 20 kK.
 """
-import csv, re, subprocess, sys
+import csv
+import re
+import subprocess
+import sys
+
 import numpy as np
 
 H, C, KB, QE, ME, EPS0 = 6.62607015e-34, 2.99792458e8, 1.380649e-23, 1.602176634e-19, 9.1093837015e-31, 8.8541878128e-12

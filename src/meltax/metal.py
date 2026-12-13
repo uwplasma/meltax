@@ -2,8 +2,7 @@
 
 Every entry is ``(value, low, high, source)``. The source ends with ``[read]`` when the
 number was read in the cited text, ``[summary]`` when it comes from a search summary of
-a paper that could not be opened, and ``[assumed]`` when no source was found. See
-results/pool/ASSUMPTIONS.md.
+a paper that could not be opened, and ``[assumed]`` when no source was found.
 """
 import numpy as np
 

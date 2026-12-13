@@ -1,0 +1,53 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "meltax"
+description = "Arc and melt-pool simulation in JAX: welding arcs, weld pools and arc-melting furnaces"
+readme = "README.md"
+license = { text = "MIT" }
+authors = [{ name = "UW Plasma group" }]
+requires-python = ">=3.11"
+dynamic = ["version"]
+dependencies = ["jax>=0.4.38", "numpy>=1.24", "scipy>=1.10", "solvax>=0.37"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Intended Audience :: Science/Research",
+  "License :: OSI Approved :: MIT License",
+  "Programming Language :: Python :: 3",
+  "Topic :: Scientific/Engineering :: Physics",
+]
+
+[project.scripts]
+meltax = "meltax.cli:main"
+
+[project.optional-dependencies]
+dev = ["pytest", "pytest-cov", "ruff"]
+docs = ["sphinx", "furo", "myst-parser"]
+
+[tool.hatch.version]
+path = "src/meltax/__init__.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/meltax"]
+
+[tool.ruff]
+line-length = 120
+src = ["src"]
+
+[tool.ruff.lint]
+select = ["E", "F"]
+ignore = ["E501", "E701", "E702", "E731", "E741"]  # the code keeps long lines and one-line lambdas
+
+[tool.pytest.ini_options]
+addopts = "-ra"
+markers = ["slow: longer than about 20 s on a CPU; run weekly in CI"]
+testpaths = ["tests"]
+pythonpath = ["src", "examples"]
+
+[tool.coverage.run]
+source = ["src/meltax"]
+
+[tool.coverage.report]
+show_missing = true

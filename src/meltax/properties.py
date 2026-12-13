@@ -1,4 +1,4 @@
-"""LTE gas properties on a uniform temperature grid (see scripts/make_argon_table.py for the sources)."""
+"""LTE gas properties on a uniform temperature grid (see data/make_argon_table.py for the sources)."""
 from pathlib import Path
 from typing import NamedTuple
 
@@ -24,7 +24,7 @@ class Gas(NamedTuple):
 
 
 def load(name="argon_lte_1atm"):
-    """Read `alloybot/data/<name>.npz` (or a path) into a :class:`Gas`."""
+    """Read `meltax/data/<name>.npz` (or a path) into a :class:`Gas`."""
     path = Path(name) if str(name).endswith(".npz") else Path(__file__).parent / "data" / f"{name}.npz"
     d = np.load(path)
     d = dict(d, kint=np.concatenate([[0.0], np.cumsum(0.5 * (d["k"][1:] + d["k"][:-1]) * np.diff(d["T"]))]))

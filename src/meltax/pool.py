@@ -426,7 +426,7 @@ class Pool:
     ``alloy=(A, B)`` makes the scalar c the mass fraction of B (elements of ``metal.ELEMENTS``): solidus and liquidus of
     the ideal-solution lens, latent heat and density mixed by mass and volume, solutal buoyancy, Butler surface tension,
     species evaporation, and diffusion of the liquid composition. Without it c is a passive tracer.
-    Properties default to :mod:`alloybot.metal`.
+    Properties default to :mod:`meltax.metal`.
     """
 
     def __init__(self, R, H, el, currents, n=40, tau=None, flow=True, D=5e-9, margin=1.1, frozen=False, sweeps=2, top=1.0,
@@ -498,7 +498,7 @@ class Pool:
         return T, f * self.metal
 
     def enthalpy(self, T, c=None):
-        v, (hs, hl, Tsol, Tliq) = self.v, self._phase(c)
+        v, (_, hl, Tsol, Tliq) = self.v, self._phase(c)
         return jnp.where(T < Tsol, v["cp_sol"] * T, hl + v["cp_liq"] * (T - Tliq))
 
     def x_top(self, c):

@@ -1,7 +1,7 @@
 """Steady LTE magnetohydrodynamic model of one or several argon arcs on a graded Cartesian grid.
 
 Unknowns are the temperature T, the velocity u, the pressure p and the electric potential phi of a gas in
-local thermodynamic equilibrium, with properties tabulated against T (alloybot.properties):
+local thermodynamic equilibrium, with properties tabulated against T (meltax.properties):
 
     div(rho u) = 0
     div(rho u u) = -grad p + div(tau) + J x B + (rho - rho_ambient) g
@@ -27,18 +27,20 @@ which for one axisymmetric arc gives the exact field above the anode); the rods 
 explicit second-order upwind fluxes, a pressure projection of the face mass fluxes, and a local time step for the
 temperature; a run stops when the monitors are steady and the energy balance closes.
 """
+import json
 from dataclasses import dataclass
 from functools import lru_cache
 from typing import NamedTuple
 
 import jax
-
-jax.config.update("jax_enable_x64", True)
 import jax.numpy as jnp
 import numpy as np
+from scipy.interpolate import RegularGridInterpolator
 from solvax import fast_diagonal, flux_form_operator, pcg
 
 from .properties import load
+
+jax.config.update("jax_enable_x64", True)
 
 MU0, KB, QE, STEFAN = 4e-7 * np.pi, 1.380649e-23, 1.602176634e-19, 5.670374419e-8
 BIG = 1e12  # stands for the conductivity or viscosity of a wall
@@ -65,6 +67,23 @@ def graded(lo, hi, fine, core_lo, core_hi, coarse, ratio=1.15):
 def uniform(shape, size):
     """Edges of a uniform grid of `shape` cells over `size` metres: x and y centred on 0, z from the anode."""
     return tuple(tuple(float(v) for v in np.linspace(-0.5 * L * (ax < 2), L * (0.5 if ax < 2 else 1.0), m + 1)) for ax, (m, L) in enumerate(zip(shape, size)))
+
+
+def arc_grid(fine, half, core, top, tip, coarse=None, below=1.5e-3, above=0.8e-3):
+    """Edges refined to `fine` within `core` of the axis and from `below` to `above` the tip plane z = `tip`, growing to
+    `coarse` (default 2.5 fine) out to `half` from the axis and up to `top` above the tips."""
+    coarse = coarse or 2.5 * fine
+    below, above = (fine * max(1, round(v / fine)) for v in (below, above))  # a cell face lies on the tip plane
+    xy = graded(-half, half, fine, -core, core, coarse)
+    return (xy, xy, graded(0.0, tip + top, fine, tip - below, tip + above, coarse))
+
+
+def ring(n=4, radius=6e-3, gap=5e-3, tilt=35.0, phase=45.0):
+    """Tips and axes of `n` cathodes `gap` above the anode, evenly spaced on a circle of `radius` from azimuth `phase`
+    (degrees, counter-clockwise seen from above), each tilted outward by `tilt` degrees."""
+    th, az = np.deg2rad(tilt), np.deg2rad(phase + 360.0 / n * np.arange(n))
+    tips = tuple((float(radius * np.cos(a)), float(radius * np.sin(a)), gap) for a in az)
+    return tips, tuple((float(np.sin(th) * np.cos(a)), float(np.sin(th) * np.sin(a)), float(np.cos(th))) for a in az)
 
 
 @dataclass(frozen=True)
@@ -106,7 +125,7 @@ class Arc:
     pcg_steps: int = 2000  # iteration cap of those solves
     radiation_scale: float = 1.0  # multiplies the net emission; other than 1 only in sensitivity studies
     electron_enthalpy: float = 1.0  # multiplies the electron enthalpy term; other than 1 only in sensitivity studies
-    gas: str = "argon_lte_1atm_menart"  # Menart and Malik net emission (lines and continuum); _cram... variants in properties.md
+    gas: str = "argon_lte_1atm_menart"  # Menart and Malik net emission (lines and continuum); other tables in meltax/data
 
     @property
     def shape(self):
@@ -213,7 +232,7 @@ def _opening(F, rho, g):
     """Pressure on the open faces (ends of P_ENDS that are Dirichlet), from the mass flux F through each face (lagged one
     step): static pressure 0 where gas leaves, total pressure 0 (static -m^2 / (2 rho), m the inward mass flux per area)
     where it enters. The inflow test and the normal speed come from the face flux, as in OpenFOAM's totalPressure
-    condition, so each face of an edge or corner cell is judged on its own (ASSUMPTIONS.md, Boundaries).
+    condition, so each face of an edge or corner cell is judged on its own.
     Returns {(axis, end): face array}."""
     out = {}
     for ax, ends in enumerate(P_ENDS):
@@ -854,3 +873,33 @@ def summary(history, cfg, steps, chunk=50):
         flips = int(np.sum(np.sign(d[1:]) * np.sign(d[:-1]) < 0))
         out[k] = dict(monotone=flips == 0, oscillating=flips > len(d) // 2, range=float(np.ptp([h[k] for h in last]) / max(abs(last[-1][k]), 1e-300)))
     return out
+
+
+def save_restart(path, s, history, samples):
+    """State, history and anode-map samples of a run, written atomically."""
+    keys = sorted(samples[0][1]) if samples else []
+    arrays = dict(T=s.T, u=s.u, F0=s.F[0], F1=s.F[1], F2=s.F[2], p=s.p, phi=s.phi, history=np.array(json.dumps(history)),
+                  sample_index=np.array([i for i, _ in samples], int), **{f"sample_{k}": np.stack([m[k] for _, m in samples]) for k in keys})
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp.npz")
+    np.savez(tmp, **{k: np.asarray(v) for k, v in arrays.items()})
+    tmp.replace(path)
+
+
+def load_restart(path):
+    """(state, history, samples) from save_restart."""
+    d = np.load(path)
+    s = State(jnp.asarray(d["T"]), jnp.asarray(d["u"]), (jnp.asarray(d["F0"]), jnp.asarray(d["F1"]), jnp.asarray(d["F2"])), jnp.asarray(d["p"]), jnp.asarray(d["phi"]))
+    keys = [k[7:] for k in d.files if k.startswith("sample_") and k != "sample_index"]
+    samples = [(int(i), {k: d["sample_" + k][n] for k in keys}) for n, i in enumerate(d["sample_index"])]
+    return s, json.loads(str(d["history"])), samples
+
+
+def resume(cfg, path):
+    """Initial state for `cfg` interpolated from the fields of an earlier run (its fields.npz)."""
+    d, geo = np.load(path), setup(cfg)
+    pts = np.stack(np.meshgrid(geo["x"], geo["y"], geo["z"], indexing="ij"), -1)
+    put = lambda f: RegularGridInterpolator((d["x"], d["y"], d["z"]), f, bounds_error=False, fill_value=None)(pts)
+    g, s = np.asarray(geo["gasmask"]), initial(geo)
+    T = np.where(g > 0, np.clip(put(d["T"]), 300.0, 30000.0), cfg.t_cathode)
+    return State(jnp.asarray(T), jnp.asarray(np.stack([g * put(d["u"][i]) for i in range(3)])), s.F, jnp.asarray(put(d["p"])), jnp.asarray(put(d["phi"])))
