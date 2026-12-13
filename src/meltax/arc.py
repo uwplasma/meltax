@@ -129,7 +129,7 @@ class Arc:
     sheath: bool = False  # thermionic cathode: a near-cathode layer (meltax.sheath) carries current and heat across every tungsten face
     cathode_cooling: float = 4.5  # V, work function that cools the cathode per emitted electron when `sheath` (tungsten under the thoria)
     emit_above: float = 0.0  # K, with `sheath` a surface emits with `cathode_work_function` only above this, and as tungsten below (3323 K: molten thoria, Javidi Shirvan et al. 2016)
-    richardson_bare: float = 6.0e5  # A m^-2 K^-2, of the tungsten surface below `emit_above`, with the work function `cathode_cooling`
+    bare: tuple = (4.5, 6.0e5)  # V and A m^-2 K^-2: work function and emission constant of the tungsten surface below `emit_above`
     sheath_floor: float = 3.0  # V, least layer voltage at which the layer's conductance is taken
     cold_emission: float = 0.0  # thermionic cathode: 1, emitted electrons enter the gas at the surface temperature; 0, at the gas temperature (heated in the sheath, which is not resolved)
     gas: str = "argon_lte_1atm_menart"  # Menart and Malik net emission (lines and continuum); other tables in meltax/data
@@ -432,7 +432,7 @@ def setup(cfg: Arc):
         T0=jnp.asarray(t0), gas=load(cfg.gas),
         layer=sheath.table(jnp.linspace(1500.0, 5000.0, 141), jnp.linspace(cfg.sheath_floor, 60.0, 115), work_function=cfg.cathode_work_function, richardson=cfg.richardson,
                            cooling_work_function=cfg.cathode_cooling) if cfg.sheath else None,
-        layer_bare=sheath.table(jnp.linspace(1500.0, 5000.0, 141), jnp.linspace(cfg.sheath_floor, 60.0, 115), work_function=cfg.cathode_cooling, richardson=cfg.richardson_bare) if cfg.sheath and cfg.emit_above else None,
+        layer_bare=sheath.table(jnp.linspace(1500.0, 5000.0, 141), jnp.linspace(cfg.sheath_floor, 60.0, 115), work_function=cfg.bare[0], richardson=cfg.bare[1]) if cfg.sheath and cfg.emit_above else None,
         op_phi=flux_form_operator(w, PHI_ENDS, 1.0, 0.0, 1.0), op_p=flux_form_operator(w, P_ENDS, 1.0, 0.0, 1.0),
         fd_phi=fast_diagonal(w, PHI_ENDS), fd_p=fast_diagonal(w, P_ENDS),
         fd_axy=fast_diagonal(w, ("dirichlet", "dirichlet", "dirichlet")),
