@@ -45,8 +45,10 @@ tension (Marangoni stress) away from the hot spots.
 <video src="_static/melting.mp4" autoplay loop muted playsinline width="100%"></video>
 ```
 
-The same button melting from room temperature on a coarse 12-cell grid, which runs in a few minutes on a laptop.
-Left: surface temperature; right: centre section with the melt front and the liquid velocity.
+The same button heated from room temperature for 8 s, on a coarse 12-cell grid that runs in about ten minutes on a
+laptop CPU (`make_media.py series examples/alloybot/pool_4x115.toml OUT.npz pool.n=12 run.t_end=8.0 run.t_mix=0`).
+By the end 61 % of the button is liquid. Left: top surface; right: centre section, with the melt front in cyan and
+the liquid velocity as arrows.
 
 ## Surface flow
 
@@ -54,7 +56,7 @@ Left: surface temperature; right: centre section with the melt front and the liq
 <video src="_static/surface_flow.mp4" autoplay loop muted playsinline width="100%"></video>
 ```
 
-The same run, showing the speed of the surface flow as the pool grows.
+The same run coloured by flow speed, as the pool deepens and the flow organises into cells under the four arc spots.
 
 ## The furnace application
 
