@@ -169,6 +169,7 @@ def movie(path, name, quantity="T", fps=10):
     q = dict(T=d["T"], speed=1e3 * np.sqrt((d["U"] ** 2).sum(1)), c=d["c"])[quantity]
     style = dict(T=("inferno", 300, 3300, "temperature (K)"), speed=("viridis", 0, np.percentile(q[:, m], 99.5), "flow speed (mm/s)"),
                  c=("viridis", 0, 1, "tracer mass fraction"))[quantity]
+    reach = max(1.0, 7.5 * float(np.percentile(np.sqrt((d["U"] ** 2).sum(1))[:, m], 99.5)))  # arrows stay inside the button
     with tempfile.TemporaryDirectory() as tmp:
         for i, t in enumerate(d["t"]):
             fig, ax = plt.subplots(1, 2, figsize=(8.8, 3.4), gridspec_kw=dict(width_ratios=(1, 1.25), wspace=0.3))
@@ -176,8 +177,8 @@ def movie(path, name, quantity="T", fps=10):
             im = ax[0].pcolormesh(x, x, np.ma.masked_where(~m[..., -1], q[i][..., -1]).T, **kw)
             ax[1].pcolormesh(x, z, np.ma.masked_where(~m[:, j], q[i][:, j]).T, **kw)
             live = d["f"][i] > 0.5
-            ax[0].quiver(x[k], x[k], *(np.where(live[..., -1], d["U"][i][a, ..., -1], np.nan)[k, k].T for a in (0, 1)), color="w", scale=1.0, width=0.006)
-            ax[1].quiver(x[k], z, *(np.where(live[:, j], d["U"][i][a, :, j], np.nan)[k].T for a in (0, 2)), color="w", scale=1.0, width=0.005)
+            ax[0].quiver(x[k], x[k], *(np.where(live[..., -1], d["U"][i][a, ..., -1], np.nan)[k, k].T for a in (0, 1)), color="w", scale=reach, width=0.006)
+            ax[1].quiver(x[k], z, *(np.where(live[:, j], d["U"][i][a, :, j], np.nan)[k].T for a in (0, 2)), color="w", scale=reach, width=0.005)
             for a, f in ((ax[0], d["f"][i][..., -1]), (ax[1], d["f"][i][:, j])):
                 if f.max() > 0.5:
                     a.contour(x, x if a is ax[0] else z, f.T, [0.5], colors="c", linewidths=1)

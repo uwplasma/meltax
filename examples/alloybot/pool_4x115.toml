@@ -14,6 +14,7 @@ currents = [115.0, 115.0, 115.0, 115.0]
 
 [pool]
 n = 32
+top = 4.0  # top cell four times thinner than dx: the evaporation loss under the arc spots needs it
 
 [run]
 t_end = 20.0
