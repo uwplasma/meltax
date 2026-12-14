@@ -798,7 +798,8 @@ def step(cfg: Arc, geo, s: State, em):
     vol = _volume(w)
     mass = jnp.max(g * jnp.abs(_divergence(F, w) + drho_dt))  # residual of the discrete continuity equation
     pr1 = gas(T)
-    mach = jnp.sqrt(jnp.sum(u**2, 0) * pr1["rho"] / (5.0 / 3.0 * gas.pressure))  # against the frozen monatomic sound speed
+    mach2 = jnp.sum(u**2, 0) * pr1["rho"] / (5.0 / 3.0 * gas.pressure)  # against the frozen monatomic sound speed
+    mach = jnp.where(mach2 > 0, jnp.sqrt(jnp.where(mach2 > 0, mach2, 1.0)), 0.0)  # cells at rest (the rods) keep reverse derivatives finite
     rad_stiff = -4 * jnp.pi * cfg.radiation_scale * (gas(s.T + 50.0)["nec"] - pr["nec"]) / 50.0 / (rho * pr["cp"])  # d(rate)/dT
     mon = dict(energy=jnp.sum(g * sum(terms.values()) * vol) / jnp.sum(g * terms["joule"] * vol), dt=dt, t_max=jnp.max(g * T), t_rod=jnp.max((1 - g) * T), u_max=jnp.max(jnp.abs(u)), volts=em["volts_axis"] if cfg.cathode == "plane" else em["volts"],
                change=jnp.max(jnp.abs(T - s.T)), pcg_phi=em["pcg"], pcg_p=iterations,
