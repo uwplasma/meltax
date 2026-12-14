@@ -356,6 +356,7 @@ def setup(cfg: Arc):
         dist = np.linalg.norm(pts - root - f[..., None] * (tip - root), axis=-1)
         t0 = np.maximum(t0, cfg.t_ambient + (cfg.t_init - cfg.t_ambient) * np.exp(-((dist / cfg.r_init) ** 2)))
     held, above, ends = np.zeros(n, bool), np.zeros(n, bool), []  # rod cells at the prescribed temperature; gas that carries no current; per conducting rod, its end
+    live = [k for k, c in enumerate(cfg.currents) if c != 0.0]  # the rods that carry current, in the order of the loop below
     j_rod, plane_j = np.zeros(n + (3,)), np.zeros(n + (3,))  # current that closes each prescribed cathode sink through its rod, for the magnetic field only
     for body, tip, axis, current in zip(bodies, np.array(cfg.tips), np.array(cfg.axes), cfg.currents):
         if current == 0.0:
@@ -368,7 +369,9 @@ def setup(cfg: Arc):
             sink += current * end / np.sum(end * vol)
             held |= end
             probe = body & ~end & (s > s[body].max() - 1.5e-3)  # the half millimetre of rod under the held end
-            ends.append((end, probe / max(probe.sum(), 1), s[probe].mean() if probe.any() else 0.0, s[end].mean()))
+            if cfg.rod_length and not (probe.any() and cfg.rod_length > s[end].mean() + 1e-3):
+                raise ValueError("rod_length needs rod cells in the half millimetre under each rod's held end, and a holder beyond the domain")
+            ends.append((end, probe / max(probe.sum(), 1), s[probe].mean() if probe.any() else 0.0, s[end].mean(), live[len(ends)]))
             continue
         b, rc = 1.0 / cfg.cutoff_radius, cfg.cutoff_radius
         for _ in range(200):  # I = 2 pi j_max (1 - (1 + b rc) exp(-b rc)) / b^2
@@ -431,7 +434,7 @@ def setup(cfg: Arc):
     sectors = np.array([near == k for k in range(len(cfg.tips))], float)
     return dict(path=jnp.asarray(path), anode_T=jnp.asarray(anode), axis_cells=jnp.asarray(lines), sink_peak=int(np.argmax(np.abs(sink))), held=jnp.asarray(held, jnp.float64), off_axis=jnp.asarray(off_axis),
         bodies=jnp.asarray(np.array(bodies), jnp.float64), height=jnp.asarray(height),
-        ends=tuple((jnp.asarray(e, jnp.float64), jnp.asarray(pr), float(sp), float(se)) for e, pr, sp, se in ends),
+        ends=tuple((jnp.asarray(e, jnp.float64), jnp.asarray(pr), float(sp), float(se), k) for e, pr, sp, se, k in ends),
         dead=jnp.asarray(above & ~solid, jnp.float64),
         j_rod=jnp.asarray(np.moveaxis(j_rod, -1, 0)), plane_j=jnp.asarray(np.moveaxis(plane_j, -1, 0)), boundary=_boundary_kernel(cfg, x, y, z),
         planes=planes, sectors=jnp.asarray(sectors), area=jnp.asarray(np.outer(w[0], w[1])),
@@ -518,13 +521,13 @@ def _sigma(cfg, geo, pr, T):
     return jnp.where(geo["gasmask"] > 0, gas, rod)
 
 
-def rod_end(cfg, t_in, s_in, s_out, current, n=40, radiate=1.0):
+def rod_end(cfg, t_in, s_in, s_out, current, n=100, radiate=1.0):
     """Temperature, K, at the distance s_out from the tip of a tungsten rod that is at t_in at s_in and at cfg.t_holder at cfg.rod_length.
 
     Steady conduction along the rod with the Joule heating of `current` and grey-body radiation from its side to
     cfg.t_ambient (times `radiate`): (k A T')' + I^2 / (sigma A) - 2 pi R eps sigma_SB (T^4 - T_amb^4) = 0, with the
-    tungsten properties of the rods in the domain. Second-order finite volumes on n cells, Newton from the conduction
-    profile; the result is differentiable in every argument."""
+    tungsten properties of the rods in the domain. Second-order finite volumes on n cells, Newton with a line search
+    from the conduction profile; checked for rods of 3.2 mm up to 0.1 m long and 300 A (at 400 A and 0.1 m it can settle on a wrong profile). The result is differentiable in every argument."""
     R = cfg.rod_radius
     area, h = jnp.pi * R**2, (cfg.rod_length - s_in) / n
     k = lambda T: 174.0 * (T / 300.0) ** -0.28
@@ -536,8 +539,10 @@ def rod_end(cfg, t_in, s_in, s_out, current, n=40, radiate=1.0):
         return flux[:-1] - flux[1:] + h * (current**2 * (5.3e-8 + 3.0e-10 * (T - 300.0)) / area - radiate * 2.0 * jnp.pi * R * eps * STEFAN * (T**4 - cfg.t_ambient**4))
     lin = lambda a, b, f: (a**0.72 + f * (b**0.72 - a**0.72)) ** (1.0 / 0.72)  # conduction alone: T^0.72 is linear along the rod
     T = lin(t_in, cfg.t_holder + 0.0 * t_in, (jnp.arange(n) + 0.5) / n)
-    for _ in range(12):
-        T = T - jnp.linalg.solve(jax.jacfwd(residual)(T), residual(T))
+    cut = 0.5 ** jnp.arange(6.0)
+    for _ in range(30):  # Newton with the best of six step lengths: at high current the rod is hotter inside than at either end
+        trial = jnp.maximum(T - cut[:, None] * jnp.linalg.solve(jax.jacfwd(residual)(T), residual(T)), 100.0)
+        T = trial[jnp.argmin(jnp.sum(jax.vmap(residual)(trial) ** 2, 1))]
     x = (s_out - s_in) / h - 0.5  # position in cell centres
     i = jnp.clip(jnp.floor(x).astype(int), 0, n - 2)
     return jnp.where(x < 0.0, t_in + (T[0] - t_in) * (x + 0.5) * 2.0, T[i] + (T[i + 1] - T[i]) * (x - i))
@@ -656,8 +661,7 @@ def _held(cfg, geo, T):
     """Temperature of the held end of each conducting rod: cfg.t_rod, or that of the rod beyond the domain (rod_end)."""
     if cfg.cathode != "thermionic" or not cfg.rod_length:
         return cfg.t_rod * geo["held"]
-    live = [c for c in cfg.currents if c != 0.0]
-    return sum(end * rod_end(cfg, jnp.sum(probe * T), sp, se, c) for (end, probe, sp, se), c in zip(geo["ends"], live))
+    return sum(end * rod_end(cfg, jnp.sum(probe * T), sp, se, jnp.asarray(cfg.currents)[k]) for end, probe, sp, se, k in geo["ends"])
 
 
 def fields(cfg, geo, T, phi0):
@@ -1103,7 +1107,8 @@ def _nested(v):
 def linearise(cfg: Arc, par, h=1e-6):
     """setup(cfg) and the derivative of its float arrays with respect to each entry of `par` (any float or tuple fields of
     Arc: currents, t_anode, j_max, tips, ...), by central differences of setup() with relative step h. Cell masks do not
-    move with the tips, so a tip derivative is that of a piecewise smooth geometry (the masks held), not of the mesh."""
+    move with the tips, so a tip derivative is that of a piecewise smooth geometry (the masks held), not of the mesh;
+    nor do the positions along each rod that rod_length uses."""
     geo, dgeo = setup(cfg), {}
     flat = lambda g: {(k, q): v for k, d in g.items() for q, v in (d.items() if isinstance(d, dict) else [(None, d)])}  # one level of dicts: the layer tables
     keys = [k for k, v in flat(geo).items() if isinstance(v, jax.Array) and v.dtype == jnp.float64]
