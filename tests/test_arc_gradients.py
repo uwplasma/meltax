@@ -42,6 +42,36 @@ def test_tangents_of_one_field_update_and_one_step_match_finite_differences():
             assert abs(float(d[q]) - float(fd[q])) <= (1e-4 if k == "sigma_floor" else 1e-5) * scale, (k, q, float(d[q]), float(fd[q]))
 
 
+def test_tangents_through_the_near_cathode_layer_match_finite_differences():
+    cfg = Arc(edges=uniform((16, 16, 12), (0.016, 0.016, 0.012)), cathode="thermionic", sheath=True, tip_radius=1e-3, rtol=1e-13, pcg_steps=4000,
+              cathode_work_function=2.6, richardson=5e4, emit_above=3323.0, bare=(4.2, 6.0e5))
+    par = dict(currents=(200.0,), cathode_work_function=2.6, richardson=5e4, cathode_cooling=4.5, bare=(4.2, 6.0e5))
+    geo, lin = linearise(cfg, par)
+    gas, z = geo["gasmask"] > 0, jnp.asarray(geo["z"])[None, None, :]
+    T = jnp.where(gas, 12000.0, jnp.where(z < cfg.tips[0][2] + 2e-3, 3300.0, 2000.0))  # inside the switch between activated and bare tungsten
+    phi = jnp.zeros(cfg.shape)
+    for _ in range(6):
+        phi = fields(cfg, geo, T, phi)["phi"]
+
+    def outputs(c, g):  # one more field update from the converged potential, and the heat it gives the rod and the gas
+        from meltax.arc import _volume, cathode_surface, energy_terms, widths
+        em = fields(c, g, T, phi)
+        F = tuple(jnp.zeros(cfg.shape[:ax] + (cfg.shape[ax] + 1,) + cfg.shape[ax + 1:]) for ax in range(3))
+        terms = energy_terms(c, g, T, F, em, g["gas"](T))
+        return dict(volts=em["volts"], rod=jnp.sum(cathode_surface(c, g, T, em["Jf"], em["layer"])[0] * _volume(widths(cfg))), gas=jnp.sum(terms["electron"] * _volume(widths(cfg))))
+    p0 = lin[0]
+    for k in par:
+        for i in range(np.size(par[k])):
+            e = np.zeros(np.shape(par[k]))
+            e.flat[i] = 1.0
+            tangent = {q: jnp.zeros_like(v) for q, v in p0.items()} | {k: jnp.asarray(e)}
+            _, d = jax.jvp(lambda p: outputs(*with_par(cfg, geo, lin, p)), (p0,), (tangent,))
+            fd = _fd(cfg, k, 1e-4 * abs(np.ravel(par[k])[i]), lambda c: outputs(c, setup(c)), i)
+            print(k, i, {q: (float(d[q]), float(fd[q])) for q in d})
+            for q in d:  # the layer tables are linearised in the parameter and interpolated, so agreement is to the table's curvature
+                assert abs(float(d[q]) - float(fd[q])) <= 2e-3 * max(abs(float(fd[q])), 1e-6 * abs(float(outputs(cfg, geo)[q]))), (k, i, q, float(d[q]), float(fd[q]))
+
+
 @pytest.mark.slow
 def test_steady_sensitivities_by_the_adjoint_match_re_converged_finite_differences():
     cfg = Arc(edges=TINY, currents=(100.0,), rtol=1e-10, em_every=10)  # 200 A on this grid does not settle
