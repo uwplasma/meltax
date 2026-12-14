@@ -577,13 +577,16 @@ def _layer_at(cfg, geo, ts, u):
 def _layer_heat(cfg, geo, T, layer, ax):
     """V per unit current on the interior faces along ax: the layer's heat to the tungsten, and what its electrons carry on.
 
-    Both at the present surface temperature and the voltage U of the last field update. The electrons take what is
-    left of U after the tungsten's share and the work function, so the face's power J U is split exactly. Where the
+    The tungsten's share is taken at the present surface temperature and at the voltage that carries the face's
+    current at that temperature: between field updates a face keeps its current, so a surface that has warmed emits
+    it at a lower voltage than U of the last update, by the layer law's own slopes. (With U held instead, the surface
+    and the voltage overshoot each other from one field update to the next.) The electrons take what is left of U
+    after the tungsten's share and the work function, so the face's power J U is split exactly. Where the
     layer model holds this is its 3.2 k_B T_e / e; elsewhere (no layer solution at low U, ends of the table) the
     difference is the monitor `layer_gap`."""
     gl, tl, tr = _cut(geo["gasmask"], ax, 0, -1), _cut(T, ax, 0, -1), _cut(T, ax, 1, 0)
-    u = layer[ax]["u"]
-    la = _layer_at(cfg, geo, jnp.where(gl > 0, tr, tl), jnp.clip(u, cfg.sheath_floor, geo["layer"]["u"][-1]))
+    u, ts = layer[ax]["u"], jnp.where(gl > 0, tr, tl)
+    la = _layer_at(cfg, geo, ts, jnp.clip(u - layer[ax]["follow"] * (ts - layer[ax]["ts"]), cfg.sheath_floor, geo["layer"]["u"][-1]))
     return la, la["q"] / la["j"], u - la["q"] / la["j"] - la["work"]
 
 
@@ -605,10 +608,11 @@ def _layer(cfg, geo, T, phi):
         top = geo["layer"]["u"][-1]
         u0, inside = jnp.clip(u, cfg.sheath_floor, top), (u > cfg.sheath_floor) & (u < top)
         la, dj = jax.jvp(lambda v: _layer_at(cfg, geo, ts, v), (u0,), (jnp.ones_like(u0),))
-        j = la["j"]
+        j, j_t = la["j"], jax.jvp(lambda t: _layer_at(cfg, geo, t, u0)["j"], (ts,), (jnp.ones_like(ts),))[1]
+        follow = jnp.where(dj["j"] > 0, j_t / jnp.maximum(dj["j"], 1e-300), 0.0)  # V/K by which the voltage falls as the surface warms at a fixed current
         c = jnp.where(inside, jnp.maximum(dj["j"], 0.02 * j / u0), j / u0)
         face = (gl + gr == 1.0) * 1.0
-        out.append(dict(face=face, conductance=c, u=u, source=face * jnp.where(gl > 0, 1.0, -1.0) * (j - c * u0) * inside, te=la["te"], j=jnp.where(inside, j, j * u / u0)))
+        out.append(dict(face=face, conductance=c, u=u, source=face * jnp.where(gl > 0, 1.0, -1.0) * (j - c * u0) * inside, te=la["te"], j=jnp.where(inside, j, j * u / u0), ts=ts, follow=follow))
     return out
 
 

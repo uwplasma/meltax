@@ -490,6 +490,29 @@ def test_the_held_rod_end_takes_the_temperature_of_the_rod_beyond_the_domain():
     assert np.all(np.isfinite(np.asarray(s.T))) and np.ptp(np.asarray(s.T)[held]) < 1e-9 and np.asarray(s.T)[held][0] != 2500.0
 
 
+def test_between_field_updates_a_warmed_surface_keeps_its_current_and_is_heated_at_the_lower_voltage():
+    from meltax.arc import _cut, _layer_at, _layer_heat
+    cfg = Arc(edges=uniform((24, 24, 18), (0.024, 0.024, 0.018)), cathode="thermionic", sheath=True, tip_radius=1e-3, cathode_work_function=2.6, richardson=5e4)
+    geo = setup(cfg)
+    gas, z = jnp.asarray(geo["gasmask"]) > 0, jnp.asarray(geo["z"])[None, None, :]
+    T = jnp.where(gas, 12000.0, jnp.where(z < cfg.tips[0][2] + 2e-3, 2500.0, 2000.0))  # cold enough to need a layer voltage well inside the model's range
+    phi = jnp.zeros(cfg.shape)
+    for _ in range(12):
+        em = fields(cfg, geo, T, phi)
+        phi = em["phi_next"]
+    la, ax, warm = em["layer"][2], 2, jnp.where(gas, T, T + 10.0)  # the faces under the tip, and the rod 10 K warmer than at the field update
+    face = np.asarray(la["face"] * (la["j"] > 0.5 * jnp.max(la["j"] * la["face"]))) > 0  # those that carry most of the current
+    assert face.sum() > 4 and float(jnp.min(la["follow"][face])) > 0.0  # V/K: a warmer surface needs less voltage for its current
+    ts = jnp.where(_cut(geo["gasmask"], ax, 0, -1) > 0, _cut(warm, ax, 1, 0), _cut(warm, ax, 0, -1))
+    held, followed = (np.asarray(_layer_at(cfg, geo, ts, la["u"] - f * la["follow"] * 10.0)["j"])[face] / np.asarray(la["j"])[face] - 1.0 for f in (0.0, 1.0))
+    assert np.all(held > 0.02) and np.max(np.abs(followed)) < 0.2 * np.min(held)  # at the held voltage the current would rise by 6 %; at the followed one it stays to second order
+    lh = _layer_heat(cfg, geo, warm, em["layer"], ax)
+    want = _layer_at(cfg, geo, ts, la["u"] - la["follow"] * 10.0)
+    assert np.allclose(np.asarray(lh[1])[face], np.asarray(want["q"] / want["j"])[face], rtol=1e-12)  # the tungsten's share is that of the followed voltage
+    assert np.allclose(np.asarray(lh[1] + lh[2] + lh[0]["work"])[face], np.asarray(la["u"])[face], rtol=1e-12)  # and the face's power is still split exactly
+    assert np.allclose(np.asarray(_layer_heat(cfg, geo, T, em["layer"], ax)[1])[face], np.asarray(la["j"] * 0 + _layer_at(cfg, geo, la["ts"], la["u"])["q"] / la["j"])[face], rtol=1e-9)  # nothing changes at the update itself
+
+
 def test_the_surface_passes_from_bare_to_activated_over_emit_width():
     from meltax.arc import _layer_at
     hot = Arc(edges=uniform((16, 16, 12), (0.016, 0.016, 0.012)), cathode="thermionic", tip_radius=1e-3, sheath=True, cathode_work_function=2.6, richardson=5e4, cathode_cooling=2.6, emit_above=3323.0)
