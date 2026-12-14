@@ -44,7 +44,7 @@ current.
   the electrons entering the gas; the gas does not otherwise conduct heat to the rod. With `emit_above` the
   surface emits with `cathode_work_function` only above that temperature (3323 K, molten thoria, in Javidi
   Shirvan, Choquet and Nilsson, J. Phys. D 49, 485201, 2016) and as the tungsten of `bare` below it. The passage
-  between the two is smooth over `emit_width` (50 K); from 12.5 to 50 K the 200 A arc changes by about 2 %, and
+  between the two is smooth over `emit_width` (50 K); from 12.5 to 50 K the jet of the 200 A arc changes by about 2 %, and
   at 5 K the surface locks onto the switch temperature and the run does not settle. The layer
   model has no solution under about 5.5 V, where its table passes to bare thermionic emission; under
   `sheath_floor` (3 V) and beyond the 60 V end of the table the face is ohmic. In those ranges the monitor

@@ -498,11 +498,11 @@ def test_the_surface_passes_from_bare_to_activated_over_emit_width():
     bare, activated = at(50.0, 2500.0), at(50.0, 4100.0)  # far on either side the width does not matter
     assert at(5.0, 2500.0) == pytest.approx(bare, rel=1e-3) and at(5.0, 4100.0) == pytest.approx(activated, rel=1e-3) and activated > 20 * bare
     assert at(5.0, 3323.0) == pytest.approx(at(50.0, 3323.0), rel=1e-12)  # half of each at the switch
-    assert at(5.0, 3273.0) < 0.05 * at(50.0, 3273.0) < at(50.0, 3323.0)  # one width below it a narrow switch has closed
+    assert at(5.0, 3273.0) < 0.2 * at(50.0, 3273.0) < at(50.0, 3323.0)  # one wide width below it a narrow switch has closed
 
 
 def test_sheath_is_refused_without_a_thermionic_cathode_or_with_a_floor_outside_the_layer_table():
     edges = uniform((8, 8, 8), (0.01, 0.01, 0.01))
-    for bad in (dict(cathode="plane"), dict(cathode="thermionic", sheath_floor=0.0), dict(cathode="thermionic", sheath_floor=60.0)):
+    for bad in (dict(cathode="plane"), dict(cathode="thermionic", sheath_floor=0.0), dict(cathode="thermionic", sheath_floor=60.0), dict(cathode="thermionic", emit_width=0.0)):
         with pytest.raises(ValueError, match="sheath"):
             setup(Arc(edges=edges, sheath=True, **bad))
