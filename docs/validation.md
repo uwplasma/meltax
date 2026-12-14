@@ -94,10 +94,11 @@ measured on the melt in question.
   against 294 m/s and 13.3 V; a tip that emits only above 3323 K gives about 500 m/s and 19 V in a run that had
   not settled. With that tip the arc attaches on the flat end of the cathode, and the jet follows the radius of
   the flat end, which the reference does not give. The rod-to-anode voltage is 4 to 6 V high in every variant.
-  In a shorter domain (4 mm gap) the jet of that arc changes by 1 to 4 % with the cooling work function
-  (2.6 to 4 V), the grid (0.2 to 0.14 mm), the temperature of the holder of a 30 mm rod (300 to 1000 K) and
-  the width of the switch (12.5 to 50 K), and falls from 500 to 140 m/s as the flat end widens from 0.33 to
-  0.9 mm. The arc attaches within 0.2 mm of the flat end; the activated-cathode model of Javidi Shirvan
+  In a shorter domain (4 mm gap) the jet of that arc changes by 1 to 2 % with the cooling work function
+  (2.6 to 3.5 V, over which the voltage rises by 1.8 V), the grid (0.2 to 0.14 mm), the temperature of the
+  holder of a 30 mm rod (300 to 1000 K) and the width of the switch (12.5 to 50 K), and falls from 500 to
+  140 m/s as the flat end widens from 0.33 to 0.9 mm. With a cooling work function of 4 V the gas at the tip
+  reaches 30 kK, the end of the argon table, and the run stops. The arc attaches within 0.2 mm of the flat end; the activated-cathode model of Javidi Shirvan
   (PhD thesis, Chalmers University of Technology, 2016, Sec. 4.2) attaches over about 23 % of the length of the
   tip at 200 A, and the photographs it cites show about 25 %.
   The default arc cases do not use this option.
