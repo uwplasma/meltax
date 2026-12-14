@@ -65,6 +65,7 @@ the boiling point, where evaporation removes heat that should melt metal. After 
 | 48 | 1 | 81 % |
 | 20 | 4 | 80 % |
 | 20 | 8 | 81 % |
+| 20 | 16 | 82 % |
 | 32 | 4 | 81 % |
 
 Evaporation accounts for most of the 12-cell deficit; between 20 and 32 uniform cells the stored heat differs by
@@ -80,9 +81,13 @@ cell, and the largest surface speed at 8 s rises as that cell thins:
 | 20 | 4 | 268 µm | 0.24 m/s | 3300 K |
 | 32 | 4 | 165 µm | 0.34 m/s | 3374 K |
 | 20 | 8 | 125 µm | 0.49 m/s | 3473 K |
+| 20 | 16 | 65 µm | 0.57 m/s | 3524 K |
 
 The horizontal spacing differs between these runs as well. The hottest metal is always in the top layer and its
-temperature rises with the speed. Below the top millimetre the largest speed stays between 0.19 and 0.22 m/s.
+temperature rises with the speed. At 20 cells across, the step from a 125 to a 65 µm top cell adds 0.08 m/s
+against 0.24 m/s for the step before it, so the surface speed appears to level off near 0.6 m/s on that horizontal
+grid. It still rises with time, by about 5 % between 4 and 8 s in the 65 µm run.
+Below the top millimetre the largest speed stays between 0.19 and 0.23 m/s.
 
 ## Surface flow
 
