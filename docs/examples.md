@@ -36,7 +36,7 @@ of the button rather than under the tips.
 
 ![Melt-pool section and surface flow](_static/pool.webp)
 
-`alloybot/pool_4x115.toml` on a 48-cell grid with a hearth contact conductance of 10⁴ W m⁻² K⁻¹, at steady state.
+`alloybot/pool_4x115.toml` on a uniform 48-cell grid (`pool.n=48 pool.top=1`) with a hearth contact conductance of 10⁴ W m⁻² K⁻¹, at steady state.
 Left: temperature on the centre section, the melt front (liquid fraction 0.5) in cyan and the liquid velocity.
 Right: speed and direction of the flow on the top surface, driven mostly by the temperature dependence of surface
 tension (Marangoni stress) away from the hot spots.
@@ -50,7 +50,7 @@ tension (Marangoni stress) away from the hot spots.
 The same button heated from room temperature for 8 s on the grid of the case file (32 cells across, top layer four
 times thinner), about half an hour on a laptop CPU
 (`make_media.py series examples/alloybot/pool_4x115.toml OUT.npz run.t_end=8.0 run.t_mix=0`). By the end 81 % of the
-button is liquid, and it is still melting. Left: top surface; right: centre section, with the melt front in cyan and
+button is liquid and the melt front has reached the hearth in places; the button is still melting. Left: top surface; right: centre section, with the melt front in cyan and
 the liquid velocity as arrows.
 
 The melted fraction depends on the grid, most of all on the thickness of the top layer. The surface temperature
@@ -71,8 +71,18 @@ Evaporation accounts for most of the 12-cell deficit; between 20 and 32 uniform 
 only two points of the arc energy, and the rest of the change comes from how the grid resolves the pool.
 
 The speed on the top surface is not converged on any of these grids. The Marangoni layer is thinner than the top
-cell, and the largest surface speed at 8 s rises as that cell thins: 0.13, 0.19, 0.34 and 0.49 m/s for top cells of
-667, 429, 165 and 125 µm. Below the top millimetre the largest speed stays between 0.19 and 0.22 m/s.
+cell, and the largest surface speed at 8 s rises as that cell thins:
+
+| cells across | `top` | top cell | largest surface speed | hottest metal |
+|---|---|---|---|---|
+| 32 | 1 | 667 µm | 0.13 m/s | 3046 K |
+| 48 | 1 | 429 µm | 0.19 m/s | 3136 K |
+| 20 | 4 | 268 µm | 0.24 m/s | 3300 K |
+| 32 | 4 | 165 µm | 0.34 m/s | 3374 K |
+| 20 | 8 | 125 µm | 0.49 m/s | 3473 K |
+
+The horizontal spacing differs between these runs as well. The hottest metal is always in the top layer and its
+temperature rises with the speed. Below the top millimetre the largest speed stays between 0.19 and 0.22 m/s.
 
 ## Surface flow
 

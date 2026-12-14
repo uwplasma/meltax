@@ -169,7 +169,7 @@ def movie(path, name, quantity="T", fps=10):
     q = dict(T=d["T"], speed=1e3 * np.sqrt((d["U"] ** 2).sum(1)), c=d["c"])[quantity]
     style = dict(T=("inferno", 300, 3300, "temperature (K)"), speed=("viridis", 0, np.percentile(q[:, m], 99.5), "flow speed (mm/s)"),
                  c=("viridis", 0, 1, "tracer mass fraction"))[quantity]
-    reach = max(1.0, 7.5 * float(np.percentile(np.sqrt((d["U"] ** 2).sum(1))[:, m], 99.5)))  # arrows stay inside the button
+    reach = max(1.0, 7.5 * float(np.percentile(np.sqrt((d["U"] ** 2).sum(1))[:, m], 99.5)))  # m/s per axis width: the fastest arrows span about an eighth of it
     with tempfile.TemporaryDirectory() as tmp:
         for i, t in enumerate(d["t"]):
             fig, ax = plt.subplots(1, 2, figsize=(8.8, 3.4), gridspec_kw=dict(width_ratios=(1, 1.25), wspace=0.3))
