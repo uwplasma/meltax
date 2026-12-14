@@ -20,7 +20,10 @@ class Gas(NamedTuple):
         s = jnp.clip((temperature - self.t0) / self.dt, 0.0, self.table.shape[0] - 1.000001)
         i = jnp.floor(s).astype(jnp.int32)
         v = self.table[i] + (s - i)[..., None] * (self.table[i + 1] - self.table[i])
-        return {k: jnp.exp(v[..., j]) if k in LOG else v[..., j] for j, k in enumerate(KEYS)}
+        out = {k: jnp.exp(v[..., j]) if k in LOG else v[..., j] for j, k in enumerate(KEYS)}
+        k0, k1 = self.table[i, KEYS.index("k")], self.table[i + 1, KEYS.index("k")]
+        out["kint"] = self.table[i, -1] + self.dt * (s - i) * (k0 + 0.5 * (s - i) * (k1 - k0))  # exact for the linear k, so its derivative is k at the nodes too
+        return out
 
 
 def load(name="argon_lte_1atm"):
