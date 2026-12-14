@@ -42,6 +42,22 @@ def test_tangents_of_one_field_update_and_one_step_match_finite_differences():
             assert abs(float(d[q]) - float(fd[q])) <= (1e-4 if k == "sigma_floor" else 1e-5) * scale, (k, q, float(d[q]), float(fd[q]))
 
 
+def test_reverse_derivatives_of_the_monitors_are_finite_with_cells_at_rest():
+    """The rods never move, and the square root in the Mach number has no derivative at zero speed."""
+    cfg = Arc(edges=TINY, rtol=1e-12, pcg_steps=4000)
+    geo, lin = linearise(cfg, dict(currents=(200.0,)))
+    s, _ = advance(cfg, geo, initial(geo), 20)
+
+    def monitor(p, key):
+        c, g = with_par(cfg, geo, lin, p)
+        return step(c, g, s, fields(c, g, s.T, s.phi))[1][key]
+    for key in ("mach", "u_max", "t_max"):
+        back = float(jax.grad(monitor)(lin[0], key)["currents"][0])
+        forward = float(jax.jvp(lambda p: monitor(p, key), (lin[0],), ({"currents": jnp.ones(1)},))[1])
+        print(key, back, forward)
+        assert np.isfinite(back) and abs(back - forward) <= 1e-8 * abs(forward), (key, back, forward)
+
+
 @pytest.mark.parametrize("names", [("cathode_work_function",), pytest.param(("currents", "cathode_cooling", "bare"), marks=pytest.mark.slow)])
 def test_tangents_through_the_near_cathode_layer_match_finite_differences(names):
     cfg = Arc(edges=uniform((16, 16, 12), (0.016, 0.016, 0.012)), cathode="thermionic", sheath=True, tip_radius=1e-3, rtol=1e-13, pcg_steps=4000,
