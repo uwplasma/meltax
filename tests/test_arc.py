@@ -416,6 +416,18 @@ def test_sheath_faces_carry_the_current_and_split_their_power_between_the_rod_an
     assert abs(float(jnp.sum(inside))) < 1e-9 * float(jnp.sum(jnp.abs(inside)))
 
 
+def test_a_march_with_the_layer_moves_the_rod_within_its_cap_and_reports_the_layer_monitors():
+    from meltax.arc import advance, initial
+    cfg = Arc(edges=uniform((16, 16, 12), (0.016, 0.016, 0.012)), cathode="thermionic", sheath=True, tip_radius=1e-3, t_cathode=3400.0, t_rod=3400.0, em_every=5)
+    geo = setup(cfg)
+    s0 = initial(geo)
+    s, mon = advance(cfg, geo, s0, 3)
+    rod = np.asarray(geo["gasmask"]) == 0
+    moved = np.abs(np.asarray(s.T) - np.asarray(s0.T))[rod]
+    assert np.all(np.isfinite(np.asarray(s.T))) and 0.0 < moved.max() <= 3 * cfg.em_every * cfg.dT_max / (16 * cfg.em_every) * (1 + 1e-12)
+    assert float(mon["sheath_0"]) > 0.0 and 0.0 <= float(mon["layer_residual"]) < 1.0 and np.isfinite(float(mon["layer_gap"]))
+
+
 def test_sheath_is_refused_without_a_thermionic_cathode_or_with_a_floor_outside_the_layer_table():
     edges = uniform((8, 8, 8), (0.01, 0.01, 0.01))
     for bad in (dict(cathode="plane"), dict(cathode="thermionic", sheath_floor=0.0), dict(cathode="thermionic", sheath_floor=60.0)):
