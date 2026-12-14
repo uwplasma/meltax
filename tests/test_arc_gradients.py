@@ -78,10 +78,12 @@ def test_window_gradient_with_a_thermionic_cathode_and_its_rod_matches_finite_di
     geo, lin = linearise(cfg, dict(currents=cfg.currents))
     s = advance(cfg, geo, initial(geo), 2)[0]
     means = lambda g, s: jnp.stack([jnp.sum(s.T * g["gasmask"]) / jnp.sum(g["gasmask"]), jnp.sum(s.T * g["held"]) / jnp.sum(g["held"])])  # gas, and the rod's held end
-    # one objective for both, to differentiate once: reverse mode through the conduction across the rod's surface and through the rod beyond the domain
-    value, grad = window_gradient(cfg, geo, lin, s, lambda c, g, s: jnp.sum(means(g, s)), {"currents": jnp.asarray(cfg.currents)}, 2)
     fd = _fd(cfg, "currents", 0.02, lambda c: {"m": means(setup(c), advance(c, setup(c), s, 2)[0])})["m"]
-    assert float(fd[0]) > 0.1 and float(fd[1]) > 0.1 and float(grad["currents"][0]) == pytest.approx(float(jnp.sum(fd)), rel=1e-4), float(value)
+    assert float(fd[0]) > 0.1 and float(fd[1]) > 0.1
+    # One reverse pass for both, each mean over its own finite difference: reverse mode through the conduction across the
+    # rod's surface and through the rod beyond the domain. An error of 1e-4 in either part moves the sum from 2 by as much.
+    value, grad = window_gradient(cfg, geo, lin, s, lambda c, g, s: jnp.sum(means(g, s) / fd), {"currents": jnp.asarray(cfg.currents)}, 2)
+    assert float(grad["currents"][0]) == pytest.approx(2.0, rel=5e-5), float(value)
 
 
 @pytest.mark.slow
