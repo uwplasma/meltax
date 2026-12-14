@@ -23,7 +23,7 @@ classifiers = [
 meltax = "meltax.cli:main"
 
 [project.optional-dependencies]
-dev = ["pytest", "pytest-cov", "ruff"]
+dev = ["pytest", "pytest-cov", "pytest-xdist", "ruff"]
 docs = ["sphinx", "furo", "myst-parser"]
 
 [tool.hatch.version]
