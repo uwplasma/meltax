@@ -133,6 +133,7 @@ class Arc:
     emit_above: float = 0.0  # K, with `sheath` a surface emits with `cathode_work_function` only above this, and as tungsten below (3323 K: molten thoria, Javidi Shirvan et al. 2016)
     bare: tuple = (4.5, 6.0e5)  # V and A m^-2 K^-2: work function and emission constant of the tungsten surface below `emit_above`
     sheath_floor: float = 3.0  # V, least layer voltage at which the layer's conductance is taken
+    sheath_step: float = 4.0  # V, most the layer voltages move per field update (current-weighted rms): the potential linearised about next goes that far towards the solution
     cold_emission: float = 0.0  # thermionic cathode: 1, emitted electrons enter the gas at the surface temperature; 0, at the gas temperature (heated in the sheath, which is not resolved)
     gas: str = "argon_lte_1atm_menart"  # Menart and Malik net emission (lines and continuum); other tables in meltax/data
 
@@ -146,7 +147,7 @@ class State(NamedTuple):
     u: jax.Array  # (3, nx, ny, nz) cell velocities
     F: tuple  # face mass fluxes rho u, one array per axis
     p: jax.Array
-    phi: jax.Array
+    phi: jax.Array  # the potential the next field update starts from and, with a near-cathode layer, linearises about
 
 
 @lru_cache(maxsize=8)
@@ -671,14 +672,18 @@ def fields(cfg, geo, T, phi0):
     Jf = tuple(so - f for so, f in zip(source, _gradient_flux(c, PHI_ENDS, phi)))
     extra = {}
     if layer is not None:  # the heat terms take the voltages of this potential, not of the one linearised about
-        layer, amps, off, gap = _layer(cfg, geo, T, phi), 0.0, 0.0, 0.0
+        about, layer, amps, off, gap, moved = layer, _layer(cfg, geo, T, phi), 0.0, 0.0, 0.0, 0.0
         for ax, la in enumerate(layer):
             area = la["face"] * _cut(_volume(w) / _r(w[ax], ax) * jnp.ones_like(T), ax, 1, 0)
             ja = Jf[ax][_interior(ax)] * jnp.where(_cut(geo["gasmask"], ax, 0, -1) > 0, 1.0, -1.0) * area  # A from the gas into the tungsten through each layer face
             lh = _layer_heat(cfg, geo, T, layer, ax)
             amps, off = amps + jnp.sum(jnp.abs(ja)), off + jnp.sum(jnp.abs(ja - la["j"] * area))
-            gap = gap + jnp.sum(ja * (lh[2] - 3.2 * KB / QE * lh[0]["te"]))
-        extra = dict(layer_residual=off / jnp.maximum(amps, 1e-300), layer_gap=gap)
+            gap, moved = gap + jnp.sum(ja * (lh[2] - 3.2 * KB / QE * lh[0]["te"])), moved + jnp.sum(jnp.abs(ja) * (la["u"] - about[ax]["u"]) ** 2)
+        # A face at saturated emission is nearly a current source in the linearisation, and far from the voltages linearised
+        # about the solution can leave the range in which that holds; the next update therefore linearises about a
+        # potential at most sheath_step (rms over the current) away, which reaches the same fixed point.
+        damp = jnp.minimum(1.0, cfg.sheath_step / jnp.sqrt(jnp.maximum(moved / jnp.maximum(amps, 1e-300), 1e-300)))
+        extra = dict(layer_residual=off / jnp.maximum(amps, 1e-300), layer_gap=gap, phi_next=phi0 + damp * (phi - phi0))
     J = jnp.stack([_centre(Jf[ax], ax) for ax in range(3)]) + geo["plane_j"]
     joule = 0.0
     for ax in range(3):  # each face dissipates J times the potential jump, shared by its two cells (a boundary face: one cell)
@@ -796,7 +801,7 @@ def step(cfg: Arc, geo, s: State, em):
     iz = geo["planes"][1]
     for k, sec in enumerate(geo["sectors"]):  # largest downward speed at mid-height in each electrode's sector
         mon[f"jet_sector_{k}"] = jnp.max(-u[2][:, :, iz] * sec)
-    return State(T, u, F, p, em["phi"]), mon
+    return State(T, u, F, p, em.get("phi_next", em["phi"])), mon
 
 
 def advance(cfg: Arc, geo, s: State, n: int):
