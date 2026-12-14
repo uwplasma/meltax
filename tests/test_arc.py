@@ -565,3 +565,23 @@ def test_sheath_is_refused_without_a_thermionic_cathode_or_with_a_floor_outside_
     for bad in (dict(cathode="plane"), dict(cathode="thermionic", sheath_floor=0.0), dict(cathode="thermionic", sheath_floor=60.0), dict(cathode="thermionic", emit_width=0.0)):
         with pytest.raises(ValueError, match="sheath"):
             setup(Arc(edges=edges, sheath=True, **bad))
+
+
+@pytest.mark.parametrize("t_gas, t_rod", [(250.0, 200.0), (32000.0, 31000.0)])
+def test_rod_faces_conduct_with_the_end_conductivity_when_both_temperatures_lie_beyond_the_table(t_gas, t_rod):
+    """Beyond an end of the table the conductivity is the end value and its integral stops growing, so the mean
+    conductivity between the two temperatures of a rod face, (S2 - S1) / (T2 - T1), must not be taken as zero."""
+    from meltax.arc import _diffusion
+    cfg = Arc(edges=uniform((16, 16, 12), (0.016, 0.016, 0.012)), cathode="thermionic", tip_radius=1e-3)
+    geo = setup(cfg)
+    g, gas, w = geo["gasmask"], geo["gas"], widths(cfg)
+
+    def conduction(scale, faces=True):
+        T = jnp.where(g > 0, t_gas, t_rod) * scale
+        pr = gas(T)
+        return _diffusion(T, pr["k"], w, geo["anode_T"], *((g, pr["kint"], False) if faces else ()))
+    with_faces, plain = conduction(1.0), conduction(1.0, faces=False)
+    assert float(jnp.max(jnp.abs(plain))) > 0 and np.allclose(with_faces, plain, rtol=1e-12, atol=1e-12 * float(jnp.max(jnp.abs(plain))))  # one conductivity everywhere
+    total = lambda a: jnp.sum(conduction(a) ** 2)
+    back, forward = float(jax.grad(total)(1.0)), float(jax.jvp(total, (1.0,), (1.0,))[1])
+    assert np.isfinite(back) and abs(back - forward) <= 1e-10 * abs(forward), (back, forward)

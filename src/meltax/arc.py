@@ -197,9 +197,9 @@ def _diffusion(q, k, w, z_wall, gas=None, potential=None, insulated=False):
         if gas is not None:
             gp, sp = _pad(gas, ax), _pad(potential, ax)
             gl, gr = _cut(gp, ax, 0, -1), _cut(gp, ax, 1, 0)
-            dq = jnp.diff(qp, axis=ax)
-            mean = jnp.diff(sp, axis=ax) / jnp.where(jnp.abs(dq) > 1.0, dq, 1.0)
-            mean = jnp.where(jnp.abs(dq) > 1.0, mean, jnp.where(gl > 0, _cut(kp, ax, 0, -1), _cut(kp, ax, 1, 0)))
+            dq, ds = jnp.diff(qp, axis=ax), jnp.diff(sp, axis=ax)
+            apart = (jnp.abs(dq) > 1.0) & (ds != 0.0)  # ds = 0: both temperatures beyond one end of the table, where k is the end value
+            mean = jnp.where(apart, ds / jnp.where(apart, dq, 1.0), jnp.where(gl > 0, _cut(kp, ax, 0, -1), _cut(kp, ax, 1, 0)))
             face = gl + gr == 1.0
             mean = jnp.where(face, mean, 1.0)  # elsewhere unused, and zero on the domain's faces: 1 / mean would give reverse mode 0 times infinity
             rl = jnp.where(face & (gl > 0), _cut(wp, ax, 0, -1) / (2 * mean), rl)
