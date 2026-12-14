@@ -36,7 +36,7 @@ of the button rather than under the tips.
 
 ![Melt-pool section and surface flow](_static/pool.webp)
 
-`alloybot/pool_4x115.toml` on a 48-cell grid with a hearth contact conductance of 10⁴ W m⁻² K⁻¹, at steady state.
+`alloybot/pool_4x115.toml` on a uniform 48-cell grid (`pool.n=48 pool.top=1`) with a hearth contact conductance of 10⁴ W m⁻² K⁻¹, at steady state.
 Left: temperature on the centre section, the melt front (liquid fraction 0.5) in cyan and the liquid velocity.
 Right: speed and direction of the flow on the top surface, driven mostly by the temperature dependence of surface
 tension (Marangoni stress) away from the hot spots.
@@ -47,19 +47,42 @@ tension (Marangoni stress) away from the hot spots.
 <video src="_static/melting.mp4" autoplay loop muted playsinline width="100%"></video>
 ```
 
-The same button heated from room temperature for 8 s on the 32-cell grid of the case file, about 20 minutes on a
-laptop CPU (`make_media.py series examples/alloybot/pool_4x115.toml OUT.npz run.t_end=8.0 run.t_mix=0`). By the end
-79 % of the button is liquid. Left: top surface; right: centre section, with the melt front in cyan and the liquid
-velocity as arrows.
+The same button heated from room temperature for 8 s on the grid of the case file (32 cells across, top layer four
+times thinner), about half an hour on a laptop CPU
+(`make_media.py series examples/alloybot/pool_4x115.toml OUT.npz run.t_end=8.0 run.t_mix=0`). By the end 81 % of the
+button is liquid and the melt front has reached the hearth in places; the button is still melting. Left: top surface; right: centre section, with the melt front in cyan and
+the liquid velocity as arrows.
 
 The melted fraction depends on the grid, most of all on the thickness of the top layer. The surface temperature
 under an arc spot lies half a cell above the top cell centre, and on a coarse grid that half cell puts the spots at
-the boiling point, where evaporation removes heat that should melt metal: 12 and 20 cells across give 60 % and 72 %.
-Evaporation accounts for most of the 12-cell deficit; between 20 and 32 cells the stored heat differs by only two
-points of the arc energy, and the rest of the change comes from how the grid resolves the pool. A thinner top layer
-is the cheaper remedy: 20 cells with `pool.top=4` and `pool.top=8` give 80 % and 81 %, so the 32-cell value is
-itself about two points low. These are values at 8 s of a button that is still melting, by about two points every
-0.25 s.
+the boiling point, where evaporation removes heat that should melt metal. After 8 s:
+
+| cells across | `top` | melted |
+|---|---|---|
+| 12 | 1 | 60 % |
+| 20 | 1 | 72 % |
+| 32 | 1 | 79 % |
+| 48 | 1 | 81 % |
+| 20 | 4 | 80 % |
+| 20 | 8 | 81 % |
+| 32 | 4 | 81 % |
+
+Evaporation accounts for most of the 12-cell deficit; between 20 and 32 uniform cells the stored heat differs by
+only two points of the arc energy, and the rest of the change comes from how the grid resolves the pool.
+
+The speed on the top surface is not converged on any of these grids. The Marangoni layer is thinner than the top
+cell, and the largest surface speed at 8 s rises as that cell thins:
+
+| cells across | `top` | top cell | largest surface speed | hottest metal |
+|---|---|---|---|---|
+| 32 | 1 | 667 µm | 0.13 m/s | 3046 K |
+| 48 | 1 | 429 µm | 0.19 m/s | 3136 K |
+| 20 | 4 | 268 µm | 0.24 m/s | 3300 K |
+| 32 | 4 | 165 µm | 0.34 m/s | 3374 K |
+| 20 | 8 | 125 µm | 0.49 m/s | 3473 K |
+
+The horizontal spacing differs between these runs as well. The hottest metal is always in the top layer and its
+temperature rises with the speed. Below the top millimetre the largest speed stays between 0.19 and 0.22 m/s.
 
 ## Surface flow
 
