@@ -327,8 +327,8 @@ def _segment_field(points, a, b, core):
 
 def setup(cfg: Arc):
     """Grid, cathode geometry, current sinks, rod fields and elliptic operators for `cfg`."""
-    if cfg.sheath and (cfg.cathode != "thermionic" or not 0.0 < cfg.sheath_floor < 60.0):
-        raise ValueError("sheath needs cathode = 'thermionic' and 0 < sheath_floor < 60 V")
+    if cfg.sheath and (cfg.cathode != "thermionic" or not 0.0 < cfg.sheath_floor < 60.0 or cfg.emit_width <= 0.0):
+        raise ValueError("sheath needs cathode = 'thermionic', 0 < sheath_floor < 60 V and emit_width > 0")
     n, w = cfg.shape, widths(cfg)
     x, y, z = (0.5 * (np.asarray(e)[1:] + np.asarray(e)[:-1]) for e in cfg.edges)
     pts, vol = np.stack(np.meshgrid(x, y, z, indexing="ij"), -1), _volume(w)
