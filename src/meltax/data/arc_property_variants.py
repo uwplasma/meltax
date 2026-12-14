@@ -11,6 +11,15 @@ Menart and Malik, Fig. 2 (p. 871): pure argon, 1 atm, 0.03-2.5 um, lines and con
 asterisk markers read at every 1 kK from a 300 dpi page image (+-0.03 decade). Our default (Cram 1985, Fig. 1(a), lines
 only, 1 mm cylinder) agrees at 10 and 15 kK and is 2 to 3 times lower at 18-25 kK, where the continuum Cram leaves out
 matters. Writes argon_lte_1atm_menart.npz; below 7 kK the default is scaled by the ratio at 7 kK.
+
+Second ionisation. The tables above have no Ar2+ (see make_argon_table.py), which at 1 atm is 7 % of the heavy
+particles at 22 kK and half of them at 26 kK. saha() gives the composition of Ar, Ar+, Ar2+ and electrons with the
+partition functions of the lowest terms (NIST levels) and no lowering of the ionisation energies; without Ar2+ it
+returns the density of the tables to four figures and their specific heat within 1 % up to 20 kK. Writes
+argon_lte_1atm_ar2.npz: the Menart table with its density multiplied by the ratio of the two compositions, its
+specific heat raised by their difference, and its enthalpy rebuilt as the integral of the specific heat. Viscosity,
+thermal and electrical conductivity and net emission are NOT corrected: above about 21 kK they are still those of
+singly ionised argon.
 """
 from pathlib import Path
 
@@ -25,6 +34,43 @@ E_AXIS = [2.35, 1.82, 1.55, 1.18, 0.95, 0.84, 0.72, 0.63, 0.56, 0.50]  # 1e3 V/m
 
 MENART_T = np.arange(7, 26) * 1e3  # K
 MENART_LOG = [-1.75, -0.66, 0.30, 0.99, 1.63, 2.10, 2.53, 2.82, 3.05, 3.21, 3.31, 3.38, 3.45, 3.55, 3.62, 3.73, 3.85, 3.95, 4.01]  # log10 W cm^-3 sr^-1
+
+
+KB, QE, ME, H = 1.380649e-23, 1.602176634e-19, 9.1093837015e-31, 6.62607015e-34
+M_AR, E_ION = 39.948 * 1.66053906660e-27, (15.7596, 27.6297)  # kg; eV, Ar -> Ar+ and Ar+ -> Ar2+ (NIST)
+
+
+def saha(T, pressure=101325.0, second=True):
+    """Density, kg/m^3, specific enthalpy, J/kg (translation and ionisation), and the Ar2+ share of the heavy particles
+    of argon in equilibrium at T, K (an array): Ar, Ar+, electrons and, with `second`, Ar2+."""
+    T = np.asarray(T, float)
+    b = QE / (KB * T)  # 1/eV
+    q0 = 1.0 + 60.0 * np.exp(-11.6 * b)  # ground state and the 4s, 4p levels lumped at 11.6 eV
+    q1 = 4.0 + 2.0 * np.exp(-0.1775 * b)  # 2P 3/2, 1/2
+    q2 = 5.0 + 3.0 * np.exp(-0.1379 * b) + np.exp(-0.1947 * b) + 5.0 * np.exp(-1.737 * b) + np.exp(-4.124 * b)  # 3P 2, 1, 0; 1D; 1S
+    lam = (2.0 * np.pi * ME * KB * T / H**2) ** 1.5
+    s1 = 2.0 * lam * q1 / q0 * np.exp(-E_ION[0] * b)
+    s2 = 2.0 * lam * q2 / q1 * np.exp(-E_ION[1] * b) * second
+    n = pressure / (KB * T)
+    lo, hi = np.full_like(T, 1.0), 0.75 * n  # electrons: at most two in three particles
+    for _ in range(200):  # bisection on charge balance, which rises through zero once in n_e
+        ne = np.sqrt(lo * hi)
+        n0 = (n - ne) / (1.0 + s1 / ne + s1 * s2 / ne**2)
+        more = n0 * s1 / ne + 2.0 * n0 * s1 * s2 / ne**2 > ne
+        lo, hi = np.where(more, ne, lo), np.where(more, hi, ne)
+    n1, n2 = n0 * s1 / ne, n0 * s1 * s2 / ne**2
+    rho = M_AR * (n0 + n1 + n2)
+    return rho, (2.5 * KB * T * n + QE * (n1 * E_ION[0] + n2 * sum(E_ION))) / rho, n2 / (n0 + n1 + n2)
+
+
+def second_ionisation(d):
+    """The table `d` with density, specific heat and enthalpy corrected for Ar2+ (see the module docstring)."""
+    T, p, dT = d["T"], float(d["pressure"]), 1.0
+    (r2, _, _), (r1, _, _) = saha(T, p), saha(T, p, False)
+    cp2, cp1 = ((saha(T + dT, p, s)[1] - saha(T - dT, p, s)[1]) / (2 * dT) for s in (True, False))
+    cp = d["cp"] + cp2 - cp1
+    h = d["h"][0] + np.concatenate([[0.0], np.cumsum(0.5 * (cp[1:] + cp[:-1]) * np.diff(T))])
+    return dict(d, rho=d["rho"] * r2 / r1, cp=cp, h=h)
 
 
 def hsu_sigma():
@@ -48,3 +94,4 @@ if __name__ == "__main__":
     d["nec"] = d["nec"] * ratio
     np.savez(DATA / "argon_lte_1atm_menart.npz", **d)
     print("argon_lte_1atm_menart", " ".join(f"{t:.0f}K:{r:.2f}" for t, r in zip(MENART_T[::2], np.interp(MENART_T[::2], d["T"], ratio))))
+    np.savez_compressed(DATA / "argon_lte_1atm_ar2.npz", **second_ionisation(d))

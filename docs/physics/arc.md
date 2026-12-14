@@ -65,6 +65,12 @@ current.
 - The anode is the flat plane $z = 0$. Its temperature can come from the pool, one way through `anode_field` or two
   ways through `meltax.coupled` ([coupling](coupled.md)), but a deformed pool surface does not change its shape.
 - Radiation is optically thin with the net emission coefficient of Menart and Malik (lines and continuum).
+- The argon table has no doubly ionised argon, which at 1 atm is 7 % of the heavy particles at 22 kK and half of
+  them at 26 kK: above about 21 kK its specific heat is 4 to 11 times too small and its density up to 30 % too
+  large. `gas = "argon_lte_1atm_ar2"` selects a table with the density, specific heat and enthalpy corrected by a
+  Saha composition; its viscosity, conductivities and net emission are still those of singly ionised argon. In the
+  200 A arc with a near-cathode layer, whose gas reaches 26 kK at the cathode tip, that correction raises the jet
+  by 7 % and leaves the peak temperature and the voltage as they were.
 
 ## Numerical method
 
