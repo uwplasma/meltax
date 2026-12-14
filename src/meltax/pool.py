@@ -319,6 +319,10 @@ def advect(q, uf, d):
     return out
 
 
+def _root(q):  # square root with finite derivatives where q = 0 (solid cells at rest, a uniform tracer)
+    return jnp.where(q > 0, jnp.sqrt(jnp.where(q > 0, q, 1.0)), 0.0)
+
+
 def _harm(a, b):  # harmonic mean, zero (with finite derivatives) where both vanish
     s = a + b
     return jnp.where(s > 0, 2 * a * b / jnp.where(s > 0, s, 1.0), 0.0)
@@ -833,7 +837,7 @@ class Pool:
     def _diagnose(self, s):
         T, f = self.thermo(s["h"], s["c"])
         liq, m = f > 0.99, self.metal > 0
-        speed = jnp.sqrt((s["U"] ** 2).sum(0))
+        speed = _root((s["U"] ** 2).sum(0))
         cm = jnp.sum(s["c"] * liq) / jnp.maximum(jnp.sum(liq), 1)
         leak = jnp.max(jnp.stack([jnp.max(jnp.abs(s["uf"][i]) * (_fmin(f, i) < 1e-6)) for i in range(3)]))
         P = [x.sum() * self.d[0] * self.d[1] for x in self.fluxes(T, self.conductivity(T, f, s["U"]), s["t"], c=s["c"])]
@@ -844,15 +848,15 @@ class Pool:
         top = self.metal[..., -1] > 0
         al = J.get("Al", 0.0) if self.film is not None else 0.0
         boil = M.vapour_pressure(Ts, self.vapour(s["c"])) >= 101325.0  # face at or above the boiling point
-        sd = lambda w: (jnp.sqrt(jnp.sum(w * dV * (s["c"] - jnp.sum(w * dV * s["c"]) / jnp.sum(w * dV)) ** 2) / jnp.maximum(jnp.sum(w * dV), 1e-30)))
+        sd = lambda w: _root(jnp.sum(w * dV * (s["c"] - jnp.sum(w * dV * s["c"]) / jnp.maximum(jnp.sum(w * dV), 1e-30)) ** 2) / jnp.maximum(jnp.sum(w * dV), 1e-30))
         fs = {} if "eta" not in s else dict(eta_min=jnp.min(s["eta"]), eta_max=jnp.max(s["eta"]), eta_over_H=jnp.max(jnp.abs(s["eta"])) / self.g["H"],
-                                            slope=jnp.max(jnp.hypot(*jnp.gradient(s["eta"], self.d[0]))))  # small-amplitude model: both << 1
+                                            slope=jnp.max(_root(sum(a**2 for a in jnp.gradient(s["eta"], self.d[0])))))  # small-amplitude model: both << 1
         return fs | dict(t=(s["t"]), P_arc=P[0], P_rad=P[1], P_hearth=P[2], P_side=P_side, H_total=((s["h"] * self.metal * dV).sum() * self.v["rho"]),
                     melt_fraction=((f * dV).sum() / (self.metal * dV).sum()), u_surface=(jnp.max(speed[..., -1] * liq[..., -1])), T_max=(jnp.max(jnp.where(m, T, 0))),
                     T_surf_mean=((Ts * self.metal[..., -1]).sum() / self.metal[..., -1].sum()), T_surf_max=(jnp.max(jnp.where(self.metal[..., -1] > 0, Ts, 0))), surface_residual=newton_residual,
                     al_loss_kg_s=((al * top).sum() * self.d[0] * self.d[1]), boil_fraction=((boil * top).sum() / top.sum()),
-                    u_max=(jnp.max(speed * liq)), u_rms=(jnp.sqrt(jnp.sum(speed**2 * liq) / jnp.maximum(jnp.sum(liq), 1))),
-                    cov=(jnp.sqrt(jnp.sum((s["c"] - cm) ** 2 * liq) / jnp.maximum(jnp.sum(liq), 1)) / jnp.maximum(cm, 1e-30)),
+                    u_max=(jnp.max(speed * liq)), u_rms=_root(jnp.sum(speed**2 * liq) / jnp.maximum(jnp.sum(liq), 1)),
+                    cov=_root(jnp.sum((s["c"] - cm) ** 2 * liq) / jnp.maximum(jnp.sum(liq), 1)) / jnp.maximum(cm, 1e-30),
                     c_mean=(jnp.sum(self.metal * dV * s["c"]) / jnp.sum(self.metal * dV)), c_sd=sd(self.metal), c_sd_liquid=sd(liq * 1.0),
                     skull_mean=(((1 - f) * self.metal * self.d[2]).sum() / self.metal[..., 0].sum()), leak=leak,
                     div=jnp.max(jnp.abs(sum(jnp.diff(s["uf"][i], axis=i) / self.d[i] for i in range(3)))))
