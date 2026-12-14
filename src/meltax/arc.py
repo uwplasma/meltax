@@ -527,7 +527,8 @@ def rod_end(cfg, t_in, s_in, s_out, current, n=100, radiate=1.0, full=False):
     Steady conduction along the rod with the Joule heating of `current` and grey-body radiation from its side to
     cfg.t_ambient (times `radiate`): (k A T')' + I^2 / (sigma A) - 2 pi R eps sigma_SB (T^4 - T_amb^4) = 0, with the
     tungsten properties of the rods in the domain. Second-order finite volumes on n cells. With `full`, also the largest
-    residual of the heat balance of a cell, W (the monitor `rod_residual`). Differentiable in every argument."""
+    residual of the heat balance of a cell, W (the monitor `rod_residual`). Checked for rods of 3.2 mm up to 0.1 m long
+    and 400 A; longer rods need more cells. Differentiable in every argument."""
     R = cfg.rod_radius
     area, h = jnp.pi * R**2, (cfg.rod_length - s_in) / n
     k = lambda T: 174.0 * (T / 300.0) ** -0.28
@@ -663,7 +664,7 @@ def attachment(cfg, geo, Jf, layer=None):
 
 def _held(cfg, geo, T):
     """Temperature of the held end of each conducting rod, cfg.t_rod or that of the rod beyond the domain (rod_end), and that solve's residual, W."""
-    if cfg.cathode != "thermionic" or not cfg.rod_length:
+    if cfg.cathode != "thermionic" or not cfg.rod_length or not geo["ends"]:
         return cfg.t_rod * geo["held"], 0.0
     rods = [(end, rod_end(cfg, jnp.sum(probe * T), sp, se, jnp.asarray(cfg.currents)[k], full=True)) for end, probe, sp, se, k in geo["ends"]]
     return sum(end * t for end, (t, _) in rods), jnp.max(jnp.stack([r for _, (_, r) in rods]))
