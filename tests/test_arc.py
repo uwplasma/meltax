@@ -516,6 +516,36 @@ def test_between_field_updates_a_warmed_surface_keeps_its_current_and_is_heated_
     assert np.allclose(np.asarray(_layer_heat(cfg, geo, T, em["layer"], ax)[1])[face], np.asarray(la["j"] * 0 + _layer_at(cfg, geo, la["ts"], la["u"])["q"] / la["j"])[face], rtol=1e-9)  # nothing changes at the update itself
 
 
+def test_argon_with_second_ionisation_keeps_the_table_below_15_kK_and_its_enthalpy_is_that_of_the_composition():
+    import importlib.util
+    from pathlib import Path
+
+    import meltax
+    data = Path(meltax.__file__).parent / "data"
+    spec = importlib.util.spec_from_file_location("variants", data / "arc_property_variants.py")
+    variants = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(variants)
+    old, new = (dict(np.load(data / f"argon_lte_1atm_{name}.npz")) for name in ("menart", "ar2"))
+    T, hot = old["T"], old["T"] >= 5000.0
+    rho1, h1, _ = variants.saha(T, second=False)
+    assert np.allclose(rho1[hot], old["rho"][hot], rtol=1e-3)  # without Ar2+ the composition is that of the table
+    cp1 = np.gradient(h1, T)
+    assert np.allclose(cp1[(T > 8e3) & (T < 2e4)], old["cp"][(T > 8e3) & (T < 2e4)], rtol=0.03)
+    for k in ("rho", "cp", "h"):  # nothing changes where there is no Ar2+, and the shipped file is the one the script writes
+        assert np.allclose(new[k][T <= 15e3], old[k][T <= 15e3], rtol=1e-3) and np.allclose(new[k], variants.second_ionisation(old)[k], rtol=1e-12)
+    for k in ("mu", "k", "sigma", "nec"):
+        assert np.array_equal(new[k], old[k])  # not corrected (see the script)
+    rho2, h2, share = variants.saha(T)
+    at = lambda t: int(np.argmin(np.abs(T - t)))
+    assert share[at(15e3)] < 1e-4 and 0.05 < share[at(22e3)] < 0.1 and 0.45 < share[at(26e3)] < 0.55 and share[at(30e3)] > 0.85
+    assert np.all(np.diff(new["h"]) > 0) and np.allclose(np.gradient(new["h"], T)[5:-5], new["cp"][5:-5], rtol=0.05)  # dh/dT = cp
+    # the enthalpy gained between 15 and 30 kK is that of the composition: translation, and ionisation once more for 88 % of the atoms
+    assert new["h"][at(30e3)] - new["h"][at(15e3)] == pytest.approx(h2[at(30e3)] - h2[at(15e3)], rel=0.02)
+    assert new["cp"][at(26e3)] > 8 * old["cp"][at(26e3)] and new["rho"][at(26e3)] == pytest.approx(0.8 * old["rho"][at(26e3)], rel=0.02)
+    gas = load("argon_lte_1atm_ar2")
+    assert float(gas(jnp.asarray(26e3))["cp"]) == pytest.approx(new["cp"][at(26e3)], rel=1e-9)
+
+
 def test_the_surface_passes_from_bare_to_activated_over_emit_width():
     from meltax.arc import _layer_at
     hot = Arc(edges=uniform((16, 16, 12), (0.016, 0.016, 0.012)), cathode="thermionic", tip_radius=1e-3, sheath=True, cathode_work_function=2.6, richardson=5e4, cathode_cooling=2.6, emit_above=3323.0)
