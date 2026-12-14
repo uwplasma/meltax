@@ -50,12 +50,13 @@ meltax run examples/free_arc.toml "arc.currents=[300.0]" --out hsu300
 meltax run examples/alloybot/pool_4x115.toml pool.n=24 run.t_end=5.0
 ```
 
-- Every input key is listed in the [input reference](docs/inputs.md), which is generated from the code.
+- Every input key is listed in the input reference of the documentation, which is generated from the code when the
+  docs are built.
 
 ## Gradients
 
 The pool can be differentiated through its time march. This example heats the furnace button for 0.5 s and
-returns the derivative of its mean temperature with respect to four inputs, in about 30 s on a laptop:
+returns the derivatives of its mean temperature with respect to multipliers of four inputs, in about 30 s on a laptop:
 
 ```python
 import jax, jax.numpy as jnp
@@ -137,7 +138,7 @@ results are predictions.
 
 ## Documentation
 
-[`docs/`](docs/index.md) covers [getting started](docs/getting_started.md), the [inputs](docs/inputs.md), the
+[`docs/`](docs/index.md) covers [getting started](docs/getting_started.md), the inputs, the
 [examples](docs/examples.md), the physics and its assumptions, and [validation](docs/validation.md). To build
 it:
 
@@ -162,6 +163,6 @@ New physics comes with a test against an analytic or published result that runs 
 Cite meltax with the metadata in [CITATION.cff](CITATION.cff), and cite the papers behind the cases and
 properties you use; each case file names its source.
 
-## License
+## Licence
 
 MIT, see [LICENSE](LICENSE).
