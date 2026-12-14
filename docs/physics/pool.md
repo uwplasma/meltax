@@ -45,7 +45,7 @@ map, and $\mathbf B$ from all currents, including the electrode rods, by Biot-Sa
   step from 20 to 32 cells. Use `top` above 1 on coarse grids, and check the result against a thinner top layer.
 - The speed and the temperature of the top surface are not grid-converged in that example. At 8 s the largest
   surface speed rises from 0.13 to 0.57 m/s and the hottest metal from 3046 to 3524 K as the top cell thins from 667
-  to 65 µm, levelling off at the thin end, while the largest speed below the top millimetre stays near 0.2 m/s
+  to 65 µm, with a smaller step at the thin end, while the largest speed below the top millimetre stays near 0.2 m/s
   (table in the [examples](../examples.md)).
 - The flow is laminar unless `les` turns on the WALE subgrid model (Nicoud and Ducros, Flow Turbul. Combust. 62,
   183, 1999).

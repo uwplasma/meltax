@@ -85,7 +85,8 @@ cell, and the largest surface speed at 8 s rises as that cell thins:
 
 The horizontal spacing differs between these runs as well. The hottest metal is always in the top layer and its
 temperature rises with the speed. At 20 cells across, the step from a 125 to a 65 µm top cell adds 0.08 m/s
-against 0.24 m/s for the step before it, so the surface speed is levelling off near 0.6 m/s on that horizontal grid.
+against 0.24 m/s for the step before it, so the surface speed appears to level off near 0.6 m/s on that horizontal
+grid. It still rises with time, by about 5 % between 4 and 8 s in the 65 µm run.
 Below the top millimetre the largest speed stays between 0.19 and 0.23 m/s.
 
 ## Surface flow
