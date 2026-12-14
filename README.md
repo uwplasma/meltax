@@ -128,6 +128,8 @@ results are predictions.
 
 ![Melt-pool section and surface flow](docs/_static/pool.webp)
 
+![Melting of the button over 8 s: top surface and centre section](docs/_static/melting.webp)
+
 ## Current limits
 
 - The four-cathode furnace does not yet reach a steady state with the thermionic cathode, so the furnace
