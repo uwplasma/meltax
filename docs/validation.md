@@ -87,4 +87,12 @@ measured on the melt in question.
   measured weld.
 - Arc gradients are checked against finite differences of the solver itself. That shows they are derivatives
   of the model; their use depends on the accuracy of the model.
+- The near-cathode layer (`sheath = true`) is tested for energy conservation across the cathode surface and
+  against published curves of the layer model itself (within 5 % of Benilov and Cunha 2002 in their form of the
+  equations; the 2005 form used by default gives heat-flux peaks 13 to 24 % lower). It does not yet reproduce the
+  200 A, 10 mm arc. On a 0.2 mm grid a uniformly emitting thoriated cathode gives a jet of 145 m/s and 17.2 V
+  against 294 m/s and 13.3 V; a tip that emits only above 3323 K gives about 500 m/s and 19 V in a run that had
+  not settled. With that tip the arc attaches on the flat end of the cathode, and the jet follows the radius of
+  the flat end, which the reference does not give. The rod-to-anode voltage is 4 to 6 V high in every variant.
+  The default arc cases do not use this option.
 - Metal vapour in the arc is not modelled.

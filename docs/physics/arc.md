@@ -32,6 +32,18 @@ current.
   is that of Lowke, Morrow and Haidar (J. Phys. D 30, 2033, 1997, Eqs. 8 and 9). The emitted electrons enter the
   gas at the gas temperature by default (`cold_emission = 0`, as if heated in the unresolved sheath); with
   `cold_emission = 1` they enter at the surface temperature of the tungsten. Values in between mix the two.
+- **Near-cathode layer (experimental, `sheath = true`):** with a thermionic cathode, every face between tungsten
+  and gas carries the current and heat of the sheath and ionization layer of Benilov, Cunha and Naidis (Plasma
+  Sources Sci. Technol. 14, 517, 2005, Appendix A), tabulated by `meltax.sheath` against the surface temperature
+  and the layer voltage. The layer voltage is the potential of the gas cell above that of the tungsten cell. Each
+  face's power is split between the tungsten (the layer's heat flux), the work function (`cathode_cooling`) and
+  the electrons entering the gas; the gas does not otherwise conduct heat to the rod. With `emit_above` the
+  surface emits with `cathode_work_function` only above that temperature (3323 K, molten thoria, in Javidi
+  Shirvan, Choquet and Nilsson, J. Phys. D 49, 485201, 2016) and as the tungsten of `bare` below it. Where the
+  layer model has no solution (voltages under about 5.5 V, or beyond the 60 V end of the table) the face is ohmic
+  and the monitor `layer_gap` gives the power handed to the electrons beyond the model; `layer_residual` is the
+  distance of the faces from the layer's current-voltage law. See [validation](../validation.md) for what this
+  option does and does not reproduce.
 - **Open faces:** total pressure zero on inflow and static pressure zero on outflow; inflowing gas at `t_ambient`.
 - **Magnetic field:** Biot-Savart values of $\mathbf A$ on the side and top faces, mirrored in the anode; the rods
   beyond the domain are carried as filaments; `b_uniform` adds an external field.
