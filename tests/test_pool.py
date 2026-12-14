@@ -1,4 +1,5 @@
 """Verification of meltax.pool against closed-form answers."""
+import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
@@ -282,3 +283,26 @@ def test_a_run_that_goes_invalid_halves_the_step_then_says_where():
     with pytest.raises(FloatingPointError, match="pool state became invalid.*last good state"):
         pool.run(pool.init(), 1.0, chunk=20)
     assert pool.retries >= 3
+
+
+@pytest.mark.parametrize("free_surface", [None, pytest.param(True, marks=pytest.mark.slow)])
+def test_reverse_derivatives_of_the_monitors_match_forward_ones(free_surface):
+    """Solid cells are at rest and the tracer starts uniform (and the free surface flat): the square roots in the speed,
+    the tracer spread and the surface slope have no derivative there, and one such term spoils every reverse derivative."""
+    H = 12e-3
+    pool = P.Pool(9.5e-3, H, P.electrodes(H), lambda t: jnp.full(4, 115.0), n=8, top=2.0, h_contact=1e4, free_surface=free_surface)
+    s0 = pool.march(pool.init(2300.0), 20, 1.0)  # a molten button with some flow
+    dt = float(pool.timestep(s0))
+    base = {k: jnp.asarray(1.0) for k in ("h_contact", "arc_efficiency", "dgamma_dT", "current")}
+
+    keys = ("u_max", "u_rms", "u_surface", "T_max", "T_surf_mean", "P_hearth", "P_rad", "H_total", "al_loss_kg_s", "c_sd", "cov") + (("slope",) if free_surface else ())
+
+    def monitors(par):
+        s = jax.lax.fori_loop(0, 5, lambda i, y: P.ssprk3(pool.euler, y, dt), dict(s0, par=par))
+        m = pool._diagnose({k: v for k, v in s.items() if k != "par"})
+        return jnp.stack([m[k] for k in keys])
+    forward = np.asarray(jax.jvp(monitors, (base,), ({k: jnp.asarray(float(k == "current")) for k in base},))[1])
+    weight = 1.0 / np.maximum(np.abs(forward), 1e-30) * (forward != 0)  # one reverse pass: every monitor that moves counts once
+    back = float(jax.grad(lambda par: jnp.sum(weight * monitors(par)))(base)["current"])
+    assert np.isfinite(back) and abs(back - np.sum(np.sign(forward))) <= 1e-6, (back, forward)
+    assert abs(forward[keys.index("u_max")]) > 1e-3 and abs(forward[keys.index("T_max")]) > 1e-2  # the comparison is not of zeros
