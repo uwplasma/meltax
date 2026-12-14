@@ -459,10 +459,10 @@ def test_rod_beyond_the_domain_follows_the_conduction_profile_and_balances_its_h
     assert joule > 50.0 and radiated > 50.0 and flux(0, 1) + joule == pytest.approx(flux(n - 1, n) + radiated, rel=1e-2)
     one = lambda c, n, t, amps: float(along(c, n)(jnp.asarray([t]), jnp.asarray([0.004]), jnp.asarray([amps]))[0])  # K, one millimetre along
     assert abs(one(cfg, 100, 3000.0, 200.0) - one(cfg, 200, 3000.0, 200.0)) < 1.0  # the default resolution is enough
-    long = replace(cfg, rod_length=0.1)  # 300 A in a long rod: hotter inside than at either end, where plain Newton from the conduction profile fails
+    long = replace(cfg, rod_length=0.1, t_holder=300.0)  # 400 A in a long rod: hotter inside than at either end, where Newton from the conduction profile fails
     t_in = jnp.asarray([2000.0, 2600.0, 3200.0, 3800.0])
-    ends = np.asarray(along(long, 100)(t_in, jnp.full(4, 0.004), jnp.full(4, 300.0)))
-    assert np.all(np.isfinite(ends)) and np.all(np.diff(ends) > 0) and abs(ends[0] - one(long, 200, 2000.0, 300.0)) < 10.0
+    ends, left = (np.asarray(a) for a in along(long, 100, full=True)(t_in, jnp.full(4, 0.004), jnp.full(4, 400.0)))
+    assert np.all(np.diff(ends) > 0) and left.max() < 1e-6 and abs(ends[0] - one(long, 200, 2000.0, 400.0)) < 5.0  # W left in the worst cell's heat balance
     d = jax.grad(lambda t: rod_end(cfg, t, 0.003, 0.004, 200.0))(jnp.asarray(3000.0))
     assert float(d) == pytest.approx((one(cfg, 100, 3001.0, 200.0) - one(cfg, 100, 2999.0, 200.0)) / 2.0, rel=1e-5)
 
@@ -476,16 +476,17 @@ def test_the_held_rod_end_takes_the_temperature_of_the_rod_beyond_the_domain():
     T = jnp.where(geo["gasmask"] > 0, 12000.0, 3600.0 - 2e5 * (z - cfg.tips[0][2]))  # the rod cools at 200 K/mm away from the tip
     end, probe, sp, se, k = geo["ends"][0]
     assert np.array_equal(np.asarray(end) > 0, held) and float(jnp.sum(probe)) == pytest.approx(1.0) and 0.0 < sp < se and k == 0
-    t_held = np.asarray(_held(cfg, geo, T))
+    t_held, left = (np.asarray(a) for a in _held(cfg, geo, T))
     want = float(rod_end(cfg, jnp.sum(probe * T), sp, se, 200.0))
-    assert np.allclose(t_held[held], want) and np.all(t_held[~held] == 0.0) and 300.0 < want < float(jnp.sum(probe * T))
-    assert np.all(np.asarray(_held(Arc(**base), setup(Arc(**base)), T))[held] == 2500.0)  # without a rod length: t_rod, as before
-    d = jax.jit(jax.grad(lambda c: jnp.sum(_held(replace(cfg, currents=(c,)), geo, T))))(200.0)  # a traced current, as in the gradient routines
+    assert np.allclose(t_held[held], want) and np.all(t_held[~held] == 0.0) and 300.0 < want < float(jnp.sum(probe * T)) and left < 1e-6
+    assert np.all(np.asarray(_held(Arc(**base), setup(Arc(**base)), T)[0])[held] == 2500.0)  # without a rod length: t_rod, as before
+    d = jax.jit(jax.grad(lambda c: jnp.sum(_held(replace(cfg, currents=(c,)), geo, T)[0])))(200.0)  # a traced current, as in the gradient routines
     assert np.isfinite(float(d)) and float(d) > 0.0
     for bad in (dict(rod_length=0.001), dict(rod_length=0.03, edges=uniform((8, 8, 6), (0.016, 0.016, 0.012)))):  # holder inside the domain; cells too coarse to probe the rod
         with pytest.raises(ValueError, match="rod_length"):
             setup(Arc(**{**base, **bad}))
-    s = solve(cfg, steps=2)[0]
+    s, _, history, _ = solve(cfg, steps=2)
+    assert history[-1]["rod_residual"] < 1e-6
     assert np.all(np.isfinite(np.asarray(s.T))) and np.ptp(np.asarray(s.T)[held]) < 1e-9 and np.asarray(s.T)[held][0] != 2500.0
 
 
