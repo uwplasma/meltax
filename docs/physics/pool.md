@@ -39,9 +39,10 @@ map, and $\mathbf B$ from all currents, including the electrode rods, by Biot-Sa
 - The free surface, when enabled, is linearised: valid while $\eta/H$ and the slope stay well below one. There is no
   contact-angle condition at its edge, and the heat and current maps do not follow its shape.
 - The top-face temperature is taken half a cell above the top cell centre, so the evaporation loss under an arc
-  spot depends on the thickness of the top layer. In the furnace example the melted fraction after 8 s is 60, 72 and
-  79 % on 12, 20 and 32 uniform cells, and 80 and 81 % on 20 cells with `top` of 4 and 8. Use `top` above 1 on coarse
-  grids.
+  spot depends on the thickness of the top layer. In the furnace example the melted fraction after 8 s of heating is
+  60, 72 and 79 % on 12, 20 and 32 uniform cells, and 80 and 81 % on 20 cells with `top` of 4 and 8. The excess
+  evaporation explains most of the 12-cell deficit and little of the step from 20 to 32 cells. Use `top` above 1 on
+  coarse grids, and check the result against a thinner top layer.
 - The flow is laminar unless `les` turns on the WALE subgrid model (Nicoud and Ducros, Flow Turbul. Combust. 62,
   183, 1999).
 - Properties of Ti-6Al-4V with a value, a range and a source for each (`meltax.metal.P`, listed in the

@@ -52,10 +52,14 @@ laptop CPU (`make_media.py series examples/alloybot/pool_4x115.toml OUT.npz run.
 79 % of the button is liquid. Left: top surface; right: centre section, with the melt front in cyan and the liquid
 velocity as arrows.
 
-The melted fraction needs a resolved top surface. The surface temperature under an arc spot lies half a cell above
-the top cell centre, and on a coarse grid that half cell puts the spots at the boiling point, where evaporation
-removes heat that should melt metal: 12 and 20 cells across give 60 % and 72 %. A thinner top layer is the cheaper
-remedy: 20 cells with `pool.top=4` and `pool.top=8` give 80 % and 81 %.
+The melted fraction depends on the grid, most of all on the thickness of the top layer. The surface temperature
+under an arc spot lies half a cell above the top cell centre, and on a coarse grid that half cell puts the spots at
+the boiling point, where evaporation removes heat that should melt metal: 12 and 20 cells across give 60 % and 72 %.
+Evaporation accounts for most of the 12-cell deficit; between 20 and 32 cells the stored heat differs by only two
+points of the arc energy, and the rest of the change comes from how the grid resolves the pool. A thinner top layer
+is the cheaper remedy: 20 cells with `pool.top=4` and `pool.top=8` give 80 % and 81 %, so the 32-cell value is
+itself about two points low. These are values at 8 s of a button that is still melting, by about two points every
+0.25 s.
 
 ## Surface flow
 
