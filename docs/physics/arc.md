@@ -32,6 +32,10 @@ current.
   is that of Lowke, Morrow and Haidar (J. Phys. D 30, 2033, 1997, Eqs. 8 and 9). The emitted electrons enter the
   gas at the gas temperature by default (`cold_emission = 0`, as if heated in the unresolved sheath); with
   `cold_emission = 1` they enter at the surface temperature of the tungsten. Values in between mix the two.
+- **Rod beyond the domain (`rod_length`):** a thermionic rod is cut by the top of the domain, and its last
+  millimetre is held at `t_rod`. With `rod_length`, the distance from the tip to the holder, that temperature is
+  instead computed from steady conduction along the rest of the rod to the holder at `t_holder`, with the Joule
+  heating of the arc current and grey-body radiation from the rod's side.
 - **Near-cathode layer (experimental, `sheath = true`):** with a thermionic cathode, every face between tungsten
   and gas carries the current and heat of the sheath and ionization layer of Benilov, Cunha and Naidis (Plasma
   Sources Sci. Technol. 14, 517, 2005, Appendix A), tabulated by `meltax.sheath` against the surface temperature
@@ -43,7 +47,9 @@ current.
   model has no solution under about 5.5 V, where its table passes to bare thermionic emission; under
   `sheath_floor` (3 V) and beyond the 60 V end of the table the face is ohmic. In those ranges the monitor
   `layer_gap` gives the power handed to the electrons beyond the model; `layer_residual` is the
-  distance of the faces from the layer's current-voltage law. See [validation](../validation.md) for what this
+  distance of the faces from the layer's current-voltage law. Each field update is a Newton step for the layer
+  voltages; the potential it linearises about moves at most `sheath_step` towards the last solution, which keeps
+  the iteration from alternating between two states when much of the rod is hot enough to emit. See [validation](../validation.md) for what this
   option does and does not reproduce.
 - **Open faces:** total pressure zero on inflow and static pressure zero on outflow; inflowing gas at `t_ambient`.
 - **Magnetic field:** Biot-Savart values of $\mathbf A$ on the side and top faces, mirrored in the anode; the rods
