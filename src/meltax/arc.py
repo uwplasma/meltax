@@ -591,7 +591,8 @@ def cathode_surface(cfg, geo, T, Jf, layer=None):
         cooling = j_e * cfg.cathode_work_function
         if layer is not None:
             la, to_rod, _ = _layer_heat(cfg, geo, T, layer, ax)
-            j_e, ions, cooling = j * (1.0 - la["ions"] / la["j"]), j * to_rod, 0.0 * j  # the layer's net heat, booked as `ion_heating`
+            into = _cut(Jf[ax], ax, 1, -1) * jnp.where(gl > 0, 1.0, -1.0)  # signed, from the gas into the tungsten, as the electrons' share in energy_terms
+            j_e, ions, cooling = j * (1.0 - la["ions"] / la["j"]), into * to_rod, 0.0 * j  # the layer's net heat, booked as `ion_heating`
         solid, gas = face * (ions - cooling - eps * STEFAN * ts**4), 0.0 * face
         pad = [(0, 0)] * 3
         pad[ax] = (0, 1)
@@ -634,9 +635,10 @@ def fields(cfg, geo, T, phi0):
     if layer is not None:  # the heat terms take the voltages of this potential, not of the one linearised about
         layer, amps, off, gap = _layer(cfg, geo, T, phi), 0.0, 0.0, 0.0
         for ax, la in enumerate(layer):
-            ja = jnp.abs(Jf[ax][_interior(ax)]) * la["face"] * _cut(_volume(w) / _r(w[ax], ax) * jnp.ones_like(T), ax, 1, 0)  # A through each layer face
+            area = la["face"] * _cut(_volume(w) / _r(w[ax], ax) * jnp.ones_like(T), ax, 1, 0)
+            ja = Jf[ax][_interior(ax)] * jnp.where(_cut(geo["gasmask"], ax, 0, -1) > 0, 1.0, -1.0) * area  # A from the gas into the tungsten through each layer face
             lh = _layer_heat(cfg, geo, T, layer, ax)
-            amps, off = amps + jnp.sum(ja), off + jnp.sum(jnp.abs(ja - jnp.where(la["face"] > 0, ja * la["j"] / jnp.maximum(jnp.abs(Jf[ax][_interior(ax)]), 1e-300), 0.0)))
+            amps, off = amps + jnp.sum(jnp.abs(ja)), off + jnp.sum(jnp.abs(ja - la["j"] * area))
             gap = gap + jnp.sum(ja * (lh[2] - 3.2 * KB / QE * lh[0]["te"]))
         extra = dict(layer_residual=off / jnp.maximum(amps, 1e-300), layer_gap=gap)
     J = jnp.stack([_centre(Jf[ax], ax) for ax in range(3)]) + geo["plane_j"]
@@ -1060,16 +1062,17 @@ def linearise(cfg: Arc, par, h=1e-6):
     Arc: currents, t_anode, j_max, tips, ...), by central differences of setup() with relative step h. Cell masks do not
     move with the tips, so a tip derivative is that of a piecewise smooth geometry (the masks held), not of the mesh."""
     geo, dgeo = setup(cfg), {}
-    keys = [k for k, v in geo.items() if isinstance(v, jax.Array) and v.dtype == jnp.float64]
+    flat = lambda g: {(k, q): v for k, d in g.items() for q, v in (d.items() if isinstance(d, dict) else [(None, d)])}  # one level of dicts: the layer tables
+    keys = [k for k, v in flat(geo).items() if isinstance(v, jax.Array) and v.dtype == jnp.float64]
     for k, v in par.items():
         v, d = np.asarray(v, float), {g: [] for g in keys}
         for i in np.ndindex(v.shape):
             e, dv = h * (abs(v[i]) or 1.0), np.zeros_like(v)
             dv[i] = e
-            pm = [setup(replace(cfg, **{k: _nested(v + sgn * dv)})) for sgn in (1, -1)]
+            pm = [flat(setup(replace(cfg, **{k: _nested(v + sgn * dv)}))) for sgn in (1, -1)]
             for g in keys:
                 d[g].append((pm[0][g] - pm[1][g]) / (2 * e))
-        dgeo[k] = {g: jnp.stack(a).reshape(v.shape + geo[g].shape) for g, a in d.items() if any(jnp.any(x != 0) for x in a)}
+        dgeo[k] = {g: jnp.stack(a).reshape(v.shape + a[0].shape) for g, a in d.items() if any(jnp.any(x != 0) for x in a)}
     return geo, ({k: jnp.asarray(v, jnp.float64) for k, v in par.items()}, dgeo)
 
 
@@ -1079,8 +1082,11 @@ def with_par(cfg, geo, lin, par):
     geo = dict(geo)
     for k, d in dgeo.items():
         dp = jnp.asarray(par[k]) - par0[k]
-        for g, v in d.items():
-            geo[g] = geo[g] + jnp.tensordot(dp, v, dp.ndim)
+        for (g, q), v in d.items():
+            if q is None:
+                geo[g] = geo[g] + jnp.tensordot(dp, v, dp.ndim)
+            else:
+                geo[g] = dict(geo[g], **{q: geo[g][q] + jnp.tensordot(dp, v, dp.ndim)})
     return _Par(cfg, par), geo
 
 

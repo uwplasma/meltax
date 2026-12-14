@@ -385,26 +385,32 @@ def test_sheath_faces_carry_the_current_and_split_their_power_between_the_rod_an
     else:  # after one update from a zero potential the faces are far from the law, and say so
         assert float(em["layer_residual"]) > 0.1 and float(attachment(cfg, geo, em["Jf"], em["layer"])[0]) > 5.0
     F = tuple(jnp.zeros(cfg.shape[:ax] + (cfg.shape[ax] + 1,) + cfg.shape[ax + 1:]) for ax in range(3))
-    for Tn in (T, jnp.where(gas, T, T + 150.0)):  # the split is exact at the voltages of this update, also after the rod has moved
-        source, tot = cathode_surface(cfg, geo, Tn, em["Jf"], em["layer"])
+    gaps = []
+    flip = dict(em, Jf=tuple(-f for f in em["Jf"]), layer=[dict(la, u=-la["u"]) for la in em["layer"]])  # every face's current and voltage reversed
+    for Tn, e in ((T, em), (jnp.where(gas, T, T + 150.0), em), (T, flip)):  # exact at the voltages of this update, after the rod has moved, and in reverse
+        source, tot = cathode_surface(cfg, geo, Tn, e["Jf"], e["layer"])
         assert float(tot["current"]) == pytest.approx(200.0, rel=1e-6)
         power, work, gap, amps = 0.0, 0.0, 0.0, 0.0
-        for ax, la in enumerate(em["layer"]):
+        for ax, la in enumerate(e["layer"]):
             inner = (slice(None),) * ax + (slice(1, -1),)
-            ja = jnp.abs(em["Jf"][ax][inner]) * la["face"] * _volume(w)[(slice(None),) * ax + (slice(1, None),)] / w[ax][1:].reshape([-1 if i == ax else 1 for i in range(3)])
-            lh = _layer_heat(cfg, geo, Tn, em["layer"], ax)
-            power, work = power + float(jnp.sum(ja * jnp.abs(_jump(phi, ax)[inner]))), work + float(jnp.sum(ja * lh[0]["work"]))  # W on the layer faces
+            into = jnp.where(geo["gasmask"][(slice(None),) * ax + (slice(None, -1),)] > 0, 1.0, -1.0)  # +1 where +ax points from the gas into the tungsten
+            ja = e["Jf"][ax][inner] * into * la["face"] * _volume(w)[(slice(None),) * ax + (slice(1, None),)] / w[ax][1:].reshape([-1 if i == ax else 1 for i in range(3)])  # A from gas to tungsten
+            lh = _layer_heat(cfg, geo, Tn, e["layer"], ax)
+            power, work = power + float(jnp.sum(ja * la["u"])), work + float(jnp.sum(ja * lh[0]["work"]))  # W on the layer faces
             gap, amps = gap + float(jnp.sum(ja * (lh[2] - 3.2 * KB / QE * lh[0]["te"]))), amps + float(jnp.sum(ja))
-        terms = energy_terms(cfg, geo, Tn, F, em, geo["gas"](Tn))
+        assert power == pytest.approx(float(sum(jnp.sum(jnp.abs(e["Jf"][ax] * _jump(phi, ax))[(slice(None),) * ax + (slice(1, -1),)] * la["face"] * _volume(w)[(slice(None),) * ax + (slice(1, None),)]
+                                                    / w[ax][1:].reshape([-1 if i == ax else 1 for i in range(3)])) for ax, la in enumerate(e["layer"]))), rel=1e-12)  # J times the potential jump
+        terms = energy_terms(cfg, geo, Tn, F, e, geo["gas"](Tn))
         to_rod = float(jnp.sum(source * _volume(w))) + float(tot["radiation"])
         to_gas = float(jnp.sum(terms["electron"] * _volume(w))) + 2.5 * KB / QE * 12000.0 * amps  # the gas cells lose the enthalpy of the current that leaves them
-        scale = abs(to_rod) + abs(to_gas) + work  # W; the face power itself is small when the rod is hot
-        print(f"closure rod={rod} emit_above={emit_above} updates={updates}: power {power:.9g} W, terms {scale:.6g} W, miss {power - to_rod - to_gas - work:.3g} W, "
+        scale = abs(to_rod) + abs(to_gas) + abs(work)  # W; the face power itself is small when the rod is hot
+        print(f"closure rod={rod} emit_above={emit_above} updates={updates} reversed={e is flip}: power {power:.9g} W, terms {scale:.6g} W, miss {power - to_rod - to_gas - work:.3g} W, "
               f"amps {amps:.12g}, pcg {int(em['pcg'])}, layer_residual {float(em['layer_residual']):.3g}")
         assert abs(power - to_rod - to_gas - work) < 1e-9 * scale
+        gaps.append(gap)
     if rod == 3900.0:  # a rod this hot carries 200 A below the least voltage of the layer model: the electrons' share is not the law's
-        assert volts[-1] < 6.0 and abs(float(em["layer_gap"])) > 50.0 and float(em["layer_gap"]) == pytest.approx(gap, rel=0.2)
-    elif Tn is not T and updates > 1 and not emit_above:
+        assert volts[-1] < 6.0 and abs(float(em["layer_gap"])) > 50.0 and float(em["layer_gap"]) == pytest.approx(gaps[0], rel=1e-9)
+    elif updates > 1 and not emit_above:
         assert abs(float(em["layer_gap"])) < 1e-6 * power  # in the layer's range the electrons carry its 3.2 k_B T_e / e
     inside = terms["conduction"] * ~gas * _volume(w)  # conduction moves heat within the tungsten and none across its surface
     assert abs(float(jnp.sum(inside))) < 1e-9 * float(jnp.sum(jnp.abs(inside)))
