@@ -304,6 +304,5 @@ def test_reverse_derivatives_of_the_monitors_match_forward_ones(free_surface):
     forward = np.asarray(jax.jvp(monitors, (base,), ({k: jnp.asarray(float(k == "current")) for k in base},))[1])
     weight = 1.0 / np.maximum(np.abs(forward), 1e-30) * (forward != 0)  # one reverse pass: every monitor that moves counts once
     back = float(jax.grad(lambda par: jnp.sum(weight * monitors(par)))(base)["current"])
-    print(dict(zip(keys, forward)), back)
     assert np.isfinite(back) and abs(back - np.sum(np.sign(forward))) <= 1e-6, (back, forward)
     assert abs(forward[keys.index("u_max")]) > 1e-3 and abs(forward[keys.index("T_max")]) > 1e-2  # the comparison is not of zeros
