@@ -72,6 +72,17 @@ def test_tangents_through_the_near_cathode_layer_match_finite_differences():
                 assert abs(float(d[q]) - float(fd[q])) <= 2e-3 * max(abs(float(fd[q])), 1e-6 * abs(float(outputs(cfg, geo)[q]))), (k, i, q, float(d[q]), float(fd[q]))
 
 
+def test_window_gradient_with_a_thermionic_cathode_and_its_rod_matches_finite_differences():
+    cfg = Arc(edges=uniform((16, 16, 12), (0.016, 0.016, 0.012)), cathode="thermionic", tip_radius=1e-3, rod_length=0.03, em_every=2, rtol=1e-12, pcg_steps=4000)
+    geo, lin = linearise(cfg, dict(currents=cfg.currents))
+    s = advance(cfg, geo, initial(geo), 2)[0]
+    means = lambda g, s: jnp.stack([jnp.sum(s.T * g["gasmask"]) / jnp.sum(g["gasmask"]), jnp.sum(s.T * g["held"]) / jnp.sum(g["held"])])  # gas, and the rod's held end
+    for i in range(2):  # reverse mode through the conduction across the rod's surface and through the rod beyond the domain
+        value, grad = window_gradient(cfg, geo, lin, s, lambda c, g, s: means(g, s)[i], {"currents": jnp.asarray(cfg.currents)}, 2)
+        fd = _fd(cfg, "currents", 0.02, lambda c: {"m": means(setup(c), advance(c, setup(c), s, 2)[0])[i]})["m"]
+        assert np.isfinite(float(grad["currents"][0])) and float(grad["currents"][0]) == pytest.approx(float(fd), rel=1e-4), (i, float(value))
+
+
 @pytest.mark.slow
 def test_steady_sensitivities_by_the_adjoint_match_re_converged_finite_differences():
     cfg = Arc(edges=TINY, currents=(100.0,), rtol=1e-10, em_every=10)  # 200 A on this grid does not settle
