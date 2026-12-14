@@ -367,10 +367,10 @@ def test_restart_file_continues_a_run_exactly(tmp_path):
     assert np.array_equal(np.asarray(s_two.T), np.asarray(s_full.T)) and np.array_equal(np.asarray(s_two.p), np.asarray(s_full.p))
 
 
-@pytest.mark.parametrize("rod, emit_above, updates", [(2500.0, 0.0, 1), (2500.0, 0.0, 8), (3900.0, 0.0, 8), (3323.0, 3323.0, 6),
-                                                      pytest.param(3250.0, 3323.0, 6, marks=pytest.mark.slow), pytest.param(3400.0, 3323.0, 6, marks=pytest.mark.slow)])
+@pytest.mark.parametrize("rod, emit_above, updates", [(2500.0, 0.0, 1), (2500.0, 0.0, 12), (3900.0, 0.0, 12), (3323.0, 3323.0, 12),
+                                                      pytest.param(3250.0, 3323.0, 12, marks=pytest.mark.slow), pytest.param(3400.0, 3323.0, 12, marks=pytest.mark.slow)])
 def test_sheath_faces_carry_the_current_and_split_their_power_between_the_rod_and_the_electrons(rod, emit_above, updates):
-    from meltax.arc import KB, QE, _jump, _layer_heat, cathode_surface, energy_terms
+    from meltax.arc import KB, QE, _jump, _layer, _layer_heat, cathode_surface, energy_terms
     cfg = Arc(edges=uniform((24, 24, 18), (0.024, 0.024, 0.018)), cathode="thermionic", sheath=True, tip_radius=1e-3, cathode_work_function=2.6, richardson=5e4,
               emit_above=emit_above, bare=(4.2, 6.0e5))
     geo, w = setup(cfg), widths(cfg)
@@ -379,12 +379,15 @@ def test_sheath_faces_carry_the_current_and_split_their_power_between_the_rod_an
     phi, volts = jnp.zeros(cfg.shape), [0.0]
     for _ in range(updates):  # a Newton step each for the layer voltages, where the current rises with the voltage
         em = fields(cfg, geo, T, phi)
-        phi = em["phi"]
+        phi = em["phi_next"]  # at most sheath_step from the potential linearised about
         volts.append(float(em["volts"]))
+    phi = em["phi"]
     if updates > 1:
         assert abs(volts[-1] - volts[-2]) < 1e-5 * volts[-1] and float(em["layer_residual"]) < 1e-5
     else:  # after one update from a zero potential the faces are far from the law, and say so
         assert float(em["layer_residual"]) > 0.1 and float(attachment(cfg, geo, em["Jf"], em["layer"])[0]) > 5.0
+        moved = float(attachment(cfg, geo, em["Jf"], _layer(cfg, geo, T, em["phi_next"]))[0])  # V, from zero, of the potential linearised about next
+        assert 0.5 * cfg.sheath_step < moved <= cfg.sheath_step
     F = tuple(jnp.zeros(cfg.shape[:ax] + (cfg.shape[ax] + 1,) + cfg.shape[ax + 1:]) for ax in range(3))
     gaps = []
     flip = dict(em, Jf=tuple(-f for f in em["Jf"]), layer=[dict(la, u=-la["u"]) for la in em["layer"]])  # every face's current and voltage reversed

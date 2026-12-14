@@ -50,8 +50,8 @@ def test_tangents_through_the_near_cathode_layer_match_finite_differences():
     gas, z = geo["gasmask"] > 0, jnp.asarray(geo["z"])[None, None, :]
     T = jnp.where(gas, 12000.0, jnp.where(z < cfg.tips[0][2] + 2e-3, 3300.0, 2000.0))  # inside the switch between activated and bare tungsten
     phi = jnp.zeros(cfg.shape)
-    for _ in range(6):
-        phi = fields(cfg, geo, T, phi)["phi"]
+    for _ in range(12):
+        phi = fields(cfg, geo, T, phi)["phi_next"]
 
     def outputs(c, g):  # one more field update from the converged potential, and the heat it gives the rod and the gas
         from meltax.arc import _volume, cathode_surface, energy_terms, widths
