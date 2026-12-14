@@ -429,6 +429,50 @@ def test_a_march_with_the_layer_moves_the_rod_within_its_cap_and_reports_the_lay
     assert float(mon["sheath_0"]) > 0.0 and 0.0 <= float(mon["layer_residual"]) < 1.0 and np.isfinite(float(mon["layer_gap"]))
 
 
+def test_rod_beyond_the_domain_follows_the_conduction_profile_and_balances_its_heat():
+    from meltax.arc import STEFAN, rod_end
+    cfg = Arc(edges=uniform((4, 4, 4), (0.01, 0.01, 0.01)), rod_length=0.03, t_holder=400.0, t_ambient=300.0)
+    s = jnp.linspace(0.004, 0.029, 6)
+    exact = (3000.0**0.72 + (s - 0.003) / 0.027 * (400.0**0.72 - 3000.0**0.72)) ** (1 / 0.72)  # k ~ T^-0.28: T^0.72 is linear without sources
+    got = jnp.stack([rod_end(cfg, jnp.asarray(3000.0), 0.003, si, 0.0, radiate=0.0) for si in s])
+    fine = jnp.stack([rod_end(cfg, jnp.asarray(3000.0), 0.003, si, 0.0, n=160, radiate=0.0) for si in s])
+    err, err_fine = (float(jnp.max(jnp.abs(g / exact - 1.0))) for g in (got, fine))
+    assert err < 1e-3 and err_fine < err / 8.0  # second order in the cell size
+    # with Joule heating and radiation: the heat entering at the hot end, plus the Joule heating, leaves at the holder and by radiation
+    n, area, R = 400, np.pi * cfg.rod_radius**2, cfg.rod_radius
+    x = 0.003 + (np.arange(n + 1)) * 0.027 / n
+    T = np.asarray(jnp.stack([rod_end(cfg, jnp.asarray(3000.0), 0.003, xi, 200.0, n=160) for xi in x]))
+    k = 174.0 * (T / 300.0) ** -0.28
+    flux = lambda i, j: -0.5 * (k[i] + k[j]) * area * (T[j] - T[i]) / (x[j] - x[i])  # W along the rod
+    mid = 0.5 * (T[1:] + T[:-1])
+    eps = np.clip(-0.0266 + 1.8197e-4 * mid - 2.1946e-8 * mid**2, 0.0, 1.0)
+    joule = np.sum(200.0**2 * (5.3e-8 + 3.0e-10 * (mid - 300.0)) / area * np.diff(x))
+    radiated = np.sum(2 * np.pi * R * eps * STEFAN * (mid**4 - 300.0**4) * np.diff(x))
+    assert joule > 50.0 and radiated > 50.0 and flux(0, 1) + joule == pytest.approx(flux(n - 1, n) + radiated, rel=5e-3)
+    coarse, fine = (float(rod_end(cfg, jnp.asarray(3000.0), 0.003, 0.004, 200.0, n=m)) for m in (40, 160))
+    assert abs(coarse - fine) < 2.0  # K, one millimetre along: the default resolution is enough
+    d = jax.grad(lambda t: rod_end(cfg, t, 0.003, 0.004, 200.0))(jnp.asarray(3000.0))
+    fd = (rod_end(cfg, jnp.asarray(3001.0), 0.003, 0.004, 200.0) - rod_end(cfg, jnp.asarray(2999.0), 0.003, 0.004, 200.0)) / 2.0
+    assert float(d) == pytest.approx(float(fd), rel=1e-5)
+
+
+def test_the_held_rod_end_takes_the_temperature_of_the_rod_beyond_the_domain():
+    from meltax.arc import _held, rod_end
+    base = dict(edges=uniform((16, 16, 12), (0.016, 0.016, 0.012)), cathode="thermionic", tip_radius=1e-3, t_rod=2500.0)
+    cfg = Arc(**base, rod_length=0.03)
+    geo = setup(cfg)
+    held, z = np.asarray(geo["held"]) > 0, jnp.asarray(geo["z"])[None, None, :]
+    T = jnp.where(geo["gasmask"] > 0, 12000.0, 3600.0 - 2e5 * (z - cfg.tips[0][2]))  # the rod cools at 200 K/mm away from the tip
+    end, probe, sp, se = geo["ends"][0]
+    assert np.array_equal(np.asarray(end) > 0, held) and float(jnp.sum(probe)) == pytest.approx(1.0) and 0.0 < sp < se
+    t_held = np.asarray(_held(cfg, geo, T))
+    want = float(rod_end(cfg, jnp.sum(probe * T), sp, se, 200.0))
+    assert np.allclose(t_held[held], want) and np.all(t_held[~held] == 0.0) and 300.0 < want < float(jnp.sum(probe * T))
+    assert np.all(np.asarray(_held(Arc(**base), setup(Arc(**base)), T))[held] == 2500.0)  # without a rod length: t_rod, as before
+    s = solve(cfg, steps=2)[0]
+    assert np.all(np.isfinite(np.asarray(s.T))) and np.ptp(np.asarray(s.T)[held]) < 1e-9 and np.asarray(s.T)[held][0] != 2500.0
+
+
 def test_sheath_is_refused_without_a_thermionic_cathode_or_with_a_floor_outside_the_layer_table():
     edges = uniform((8, 8, 8), (0.01, 0.01, 0.01))
     for bad in (dict(cathode="plane"), dict(cathode="thermionic", sheath_floor=0.0), dict(cathode="thermionic", sheath_floor=60.0)):

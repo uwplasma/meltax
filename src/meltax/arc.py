@@ -103,6 +103,8 @@ class Arc:
     cathode_work_function: float = 2.6  # V, effective
     ionisation_potential: float = 15.76  # V, energy an ion delivers to the cathode
     t_rod: float = 1000.0  # K, held over the last millimetre of each rod inside the domain, where the current leaves
+    rod_length: float = 0.0  # m from the tip to the holder along the rod; above zero that last millimetre takes the temperature of the rod beyond the domain (rod_end) instead of t_rod
+    t_holder: float = 300.0  # K, of the rod at its holder, for rod_length
     tip_radius: float = 0.0  # m, radius of the flat end of the cone
     t_cathode: float = 3000.0  # K
     t_anode: float = 1000.0  # K
@@ -352,7 +354,7 @@ def setup(cfg: Arc):
         f = np.clip((pts - root) @ (tip - root) / np.sum((tip - root) ** 2), 0.0, 1.0)
         dist = np.linalg.norm(pts - root - f[..., None] * (tip - root), axis=-1)
         t0 = np.maximum(t0, cfg.t_ambient + (cfg.t_init - cfg.t_ambient) * np.exp(-((dist / cfg.r_init) ** 2)))
-    held, above = np.zeros(n, bool), np.zeros(n, bool)  # rod cells at the prescribed temperature; gas that carries no current
+    held, above, ends = np.zeros(n, bool), np.zeros(n, bool), []  # rod cells at the prescribed temperature; gas that carries no current; per conducting rod, its end
     j_rod, plane_j = np.zeros(n + (3,)), np.zeros(n + (3,))  # current that closes each prescribed cathode sink through its rod, for the magnetic field only
     for body, tip, axis, current in zip(bodies, np.array(cfg.tips), np.array(cfg.axes), cfg.currents):
         if current == 0.0:
@@ -364,6 +366,8 @@ def setup(cfg: Arc):
             end = np.where(body, s, -np.inf) > s[body].max() - 1e-3
             sink += current * end / np.sum(end * vol)
             held |= end
+            probe = body & ~end & (s > s[body].max() - 1.5e-3)  # the half millimetre of rod under the held end
+            ends.append((end, probe / max(probe.sum(), 1), s[probe].mean() if probe.any() else 0.0, s[end].mean()))
             continue
         b, rc = 1.0 / cfg.cutoff_radius, cfg.cutoff_radius
         for _ in range(200):  # I = 2 pi j_max (1 - (1 + b rc) exp(-b rc)) / b^2
@@ -426,6 +430,7 @@ def setup(cfg: Arc):
     sectors = np.array([near == k for k in range(len(cfg.tips))], float)
     return dict(path=jnp.asarray(path), anode_T=jnp.asarray(anode), axis_cells=jnp.asarray(lines), sink_peak=int(np.argmax(np.abs(sink))), held=jnp.asarray(held, jnp.float64), off_axis=jnp.asarray(off_axis),
         bodies=jnp.asarray(np.array(bodies), jnp.float64), height=jnp.asarray(height),
+        ends=tuple((jnp.asarray(e, jnp.float64), jnp.asarray(pr), float(sp), float(se)) for e, pr, sp, se in ends),
         dead=jnp.asarray(above & ~solid, jnp.float64),
         j_rod=jnp.asarray(np.moveaxis(j_rod, -1, 0)), plane_j=jnp.asarray(np.moveaxis(plane_j, -1, 0)), boundary=_boundary_kernel(cfg, x, y, z),
         planes=planes, sectors=jnp.asarray(sectors), area=jnp.asarray(np.outer(w[0], w[1])),
@@ -510,6 +515,31 @@ def _sigma(cfg, geo, pr, T):
     rod = 1.0 / (5.3e-8 + 3.0e-10 * (T - 300.0)) if cfg.cathode == "thermionic" else cfg.sigma_floor
     gas = jnp.where(geo["dead"] > 0, cfg.sigma_floor, jnp.maximum(pr["sigma"], cfg.sigma_floor))  # no current above the tip plane
     return jnp.where(geo["gasmask"] > 0, gas, rod)
+
+
+def rod_end(cfg, t_in, s_in, s_out, current, n=40, radiate=1.0):
+    """Temperature, K, at the distance s_out from the tip of a tungsten rod that is at t_in at s_in and at cfg.t_holder at cfg.rod_length.
+
+    Steady conduction along the rod with the Joule heating of `current` and grey-body radiation from its side to
+    cfg.t_ambient (times `radiate`): (k A T')' + I^2 / (sigma A) - 2 pi R eps sigma_SB (T^4 - T_amb^4) = 0, with the
+    tungsten properties of the rods in the domain. Second-order finite volumes on n cells, Newton from the conduction
+    profile; the result is differentiable in every argument."""
+    R = cfg.rod_radius
+    area, h = jnp.pi * R**2, (cfg.rod_length - s_in) / n
+    k = lambda T: 174.0 * (T / 300.0) ** -0.28
+    def residual(T):  # W per cell; T at the cell centres, the two ends prescribed
+        Tf = jnp.concatenate([jnp.stack([t_in]), 0.5 * (T[1:] + T[:-1]), jnp.stack([cfg.t_holder + 0.0 * t_in])])
+        grad = jnp.concatenate([jnp.stack([2.0 * (T[0] - t_in)]), T[1:] - T[:-1], jnp.stack([2.0 * (cfg.t_holder - T[-1])])]) / h
+        flux = -k(Tf) * area * grad
+        eps = jnp.clip(-0.0266 + 1.8197e-4 * T - 2.1946e-8 * T**2, 0.0, 1.0)
+        return flux[:-1] - flux[1:] + h * (current**2 * (5.3e-8 + 3.0e-10 * (T - 300.0)) / area - radiate * 2.0 * jnp.pi * R * eps * STEFAN * (T**4 - cfg.t_ambient**4))
+    lin = lambda a, b, f: (a**0.72 + f * (b**0.72 - a**0.72)) ** (1.0 / 0.72)  # conduction alone: T^0.72 is linear along the rod
+    T = lin(t_in, cfg.t_holder + 0.0 * t_in, (jnp.arange(n) + 0.5) / n)
+    for _ in range(12):
+        T = T - jnp.linalg.solve(jax.jacfwd(residual)(T), residual(T))
+    x = (s_out - s_in) / h - 0.5  # position in cell centres
+    i = jnp.clip(jnp.floor(x).astype(int), 0, n - 2)
+    return jnp.where(x < 0.0, t_in + (T[0] - t_in) * (x + 0.5) * 2.0, T[i] + (T[i + 1] - T[i]) * (x - i))
 
 
 def _interior(ax):
@@ -621,6 +651,14 @@ def attachment(cfg, geo, Jf, layer=None):
     return num / jnp.maximum(den, 1e-300)
 
 
+def _held(cfg, geo, T):
+    """Temperature of the held end of each conducting rod: cfg.t_rod, or that of the rod beyond the domain (rod_end)."""
+    if cfg.cathode != "thermionic" or not cfg.rod_length:
+        return cfg.t_rod * geo["held"]
+    live = [c for c in cfg.currents if c != 0.0]
+    return sum(end * rod_end(cfg, jnp.sum(probe * T), sp, se, c) for (end, probe, sp, se), c in zip(geo["ends"], live))
+
+
 def fields(cfg, geo, T, phi0):
     """Potential, face and cell current density, Joule heating, magnetic field and Lorentz force for T."""
     w, sigma = widths(cfg), _sigma(cfg, geo, geo["gas"](T), T)
@@ -655,7 +693,7 @@ def fields(cfg, geo, T, phi0):
     volts = jnp.sum(amps * (drop - phi)) / jnp.sum(amps)  # current-weighted cathode potential below the anode
     B = magnetic_field(cfg, geo, J)
     return dict(phi=phi, Jf=Jf, J=J, joule=joule + geo["sink"] * drop, sigma=sigma, volts=volts, B=B, force=jnp.cross(J, B, axis=0), pcg=iterations, layer=layer, **extra,
-                volts_axis=-phi.ravel()[geo["sink_peak"]])
+                volts_axis=-phi.ravel()[geo["sink_peak"]], t_held=_held(cfg, geo, T))
 
 
 def energy_terms(cfg, geo, T, F, em, pr):
@@ -706,7 +744,7 @@ def step(cfg: Arc, geo, s: State, em):
     if cfg.cathode == "thermionic":  # tungsten: explicit conduction at its own stability limit (any heat capacity gives the same steady state)
         heat = sum(terms.values()) * cfg.cfl / (inv_d2 * 174.0 * (s.T / 300.0) ** -0.28)
         cap = cfg.dT_max / (16 * cfg.em_every if cfg.sheath else 4)  # with a layer the emission follows T_s only at field updates
-        T = jnp.where(g > 0, T, jnp.where(geo["held"] > 0, cfg.t_rod, s.T + jnp.clip(heat, -cap, cap)))
+        T = jnp.where(g > 0, T, jnp.where(geo["held"] > 0, em["t_held"], s.T + jnp.clip(heat, -cap, cap)))
     rho = gas(T)["rho"]
     drho_dt = 0.0 * rho if cfg.local_time else g * (rho - rho0) / dt  # unsteady mass continuity div(rho u) + drho/dt = 0
     mu, rho_inf = jnp.where(g > 0, pr["mu"], BIG), gas(jnp.asarray(cfg.t_ambient))["rho"]
