@@ -45,7 +45,7 @@ def test_tangents_of_one_field_update_and_one_step_match_finite_differences():
 def test_tangents_through_the_near_cathode_layer_match_finite_differences():
     cfg = Arc(edges=uniform((16, 16, 12), (0.016, 0.016, 0.012)), cathode="thermionic", sheath=True, tip_radius=1e-3, rtol=1e-13, pcg_steps=4000,
               cathode_work_function=2.6, richardson=5e4, emit_above=3323.0, bare=(4.2, 6.0e5))
-    par = dict(cathode_work_function=2.6, cathode_cooling=4.5, bare=(4.2, 6.0e5))  # both tables and the split of the face power
+    par = dict(currents=(200.0,), cathode_work_function=2.6, cathode_cooling=4.5, bare=(4.2, 6.0e5))  # the current, both tables and the split of the face power
     geo, lin = linearise(cfg, par)
     gas, z = geo["gasmask"] > 0, jnp.asarray(geo["z"])[None, None, :]
     T = jnp.where(gas, 12000.0, jnp.where(z < cfg.tips[0][2] + 2e-3, 3300.0, 2000.0))  # inside the switch between activated and bare tungsten
