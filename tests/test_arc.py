@@ -531,8 +531,8 @@ def test_argon_with_second_ionisation_keeps_the_table_below_15_kK_and_its_enthal
     assert np.allclose(rho1[hot], old["rho"][hot], rtol=1e-3)  # without Ar2+ the composition is that of the table
     cp1 = np.gradient(h1, T)
     assert np.allclose(cp1[(T > 8e3) & (T < 2e4)], old["cp"][(T > 8e3) & (T < 2e4)], rtol=0.03)
-    for k in ("rho", "cp", "h"):  # nothing changes where there is no Ar2+, and the shipped file is the one the script writes
-        assert np.allclose(new[k][T <= 15e3], old[k][T <= 15e3], rtol=1e-3) and np.allclose(new[k], variants.second_ionisation(old)[k], rtol=1e-12)
+    for k in ("rho", "cp", "h"):  # nothing changes where there is no Ar2+, and the shipped file is the one the script writes (to the rounding of another machine)
+        assert np.allclose(new[k][T <= 15e3], old[k][T <= 15e3], rtol=1e-3) and np.allclose(new[k], variants.second_ionisation(old)[k], rtol=1e-6)
     for k in ("mu", "k", "sigma", "nec"):
         assert np.array_equal(new[k], old[k])  # not corrected (see the script)
     rho2, h2, share = variants.saha(T)
