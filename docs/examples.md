@@ -47,10 +47,19 @@ tension (Marangoni stress) away from the hot spots.
 <video src="_static/melting.mp4" autoplay loop muted playsinline width="100%"></video>
 ```
 
-The same button heated from room temperature for 8 s, on a coarse 12-cell grid that runs in about ten minutes on a
-laptop CPU (`make_media.py series examples/alloybot/pool_4x115.toml OUT.npz pool.n=12 run.t_end=8.0 run.t_mix=0`).
-By the end 61 % of the button is liquid. Left: top surface; right: centre section, with the melt front in cyan and
-the liquid velocity as arrows.
+The same button heated from room temperature for 8 s on the 32-cell grid of the case file, about 20 minutes on a
+laptop CPU (`make_media.py series examples/alloybot/pool_4x115.toml OUT.npz run.t_end=8.0 run.t_mix=0`). By the end
+79 % of the button is liquid. Left: top surface; right: centre section, with the melt front in cyan and the liquid
+velocity as arrows.
+
+The melted fraction depends on the grid, most of all on the thickness of the top layer. The surface temperature
+under an arc spot lies half a cell above the top cell centre, and on a coarse grid that half cell puts the spots at
+the boiling point, where evaporation removes heat that should melt metal: 12 and 20 cells across give 60 % and 72 %.
+Evaporation accounts for most of the 12-cell deficit; between 20 and 32 cells the stored heat differs by only two
+points of the arc energy, and the rest of the change comes from how the grid resolves the pool. A thinner top layer
+is the cheaper remedy: 20 cells with `pool.top=4` and `pool.top=8` give 80 % and 81 %, so the 32-cell value is
+itself about two points low. These are values at 8 s of a button that is still melting, by about two points every
+0.25 s.
 
 ## Surface flow
 

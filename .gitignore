@@ -15,4 +15,5 @@ restart/
 site/
 media/
 *.mp4
+!docs/_static/*.mp4
 *.webm

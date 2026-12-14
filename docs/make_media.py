@@ -147,7 +147,7 @@ def series(case, out, overrides=(), every=0.25):
         s = p.run(s, every, chunk=50)
         T, f = p.thermo(s["h"], s["c"])
         snaps.append([np.asarray(a, np.float32) for a in (T, f, s["U"], s["c"])] + [float(s["t"])])
-        print(f"t = {float(s['t']):.2f} s, melt {float(np.mean(np.asarray(f)[np.asarray(p.metal) > 0])):.2f}", flush=True)
+        print(f"t = {float(s['t']):.2f} s, melt {p.diagnose(s)['melt_fraction']:.2f}", flush=True)
     if run.get("t_mix", 0) > 0:  # tracer in the lower half of the liquid, as cli.run_pool; keep only the mixing
         f, Z = np.asarray(p.thermo(s["h"])[1]), p.g["Z"]
         s["c"] = jax.numpy.asarray(((Z < np.median(Z[f > 0.99])) & (f > 0.99)) * 1.0)
