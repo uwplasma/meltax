@@ -510,6 +510,9 @@ def test_between_field_updates_a_warmed_surface_keeps_its_current_and_is_heated_
     want = _layer_at(cfg, geo, ts, la["u"] - la["follow"] * 10.0)
     assert np.allclose(np.asarray(lh[1])[face], np.asarray(want["q"] / want["j"])[face], rtol=1e-12)  # the tungsten's share is that of the followed voltage
     assert np.allclose(np.asarray(lh[1] + lh[2] + lh[0]["work"])[face], np.asarray(la["u"])[face], rtol=1e-12)  # and the face's power is still split exactly
+    steep = [dict(q, follow=q["follow"] * 1e3) for q in em["layer"]]  # as where the emission saturates: the voltage moves by 1 V at most
+    capped = _layer_at(cfg, geo, ts, la["u"] - 1.0)
+    assert np.allclose(np.asarray(_layer_heat(cfg, geo, warm, steep, ax)[1])[face], np.asarray(capped["q"] / capped["j"])[face], rtol=1e-12)
     assert np.allclose(np.asarray(_layer_heat(cfg, geo, T, em["layer"], ax)[1])[face], np.asarray(la["j"] * 0 + _layer_at(cfg, geo, la["ts"], la["u"])["q"] / la["j"])[face], rtol=1e-9)  # nothing changes at the update itself
 
 

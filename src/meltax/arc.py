@@ -579,14 +579,15 @@ def _layer_heat(cfg, geo, T, layer, ax):
 
     The tungsten's share is taken at the present surface temperature and at the voltage that carries the face's
     current at that temperature: between field updates a face keeps its current, so a surface that has warmed emits
-    it at a lower voltage than U of the last update, by the layer law's own slopes. (With U held instead, the surface
-    and the voltage overshoot each other from one field update to the next.) The electrons take what is left of U
+    it at a lower voltage than U of the last update: to first order by the layer law's own slopes, and by no more than
+    1 V. (With U held instead, the surface and the voltage overshoot each other from one field update to the next.) The electrons take what is left of U
     after the tungsten's share and the work function, so the face's power J U is split exactly. Where the
     layer model holds this is its 3.2 k_B T_e / e; elsewhere (no layer solution at low U, ends of the table) the
     difference is the monitor `layer_gap`."""
     gl, tl, tr = _cut(geo["gasmask"], ax, 0, -1), _cut(T, ax, 0, -1), _cut(T, ax, 1, 0)
     u, ts = layer[ax]["u"], jnp.where(gl > 0, tr, tl)
-    la = _layer_at(cfg, geo, ts, jnp.clip(u - layer[ax]["follow"] * (ts - layer[ax]["ts"]), cfg.sheath_floor, geo["layer"]["u"][-1]))
+    shift = jnp.clip(layer[ax]["follow"] * (ts - layer[ax]["ts"]), -1.0, 1.0)  # V: the slope is unbounded where the emission saturates
+    la = _layer_at(cfg, geo, ts, jnp.clip(u - shift, cfg.sheath_floor, geo["layer"]["u"][-1]))
     return la, la["q"] / la["j"], u - la["q"] / la["j"] - la["work"]
 
 
