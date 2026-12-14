@@ -537,6 +537,9 @@ def test_argon_with_second_ionisation_keeps_the_table_below_15_kK_and_its_enthal
         assert np.array_equal(new[k], old[k])  # not corrected (see the script)
     rho2, h2, share = variants.saha(T)
     at = lambda t: int(np.argmin(np.abs(T - t)))
+    far, kb, qe = variants.saha(np.array([6e4])), 1.380649e-23, 1.602176634e-19  # every atom ionised twice: three particles per atom
+    assert far[0][0] == pytest.approx(101325.0 * variants.M_AR / (3 * kb * 6e4), rel=1e-3)
+    assert far[1][0] == pytest.approx((7.5 * kb * 6e4 + qe * sum(variants.E_ION)) / variants.M_AR, rel=1e-3) and far[2][0] > 0.999
     assert share[at(15e3)] < 1e-4 and 0.05 < share[at(22e3)] < 0.1 and 0.45 < share[at(26e3)] < 0.55 and share[at(30e3)] > 0.85
     assert np.all(np.diff(new["h"]) > 0) and np.allclose(np.gradient(new["h"], T)[5:-5], new["cp"][5:-5], rtol=0.05)  # dh/dT = cp
     # the enthalpy gained between 15 and 30 kK is that of the composition: translation, and ionisation once more for 88 % of the atoms

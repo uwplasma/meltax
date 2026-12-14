@@ -66,11 +66,13 @@ current.
   ways through `meltax.coupled` ([coupling](coupled.md)), but a deformed pool surface does not change its shape.
 - Radiation is optically thin with the net emission coefficient of Menart and Malik (lines and continuum).
 - The argon table has no doubly ionised argon, which at 1 atm is 7 % of the heavy particles at 22 kK and half of
-  them at 26 kK: above about 21 kK its specific heat is 4 to 11 times too small and its density up to 30 % too
-  large. `gas = "argon_lte_1atm_ar2"` selects a table with the density, specific heat and enthalpy corrected by a
-  Saha composition; its viscosity, conductivities and net emission are still those of singly ionised argon. In the
-  200 A arc with a near-cathode layer, whose gas reaches 26 kK at the cathode tip, that correction raises the jet
-  by 7 % and leaves the peak temperature and the voltage as they were.
+  them at 26 kK: from 22 kK its specific heat is 4 to 11 times too small, and its density is up to 44 % too large
+  (at 30 kK). `gas = "argon_lte_1atm_ar2"` selects a table with the density, specific heat and enthalpy corrected
+  by a Saha composition; its viscosity, conductivities and net emission are still those of singly ionised argon,
+  and it has no Ar3+, without which its specific heat is about 4 % low at 28 kK and 17 % at 30 kK. In the 200 A
+  arc with a near-cathode layer, whose gas reaches 26 kK at the cathode tip, that table gives a jet 7 % faster
+  and the same peak temperature and voltage; with the transport uncorrected this is not a prediction of the
+  full effect.
 
 ## Numerical method
 

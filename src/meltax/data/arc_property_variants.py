@@ -19,7 +19,8 @@ returns the density of the tables to four figures and their specific heat within
 argon_lte_1atm_ar2.npz: the Menart table with its density multiplied by the ratio of the two compositions, its
 specific heat raised by their difference, and its enthalpy rebuilt as the integral of the specific heat. Viscosity,
 thermal and electrical conductivity and net emission are NOT corrected: above about 21 kK they are still those of
-singly ionised argon.
+singly ionised argon. Ar3+ (40.74 eV) is left out: 0.3 % of the heavy particles at 28 kK and 1.5 % at 30 kK, where
+the specific heat is 4 % and 17 % low for it. Excitation energy (about 1 % of the specific heat) is left out too.
 """
 from pathlib import Path
 
