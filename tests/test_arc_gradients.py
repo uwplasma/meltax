@@ -42,10 +42,11 @@ def test_tangents_of_one_field_update_and_one_step_match_finite_differences():
             assert abs(float(d[q]) - float(fd[q])) <= (1e-4 if k == "sigma_floor" else 1e-5) * scale, (k, q, float(d[q]), float(fd[q]))
 
 
-def test_tangents_through_the_near_cathode_layer_match_finite_differences():
+@pytest.mark.parametrize("names", [("cathode_work_function",), pytest.param(("currents", "cathode_cooling", "bare"), marks=pytest.mark.slow)])
+def test_tangents_through_the_near_cathode_layer_match_finite_differences(names):
     cfg = Arc(edges=uniform((16, 16, 12), (0.016, 0.016, 0.012)), cathode="thermionic", sheath=True, tip_radius=1e-3, rtol=1e-13, pcg_steps=4000,
               cathode_work_function=2.6, richardson=5e4, emit_above=3323.0, bare=(4.2, 6.0e5))
-    par = dict(currents=(200.0,), cathode_work_function=2.6, cathode_cooling=4.5, bare=(4.2, 6.0e5))  # the current, both tables and the split of the face power
+    par = {k: v for k, v in dict(currents=(200.0,), cathode_work_function=2.6, cathode_cooling=4.5, bare=(4.2, 6.0e5)).items() if k in names}  # the activated table; in the slow set the current, the split of the face power and the bare table
     geo, lin = linearise(cfg, par)
     gas, z = geo["gasmask"] > 0, jnp.asarray(geo["z"])[None, None, :]
     T = jnp.where(gas, 12000.0, jnp.where(z < cfg.tips[0][2] + 2e-3, 3300.0, 2000.0))  # inside the switch between activated and bare tungsten
@@ -77,10 +78,10 @@ def test_window_gradient_with_a_thermionic_cathode_and_its_rod_matches_finite_di
     geo, lin = linearise(cfg, dict(currents=cfg.currents))
     s = advance(cfg, geo, initial(geo), 2)[0]
     means = lambda g, s: jnp.stack([jnp.sum(s.T * g["gasmask"]) / jnp.sum(g["gasmask"]), jnp.sum(s.T * g["held"]) / jnp.sum(g["held"])])  # gas, and the rod's held end
-    for i in range(2):  # reverse mode through the conduction across the rod's surface and through the rod beyond the domain
-        value, grad = window_gradient(cfg, geo, lin, s, lambda c, g, s: means(g, s)[i], {"currents": jnp.asarray(cfg.currents)}, 2)
-        fd = _fd(cfg, "currents", 0.02, lambda c: {"m": means(setup(c), advance(c, setup(c), s, 2)[0])[i]})["m"]
-        assert np.isfinite(float(grad["currents"][0])) and float(grad["currents"][0]) == pytest.approx(float(fd), rel=1e-4), (i, float(value))
+    # one objective for both, to differentiate once: reverse mode through the conduction across the rod's surface and through the rod beyond the domain
+    value, grad = window_gradient(cfg, geo, lin, s, lambda c, g, s: jnp.sum(means(g, s)), {"currents": jnp.asarray(cfg.currents)}, 2)
+    fd = _fd(cfg, "currents", 0.02, lambda c: {"m": means(setup(c), advance(c, setup(c), s, 2)[0])})["m"]
+    assert float(fd[0]) > 0.1 and float(fd[1]) > 0.1 and float(grad["currents"][0]) == pytest.approx(float(jnp.sum(fd)), rel=1e-4), float(value)
 
 
 @pytest.mark.slow
