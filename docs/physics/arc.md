@@ -39,9 +39,10 @@ current.
   face's power is split between the tungsten (the layer's heat flux), the work function (`cathode_cooling`) and
   the electrons entering the gas; the gas does not otherwise conduct heat to the rod. With `emit_above` the
   surface emits with `cathode_work_function` only above that temperature (3323 K, molten thoria, in Javidi
-  Shirvan, Choquet and Nilsson, J. Phys. D 49, 485201, 2016) and as the tungsten of `bare` below it. Where the
-  layer model has no solution (voltages under about 5.5 V, or beyond the 60 V end of the table) the face is ohmic
-  and the monitor `layer_gap` gives the power handed to the electrons beyond the model; `layer_residual` is the
+  Shirvan, Choquet and Nilsson, J. Phys. D 49, 485201, 2016) and as the tungsten of `bare` below it. The layer
+  model has no solution under about 5.5 V, where its table passes to bare thermionic emission; under
+  `sheath_floor` (3 V) and beyond the 60 V end of the table the face is ohmic. In those ranges the monitor
+  `layer_gap` gives the power handed to the electrons beyond the model; `layer_residual` is the
   distance of the faces from the layer's current-voltage law. See [validation](../validation.md) for what this
   option does and does not reproduce.
 - **Open faces:** total pressure zero on inflow and static pressure zero on outflow; inflowing gas at `t_ambient`.
