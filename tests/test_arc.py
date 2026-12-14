@@ -367,7 +367,8 @@ def test_restart_file_continues_a_run_exactly(tmp_path):
     assert np.array_equal(np.asarray(s_two.T), np.asarray(s_full.T)) and np.array_equal(np.asarray(s_two.p), np.asarray(s_full.p))
 
 
-@pytest.mark.parametrize("rod, emit_above, updates", [(2500.0, 0.0, 1), (2500.0, 0.0, 8), (3900.0, 0.0, 8), (3250.0, 3323.0, 6), (3323.0, 3323.0, 6), (3400.0, 3323.0, 6)])
+@pytest.mark.parametrize("rod, emit_above, updates", [(2500.0, 0.0, 1), (2500.0, 0.0, 8), (3900.0, 0.0, 8), (3323.0, 3323.0, 6),
+                                                      pytest.param(3250.0, 3323.0, 6, marks=pytest.mark.slow), pytest.param(3400.0, 3323.0, 6, marks=pytest.mark.slow)])
 def test_sheath_faces_carry_the_current_and_split_their_power_between_the_rod_and_the_electrons(rod, emit_above, updates):
     from meltax.arc import KB, QE, _jump, _layer_heat, cathode_surface, energy_terms
     cfg = Arc(edges=uniform((24, 24, 18), (0.024, 0.024, 0.018)), cathode="thermionic", sheath=True, tip_radius=1e-3, cathode_work_function=2.6, richardson=5e4,
