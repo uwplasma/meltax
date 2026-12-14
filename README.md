@@ -1,39 +1,61 @@
 # meltax
 
-**Arc and melt-processing simulation in JAX.**
+[![tests](https://github.com/uwplasma/meltax/actions/workflows/tests.yml/badge.svg)](https://github.com/uwplasma/meltax/actions/workflows/tests.yml)
+[![docs](https://github.com/uwplasma/meltax/actions/workflows/docs.yml/badge.svg)](https://github.com/uwplasma/meltax/actions/workflows/docs.yml)
+[![codecov](https://codecov.io/gh/uwplasma/meltax/branch/main/graph/badge.svg)](https://codecov.io/gh/uwplasma/meltax)
+[![Python](https://img.shields.io/badge/python-3.11%2B-blue.svg)](pyproject.toml)
+[![license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-meltax simulates electric arcs and the metal they melt: one or several argon arcs as three-dimensional low-Mach
-magnetohydrodynamics in local thermodynamic equilibrium, and the melt pool under them with melting, Marangoni,
-Lorentz and buoyancy-driven flow, evaporation and composition. It is written for people who design or control arc
-processes (free-burning and multi-electrode arcs, weld pools, arc-melting furnaces for autonomous alloy
-laboratories) and want a model they can run on a GPU and differentiate, for optimisation, inverse design and
-uncertainty quantification. [SOLVAX](https://github.com/uwplasma/SOLVAX) supplies the linear solvers.
+**Differentiable simulation of electric arcs and the metal they melt, in JAX.**
+
+meltax solves argon arcs in three dimensions and the melt pool under them, on a CPU or a GPU, from a TOML
+case file. It is meant for welding arcs, weld pools and arc-melting furnaces.
+
+- **Arcs:** one or several tilted tungsten cathodes, steady or time-accurate, with a prescribed or a
+  thermionically emitting cathode.
+- **Melt pool:** melting and freezing, Marangoni, Lorentz and buoyancy flow, evaporation, alloy composition
+  and a deforming free surface.
+- **Coupling:** the arc heats and stirs the pool, one way or both ways.
+- **Gradients:** reverse and forward mode through the pool and the arc, for optimisation, inverse design
+  and uncertainty quantification.
+- **Checked against published cases:** a free-burning arc, a spot weld and a melting benchmark, with the
+  differences reported below.
 
 ![Temperature and flow of the 200 A free-burning arc](docs/_static/free_arc.webp)
 
-*The 200 A free-burning arc of Hsu, Etemadi and Pfender (1983): temperature with the 10 and 15 kK isotherms (left),
-and the cathode jet (right).*
+*A 200 A free-burning argon arc: temperature with the 10 and 15 kK isotherms (left) and the cathode jet (right).*
 
-## Install and run
-
-meltax needs Python 3.11 or later.
+## Install
 
 ```bash
 git clone https://github.com/uwplasma/meltax && cd meltax
-pip install -e .            # JAX on the CPU; for a GPU, install JAX for your accelerator first
+pip install -e .
+```
+
+Python 3.11 or later. This installs JAX for the CPU; for a GPU, install JAX for your accelerator first.
+[SOLVAX](https://github.com/uwplasma/SOLVAX) supplies the linear solvers and is installed with it.
+
+## Quick start
+
+```bash
 meltax run examples/spot_weld.toml
 ```
 
-A case is a TOML file; `meltax run` solves it and writes `results/<case>/` (`summary.json` with the scalars and
-history, `fields.npz` with the fields, and for arcs `maps.npz` with the anode maps). Any input can be overridden:
+- A case is one TOML file. The run writes `results/<case>/`: `summary.json` (scalars and history),
+  `fields.npz` (fields) and, for arcs, `maps.npz` (heat flux, current and pressure on the anode).
+- Any input can be overridden on the command line:
 
 ```bash
 meltax run examples/free_arc.toml "arc.currents=[300.0]" --out hsu300
 meltax run examples/alloybot/pool_4x115.toml pool.n=24 run.t_end=5.0
 ```
 
-The pool model can be differentiated through its time march. This takes 0.5 s of heating of the furnace button and
-returns the derivatives of its mean temperature with respect to multipliers of four inputs (about 30 s on a laptop):
+- Every input key is listed in the [input reference](docs/inputs.md), which is generated from the code.
+
+## Gradients
+
+The pool can be differentiated through its time march. This example heats the furnace button for 0.5 s and
+returns the derivative of its mean temperature with respect to four inputs, in about 30 s on a laptop:
 
 ```python
 import jax, jax.numpy as jnp
@@ -52,46 +74,9 @@ par = {"current": 1.0, "arc_efficiency": 1.0, "h_contact": 1.0, "dgamma_dT": 1.0
 value, grad = jax.jit(jax.value_and_grad(mean_T))(par)    # 469 K; d/d(current) = 131 K
 ```
 
-## What it does
-
-| capability | status |
-|---|---|
-| steady 3-D LTE arcs, any number of tilted cathodes, prescribed cathode current | available |
-| time-accurate arcs with mean and rms anode maps | available |
-| thermionic, conducting tungsten cathode | available (`cathode = "thermionic"`), validated for a single arc; the default and the furnace cases use the prescribed cathode |
-| 3-D melt pool: enthalpy-porosity melting, Marangoni, Lorentz, buoyancy, gas shear | available |
-| evaporation through an argon film, binary alloy composition, WALE turbulence model | available |
-| pool driven by the arc's anode maps (one-way) | available |
-| reverse- and forward-mode gradients of the pool | available |
-| gradients through the arc solver: tangents, reverse mode, steady adjoint, window gradient | available; checked against finite differences |
-| two-way arc-pool coupling, quasi-steady, conservative remap | available; not yet compared with a published coupled case |
-| deforming free surface, capillary-gravity, implicit in the pressure projection | available; small slopes only, no contact angle, heat and current maps do not follow the surface |
-| metal vapour in the arc | not modelled |
-
-## Validation
-
-![Computed against published values](docs/_static/validation.webp)
-
-| case | quantity | reference | meltax |
-|---|---|---|---|
-| 200 A, 10 mm free arc (Hsu et al. 1983, computed) | peak temperature | 21.2 kK | −12 % |
-| | peak jet speed | 294 m/s | −1 to −4 % |
-| | pressure at the cathode tip | 842 Pa | −2 to −10 % |
-| | voltage along the axis | 13.3 V | −12 to −17 % |
-| 200 A, 5 mm arc, thermionic cathode (Lowke et al. 1997) | peak jet speed | 440 m/s | 351 to 364 m/s |
-| tin melting, Ra 2.5 × 10⁵ (Hannoun et al. 2003) | liquid fraction at 2500 s | about 0.60 | 0.588 to 0.599 |
-| 304 steel spot weld, 100 A (Zacharia and David 1991) | pool width | 5.8 mm | 5.5 to 5.7 mm |
-| | pool depth | 2.4 to 2.6 mm | 0.8 to 1.1 mm; 2.4 to 3.0 mm with their enhanced transport |
-
-With a conducting, thermionically emitting cathode the jet speed and the pressure under the tip of the 200 A arc
-agree with Hsu et al. to within 10 % on three grids; the peak temperature and the voltage are about 12 % low. The
-result depends on the radius of the cathode's flat end and on the temperature at which emitted electrons enter the
-gas, neither of which the reference fixes. The four-cathode furnace case does not yet reach a steady or statistically
-steady state with this cathode and still runs with the prescribed one. The [validation page](docs/validation.md) gives the details and sources.
-
 ## Examples
 
-| case | what |
+| Case | What it runs |
 |---|---|
 | `examples/free_arc.toml` | free-burning argon arc, 200 A, 10 mm (Hsu, Etemadi and Pfender, J. Appl. Phys. 1983) |
 | `examples/thermionic_arc.toml` | 200 A, 5 mm arc with a thermionic cathode (Lowke, Morrow and Haidar, J. Phys. D 1997) |
@@ -102,27 +87,59 @@ steady state with this cathode and still runs with the prescribed one. The [vali
 | `examples/tin_melting.toml` | tin melting in a side-heated cavity (Hannoun, Alexiades and Mai, Numer. Heat Transfer B 2003) |
 | `examples/alloybot/` | four-electrode arc-melting furnace |
 
+Figures for each case are in the [examples gallery](docs/examples.md).
+
+## Validation
+
+![Computed against published values](docs/_static/validation.webp)
+
+| Case | Quantity | Reference | meltax |
+|---|---|---|---|
+| 200 A, 10 mm free arc (Hsu et al. 1983, computed) | peak temperature | 21.2 kK | −12 % |
+| | peak jet speed | 294 m/s | −1 to −4 % |
+| | pressure at the cathode tip | 842 Pa | −2 to −10 % |
+| | voltage along the axis | 13.3 V | −12 to −17 % |
+| 200 A, 5 mm arc, thermionic cathode (Lowke et al. 1997) | peak jet speed | 440 m/s | 351 to 364 m/s |
+| tin melting, Ra 2.5 × 10⁵ (Hannoun et al. 2003) | liquid fraction at 2500 s | about 0.60 | 0.588 to 0.599 |
+| 304 steel spot weld, 100 A (Zacharia and David 1991) | pool width | 5.8 mm | 5.5 to 5.7 mm |
+| | pool depth | 2.4 to 2.6 mm | 0.8 to 1.1 mm; 2.4 to 3.0 mm with their enhanced transport |
+
+- With a thermionic cathode, the jet speed and the pressure under the tip of the 200 A arc are within 10% of
+  the reference on three grids. The peak temperature and the voltage are about 12% low.
+- That result depends on the radius of the cathode's flat end and on the temperature at which emitted
+  electrons enter the gas. The reference fixes neither.
+- The [validation page](docs/validation.md) gives the grids, sources and details.
+
 ## The AlloyBot furnace
 
 ![Four-electrode furnace: temperature and time-mean anode heat flux](docs/_static/furnace.webp)
 
-[`examples/alloybot/`](examples/alloybot/README.md) models the four-electrode cold-hearth furnace of an autonomous
-alloy laboratory (Selvaraj et al., Research Square 2026): four tilted tungsten cathodes over a Ti-6Al-4V button on a
-water-cooled copper hearth. It holds the arc cases (115 A per electrode, and the published stepped-stirring
-currents), the melting and mixing of the button, a reduced model of the button for design studies that evaluates in
-milliseconds and is differentiable, and a web page that serves it. The furnace geometry is estimated from
-photographs and no measurements of its pool are published, so its results are predictions.
+[`examples/alloybot/`](examples/alloybot/README.md) models a four-electrode cold-hearth furnace of an
+autonomous alloy laboratory: four tilted tungsten cathodes over a Ti-6Al-4V button on a water-cooled copper
+hearth.
+
+- Arc cases at 115 A per electrode and with stepped stirring currents.
+- Melting and mixing of the button.
+- A reduced, differentiable model of the button that evaluates in milliseconds, for design studies.
+
+The furnace geometry is estimated from photographs and no measurements of its pool are published, so these
+results are predictions.
 
 ![Melt-pool section and surface flow](docs/_static/pool.webp)
 
-Short movies of the button [melting](docs/_static/melting.mp4) and of its [surface flow](docs/_static/surface_flow.mp4)
-are in the [examples gallery](docs/examples.md).
+## Current limits
+
+- The four-cathode furnace does not yet reach a steady state with the thermionic cathode, so the furnace
+  cases use the prescribed cathode.
+- Two-way arc and pool coupling has not yet been compared with a published coupled case.
+- The free surface is for small slopes, has no contact angle, and the heat and current maps do not follow it.
+- Metal vapour in the arc is not modelled.
 
 ## Documentation
 
-The documentation in [`docs/`](docs/index.md) covers getting started, the TOML input reference (generated from the
-code), the examples with figures and movies, the arc, pool and coupling physics with their assumptions, the validation record
-and development. Build it with
+[`docs/`](docs/index.md) covers [getting started](docs/getting_started.md), the [inputs](docs/inputs.md), the
+[examples](docs/examples.md), the physics and its assumptions, and [validation](docs/validation.md). To build
+it:
 
 ```bash
 pip install -e ".[docs]"
@@ -137,14 +154,14 @@ pytest -m "not slow"     # a few minutes on a CPU
 ruff check src tests examples
 ```
 
-New physics comes with a test against an analytic or published result that runs in seconds; see
+New physics comes with a test against an analytic or published result that runs in seconds. See
 [development](docs/development.md) for how to add a case.
 
 ## Citing
 
-If you use meltax, cite it with the metadata in [CITATION.cff](CITATION.cff), and cite the papers behind the cases and
+Cite meltax with the metadata in [CITATION.cff](CITATION.cff), and cite the papers behind the cases and
 properties you use; each case file names its source.
 
-## Licence
+## License
 
 MIT, see [LICENSE](LICENSE).
