@@ -131,6 +131,7 @@ class Arc:
     sheath: bool = False  # thermionic cathode: a near-cathode layer (meltax.sheath) carries current and heat across every tungsten face
     cathode_cooling: float = 4.5  # V, work function that cools the cathode per emitted electron when `sheath` (tungsten under the thoria)
     emit_above: float = 0.0  # K, with `sheath` a surface emits with `cathode_work_function` only above this, and as tungsten below (3323 K: molten thoria, Javidi Shirvan et al. 2016)
+    emit_width: float = 50.0  # K, scale of the passage from the bare to the activated surface around `emit_above`
     bare: tuple = (4.5, 6.0e5)  # V and A m^-2 K^-2: work function and emission constant of the tungsten surface below `emit_above`
     sheath_floor: float = 3.0  # V, least layer voltage at which the layer's conductance is taken
     sheath_step: float = 4.0  # V, most the layer voltages move per field update (current-weighted rms): the potential linearised about next goes that far towards the solution
@@ -567,7 +568,7 @@ def _layer_at(cfg, geo, ts, u):
     hot = sheath.interpolate(geo["layer"], ts, u)
     if not cfg.emit_above:
         return dict(hot, work=cfg.cathode_cooling + 0.0 * hot["j"])
-    cold, f = sheath.interpolate(geo["layer_bare"], ts, u), jax.nn.sigmoid((ts - cfg.emit_above) / 50.0)
+    cold, f = sheath.interpolate(geo["layer_bare"], ts, u), jax.nn.sigmoid((ts - cfg.emit_above) / cfg.emit_width)
     out = {k: f * hot[k] + (1.0 - f) * cold[k] for k in ("j", "q", "ions")}
     mean = lambda a, b: (f * hot["j"] * a + (1.0 - f) * cold["j"] * b) / out["j"]  # per unit current
     return dict(out, te=mean(hot["te"], cold["te"]), work=mean(cfg.cathode_cooling, cfg.bare[0]))

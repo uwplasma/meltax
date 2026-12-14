@@ -490,6 +490,17 @@ def test_the_held_rod_end_takes_the_temperature_of_the_rod_beyond_the_domain():
     assert np.all(np.isfinite(np.asarray(s.T))) and np.ptp(np.asarray(s.T)[held]) < 1e-9 and np.asarray(s.T)[held][0] != 2500.0
 
 
+def test_the_surface_passes_from_bare_to_activated_over_emit_width():
+    from meltax.arc import _layer_at
+    hot = Arc(edges=uniform((16, 16, 12), (0.016, 0.016, 0.012)), cathode="thermionic", tip_radius=1e-3, sheath=True, cathode_work_function=2.6, richardson=5e4, cathode_cooling=2.6, emit_above=3323.0)
+    geo, u = setup(hot), jnp.asarray(10.0)
+    at = lambda width, t: float(_layer_at(replace(hot, emit_width=width), geo, jnp.asarray(t), u)["j"])
+    bare, activated = at(50.0, 2500.0), at(50.0, 4100.0)  # far on either side the width does not matter
+    assert at(5.0, 2500.0) == pytest.approx(bare, rel=1e-3) and at(5.0, 4100.0) == pytest.approx(activated, rel=1e-3) and activated > 20 * bare
+    assert at(5.0, 3323.0) == pytest.approx(at(50.0, 3323.0), rel=1e-12)  # half of each at the switch
+    assert at(5.0, 3273.0) < 0.05 * at(50.0, 3273.0) < at(50.0, 3323.0)  # one width below it a narrow switch has closed
+
+
 def test_sheath_is_refused_without_a_thermionic_cathode_or_with_a_floor_outside_the_layer_table():
     edges = uniform((8, 8, 8), (0.01, 0.01, 0.01))
     for bad in (dict(cathode="plane"), dict(cathode="thermionic", sheath_floor=0.0), dict(cathode="thermionic", sheath_floor=60.0)):
