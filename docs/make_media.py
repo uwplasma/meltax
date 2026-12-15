@@ -8,7 +8,7 @@
     python docs/make_media.py movie SERIES.npz NAME [T|speed|c]
 
 ``arc`` and ``furnace`` take the ``maps.npz`` of ``meltax run`` (the furnace from a time-accurate run, which carries
-time-mean anode maps), ``pool`` a pool ``fields.npz``, and ``movie`` the snapshots written by ``series``. Output goes
+time-mean anode maps), ``pool`` a pool ``fields.npz`` or a ``series`` file (its last snapshot), and ``movie`` the snapshots written by ``series``. Output goes
 to docs/_static/ as WebP (figures) and H.264 MP4 (movies); ``ffmpeg`` and ``cwebp`` must be on the path.
 """
 import argparse
@@ -111,15 +111,17 @@ def pool(path, R=9.5e-3):
     kz = slice(None, None, max(1, len(z) // 12))
     fig, ax = plt.subplots(1, 2, figsize=(10.4, 3.9), gridspec_kw=dict(width_ratios=(1.35, 1), wspace=0.55))
     wall = np.repeat(out[:, j, None], len(z), 1)
-    im = smooth(ax[0], x, z, np.where(wall, np.nan, T[:, j]), vmin=300)
+    ze = np.concatenate([[0.0], z, [1.5 * z[-1] - 0.5 * z[-2]]])  # the image reaches the hearth and the top surface
+    im = smooth(ax[0], x, ze, np.pad(np.where(wall, np.nan, T[:, j]), ((0, 0), (1, 1)), mode="edge"), vmin=300)
     bar(fig, im, ax[0], "temperature (K)")
     ax[0].contour(x, z, np.ma.masked_where(wall, f[:, j]).T, [0.5], colors="c", linewidths=1.2)
     live = (f[:, j] > 0.5) & (np.abs(x)[:, None] < 0.88e3 * R)  # arrows next to the wall would cross it
+    live[:, z > z[-1] - 0.5] = False  # the thin surface layer moves several times faster: it is the right panel
     section = np.hypot(U[0, :, j], U[2, :, j])[live]
     ax[0].quiver(x[k], z[kz], *(np.where(live, U[a, :, j], np.nan)[k, kz].T for a in (0, 2)), color="w",
                  scale=9 * np.percentile(section, 99), width=0.004)
     ax[0].set(xlabel="x (mm)", ylabel="z (mm)", aspect="equal", facecolor="0.55", title="section y = 0 (cyan: melt front)",
-              xlim=(-1e3 * R - 0.6, 1e3 * R + 0.6), ylim=(0, z[-1] + 0.3))
+              xlim=(-1e3 * R - 0.6, 1e3 * R + 0.6), ylim=(0, ze[-1]))
     us = np.hypot(U[0, ..., -1], U[1, ..., -1])
     im = smooth(ax[1], x, x, np.where(out, np.nan, 1e3 * us), cmap="viridis")
     bar(fig, im, ax[1], "surface speed (mm/s)")

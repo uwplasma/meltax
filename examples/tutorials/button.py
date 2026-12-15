@@ -9,7 +9,7 @@ from meltax import pool as P
 
 R = H = 5e-3
 pool = P.Pool(R, H, P.electrodes(H, r_tip=0.6 * R, foot=0.3 * R), lambda t: jnp.full(4, 115.0), n=12, h_contact=1e4)
-START, DT, STEPS = pool.init(), 2.5e-4, 2000  # fixed steps, below the stable step throughout this run
+START, DT, STEPS = pool.init(), 2.5e-4, 2000  # fixed steps, an order of magnitude below the stable step of this run
 VOLUME = pool.d[0] * pool.d[1] * pool.d[2] * pool.metal  # metal volume of each cell
 NOMINAL = {"current": 1.0, "arc_efficiency": 1.0, "h_contact": 1.0, "dgamma_dT": 1.0}
 

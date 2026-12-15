@@ -33,8 +33,8 @@ melted fraction 0.2716
 dgamma_dT: reverse mode -0.003633, finite difference -0.003629
 ```
 
-Half a second is too short for the hearth to matter, and the Marangoni flow moves little heat at this stage: the
-melted fraction follows the arc power. The current counts slightly more than the efficiency because it also sets the
+After half a second the hearth contact has no effect yet and the Marangoni coefficient a small one: the melted
+fraction follows the arc power. The current counts slightly more than the efficiency because it also sets the
 Lorentz force. The last line checks one derivative against a central finite difference, which costs two runs per
 input where reverse mode costs about one more run for all of them.
 
@@ -62,7 +62,8 @@ gradient feeds an optimiser; `examples/alloybot/design_study.py` does this for t
 
 `uncertainty.py` propagates uncertain inputs to the melted fraction in two ways. To first order the variance is the
 sum over the inputs of (derivative × standard deviation)², which needs only the gradient already computed. The check
-is a batch of 32 runs with sampled inputs, written with `jax.vmap`:
+is a batch of 32 runs with sampled inputs (normal draws, rescaled to exactly zero mean and the stated spread),
+written with `jax.vmap`:
 
 ```python
 samples = jax.jit(jax.vmap(melted))(draws)
@@ -79,5 +80,6 @@ melted fraction 0.2728 +- 0.0285 (32 samples)
 
 The first-order estimate also says where the uncertainty comes from: nearly all of it is the arc efficiency. Its
 spread is a fifth larger than the sampled one. The derivative is a local slope, 0.34 per unit of efficiency here,
-while across the ±10 % that the samples cover the melted fraction rises by 0.29 per unit: a first-order estimate is
+while across the ±10 % that the samples cover the melted fraction rises by 0.29 per unit (`melted` at
+efficiencies of 0.9 and 1.1 gives 0.2448 and 0.3027): a first-order estimate is
 only as good as the response is straight over the spread of the inputs, and the samples are the check.
