@@ -62,7 +62,7 @@ current.
 - LTE throughout, so the sheaths and the non-equilibrium layers next to the electrodes are not resolved; the anode
   and cathode fall voltages are not part of the computed voltage.
 - Over an anode much colder than the arc, the voltage and the heat conducted to the anode depend on the height of
-  the first cell above it: equilibrium argon below about 7000 K hardly conducts, so a thinner cell adds resistance.
+  the first cell above it: cold equilibrium argon hardly conducts, so a thinner cell adds resistance.
   In a 150 A, 5 mm arc over a 2000 K anode, first cells of 250, 100 and 50 µm give 9.3, 9.8 and 10.3 V and 690, 800
   and 890 W of conduction. Lowke and Tanaka (J. Phys. D 39, 3634, 2006) set that cell to an electron diffusion
   length for this reason; the default grids here have 0.25 to 0.35 mm, and no rule is built in.
