@@ -25,7 +25,12 @@ value, grad = jax.jit(jax.value_and_grad(melted))(NOMINAL)
 ```
 
 ```text
-SENSITIVITIES_OUTPUT
+melted fraction 0.2716
+  a 1 % rise in arc_efficiency  changes it by +0.00343
+  a 1 % rise in current         changes it by +0.00344
+  a 1 % rise in dgamma_dT       changes it by -0.00004
+  a 1 % rise in h_contact       changes it by -0.00000
+dgamma_dT: reverse mode -0.003633, finite difference -0.003629
 ```
 
 Half a second is too short for the hearth to matter, and the Marangoni flow moves little heat at this stage: the
@@ -64,7 +69,15 @@ samples = jax.jit(jax.vmap(melted))(draws)
 ```
 
 ```text
-UNCERTAINTY_OUTPUT
+melted fraction 0.2716 +- 0.0350 (first order)
+  current           3.9 % of the variance
+  arc_efficiency   96.1 % of the variance
+  h_contact         0.0 % of the variance
+  dgamma_dT         0.0 % of the variance
+melted fraction 0.2728 +- 0.0285 (32 samples)
 ```
 
-The first-order estimate also says where the uncertainty comes from: nearly all of it is the arc efficiency.
+The first-order estimate also says where the uncertainty comes from: nearly all of it is the arc efficiency. Its
+spread is a fifth larger than the sampled one. The derivative is a local slope, 0.34 per unit of efficiency here,
+while across the ±10 % that the samples cover the melted fraction rises by 0.29 per unit: a first-order estimate is
+only as good as the response is straight over the spread of the inputs, and the samples are the check.

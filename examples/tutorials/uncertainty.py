@@ -1,8 +1,8 @@
 """Uncertainty of the melted fraction from uncertain inputs, two ways.
 
 First order: the variance is the sum of (derivative x standard deviation)^2 over the inputs, from one reverse pass.
-Sampling: the same run for 32 draws of the inputs, batched with jax.vmap. The two agree while the response stays
-close to linear over the spread of the inputs."""
+Sampling: the same run for 32 draws of the inputs, batched with jax.vmap. The two agree as far as the response
+is straight over the spread of the inputs; the samples are the check on the first-order estimate."""
 import jax
 import jax.numpy as jnp
 
