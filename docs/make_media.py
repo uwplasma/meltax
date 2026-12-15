@@ -39,7 +39,8 @@ def save(fig, name, quality=82):
 
 
 def bar(fig, im, ax, label):
-    fig.colorbar(im, ax=ax, label=label, fraction=0.046, pad=0.03)
+    from mpl_toolkits.axes_grid1 import make_axes_locatable  # a bar exactly as tall as its axes
+    fig.colorbar(im, cax=make_axes_locatable(ax).append_axes("right", size="4%", pad=0.08), label=label)
 
 
 def smooth(ax, x, z, q, n=600, **kw):
@@ -59,7 +60,7 @@ def arc(path):
     keep = np.abs(x) <= 8.2
     x, T, u, solid = x[keep], T[keep], u[:, keep], solid[keep]
     rod = solid > 0.5
-    fig, ax = plt.subplots(1, 2, figsize=(9.2, 4.2), sharey=True, layout="constrained")
+    fig, ax = plt.subplots(1, 2, figsize=(9.6, 4.2), sharey=True, gridspec_kw=dict(wspace=0.32))
     im = smooth(ax[0], x, z, np.where(rod, np.nan, T) / 1e3, cmap="inferno", vmin=0.3)
     bar(fig, im, ax[0], "temperature (kK)")
     ax[0].contour(x, z, np.where(rod, 0, T).T, [10e3, 15e3], colors="w", linewidths=0.7)
@@ -99,26 +100,32 @@ def furnace(path):
 
 
 def pool(path, R=9.5e-3):
-    """Melt pool: vertical section with temperature, melt front and flow; top surface with the surface flow."""
+    """Melt pool: vertical section with temperature, melt front and flow; top surface with the surface flow. `path` is
+    a pool ``fields.npz`` or a file written by ``series``, whose last snapshot is drawn."""
     d = np.load(path)
-    x, z, T, f, U = 1e3 * d["x"], 1e3 * d["z"], d["T"], d["f"], d["U"]
+    x, z = 1e3 * d["x"], 1e3 * d["z"]
+    T, f, U = (d[k][-1] if "t" in d.files else d[k] for k in ("T", "f", "U"))
     X, Y = np.meshgrid(x, x, indexing="ij")
     out = np.hypot(X, Y) > 1e3 * R
-    j = len(x) // 2
-    fig, ax = plt.subplots(1, 2, figsize=(10.4, 4.0), gridspec_kw=dict(width_ratios=(1.35, 1), wspace=0.35))
-    Ts = np.ma.masked_where(np.repeat(out[:, j, None], len(z), 1), T[:, j])
-    im = ax[0].pcolormesh(x, z, Ts.T, vmin=300, shading="auto")
+    j, k = len(x) // 2, slice(1, None, max(1, len(x) // 14))
+    kz = slice(None, None, max(1, len(z) // 12))
+    fig, ax = plt.subplots(1, 2, figsize=(10.4, 3.9), gridspec_kw=dict(width_ratios=(1.35, 1), wspace=0.55))
+    wall = np.repeat(out[:, j, None], len(z), 1)
+    im = smooth(ax[0], x, z, np.where(wall, np.nan, T[:, j]), vmin=300)
     bar(fig, im, ax[0], "temperature (K)")
-    ax[0].contour(x, z, np.ma.filled(np.ma.masked_where(Ts.mask, f[:, j]), 0).T, [0.5], colors="c", linewidths=1.2)
-    k = slice(1, None, max(1, len(x) // 14))
-    live = f[:, j] > 0.5
-    ax[0].quiver(x[k], z, *(np.where(live, U[a, :, j], np.nan)[k].T for a in (0, 2)), color="w", scale=3.0, width=0.005)
-    ax[0].set(xlabel="x (mm)", ylabel="z (mm)", aspect="equal", facecolor="0.55",
-              title="section y = 0 (cyan: melt front)")
-    us = np.ma.masked_where(out, np.hypot(U[0, ..., -1], U[1, ..., -1]))
-    im = ax[1].pcolormesh(x, x, 1e3 * us.T, cmap="viridis", shading="auto")
+    ax[0].contour(x, z, np.ma.masked_where(wall, f[:, j]).T, [0.5], colors="c", linewidths=1.2)
+    live = (f[:, j] > 0.5) & (np.abs(x)[:, None] < 0.88e3 * R)  # arrows next to the wall would cross it
+    section = np.hypot(U[0, :, j], U[2, :, j])[live]
+    ax[0].quiver(x[k], z[kz], *(np.where(live, U[a, :, j], np.nan)[k, kz].T for a in (0, 2)), color="w",
+                 scale=9 * np.percentile(section, 99), width=0.004)
+    ax[0].set(xlabel="x (mm)", ylabel="z (mm)", aspect="equal", facecolor="0.55", title="section y = 0 (cyan: melt front)",
+              xlim=(-1e3 * R - 0.6, 1e3 * R + 0.6), ylim=(0, z[-1] + 0.3))
+    us = np.hypot(U[0, ..., -1], U[1, ..., -1])
+    im = smooth(ax[1], x, x, np.where(out, np.nan, 1e3 * us), cmap="viridis")
     bar(fig, im, ax[1], "surface speed (mm/s)")
-    ax[1].quiver(x[k], x[k], *(np.where(out, np.nan, U[a, ..., -1])[k, k].T for a in (0, 1)), color="w", scale=3.0, width=0.006)
+    far = np.hypot(X, Y) > 0.85e3 * R  # arrows near the rim would cross it
+    ax[1].quiver(x[k], x[k], *(np.where(far, np.nan, U[a, ..., -1])[k, k].T for a in (0, 1)), color="w",
+                 scale=10 * np.percentile(us[~out], 99), width=0.005)
     ax[1].set(xlabel="x (mm)", ylabel="y (mm)", aspect="equal", facecolor="0.55", title="top surface: flow speed")
     save(fig, "pool")
 
