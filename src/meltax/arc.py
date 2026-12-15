@@ -576,7 +576,7 @@ def _layer_at(cfg, geo, ts, u):
     """Current density, heat flux, ion current density and electron temperature of the layer on a surface at ts, voltage u.
 
     With `emit_above` the surface is activated (thorium at the surface, `cathode_work_function`) above that temperature
-    and bare tungsten below, over 200 K. Javidi Shirvan, Choquet and Nilsson (J. Phys. D 49, 485201, 2016) switch the
+    and bare tungsten below, blended over `emit_width`. Javidi Shirvan, Choquet and Nilsson (J. Phys. D 49, 485201, 2016) switch the
     current off below it; bare tungsten carries next to none there and leaves a cold cathode a path to light on."""
     hot = sheath.interpolate(geo["layer"], ts, u)
     if not cfg.emit_above:
