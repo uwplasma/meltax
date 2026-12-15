@@ -581,6 +581,31 @@ def test_heat_conducted_from_the_gas_is_what_the_tungsten_receives():
     terms = energy_terms(cfg, geo, s.T, s.F, fields(cfg, geo, s.T, s.phi), geo["gas"](s.T))
     received = float(jnp.sum(terms["conduction"] * (1 - g) * _volume(w)))
     assert received > 100.0 and scal["cathode_conduction"] == pytest.approx(received, rel=1e-9)
+def test_complete_argon_table_agrees_with_an_independent_composition_and_with_the_default_transport():
+    """The table from the data of Vagnoni, Murphy and Ghedini (2026): its density is that of a Saha composition with
+    Ar2+ within 1 % to 30 kK and its enthalpy within 5 % (largest at 14 kK, on the first ionisation front); the enthalpy is the integral of the specific heat within
+    1 %; viscosity and both conductivities are within 10 % of the default table where argon is singly ionised."""
+    import importlib.util
+    from pathlib import Path
+
+    import meltax
+    data = Path(meltax.__file__).parent / "data"
+    spec = importlib.util.spec_from_file_location("variants", data / "arc_property_variants.py")
+    variants = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(variants)
+    old, new = (dict(np.load(data / f"argon_lte_1atm_{name}.npz")) for name in ("menart", "ppfm"))
+    T = new["T"]
+    rho, h, share = variants.saha(T)
+    assert share[-1] > 0.5 and np.allclose(new["rho"], rho, rtol=0.01)
+    assert np.allclose(new["h"], h, rtol=0.05)
+    integral = new["h"][0] + np.concatenate([[0.0], np.cumsum(0.5 * (new["cp"][1:] + new["cp"][:-1]) * np.diff(T))])
+    assert np.allclose(integral, new["h"], rtol=0.01)
+    single = T <= 20000.0
+    assert np.allclose(new["mu"][single], old["mu"][single], rtol=0.10) and np.allclose(new["k"][single], old["k"][single], rtol=0.10)
+    assert np.allclose(new["sigma"][single & (T >= 8000.0)], old["sigma"][single & (T >= 8000.0)], rtol=0.10)
+    assert np.array_equal(new["nec"], old["nec"])  # the data have no radiation
+    gas = load("argon_lte_1atm_ppfm")
+    assert np.isfinite(np.asarray(gas(jnp.asarray([300.0, 12000.0, 26000.0, 30000.0]))["sigma"])).all()
 
 
 def test_sheath_is_refused_without_a_thermionic_cathode_or_with_a_floor_outside_the_layer_table():

@@ -21,7 +21,15 @@ specific heat raised by their difference, and its enthalpy rebuilt as the integr
 thermal and electrical conductivity and net emission are NOT corrected: above about 21 kK they are still those of
 singly ionised argon. Ar3+ (40.74 eV) is left out: 0.3 % of the heavy particles at 28 kK and 1.5 % at 30 kK, where
 the specific heat is 4 % and 17 % low for it. Excitation energy (about 1 % of the specific heat) is left out too.
+
+Complete table to 30 kK. ppfm() reads the 1 atm argon files of Vagnoni, Murphy and Ghedini (Entropy 28, 830, 2026;
+data under CC BY 4.0, computed with PPFM, Zenodo record 17191785): density, specific heat, enthalpy, viscosity,
+electrical conductivity, and the thermal conductivity as the sum of its electron, heavy-particle, reactive and
+internal parts ("Traditional" transport files), every 100 K from 300 to 30000 K with the higher ions. The data
+have no radiation, so the net emission stays that of the Menart table. Writes argon_lte_1atm_ppfm.npz with
+`python arc_property_variants.py DIRECTORY`, DIRECTORY being the unpacked data set.
 """
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -74,6 +82,14 @@ def second_ionisation(d):
     return dict(d, rho=d["rho"] * r2 / r1, cp=cp, h=h)
 
 
+def ppfm(directory, d):
+    """The table `d` with the thermodynamic and transport properties of the PPFM data set in `directory`."""
+    read = lambda sub: np.loadtxt(next(Path(directory).glob(sub)), delimiter=",", skiprows=1, encoding="utf-8")
+    th, tr = read("Thermodynamic Properties/Argon/*Thermodynamics 1 atm.csv"), read("Transport Properties/Argon/Traditional/*Transport 1 atm.csv")
+    assert np.array_equal(th[:, 0], d["T"]) and np.array_equal(tr[:, 0], d["T"])
+    return dict(d, rho=th[:, 1], cp=th[:, 2], h=th[:, 3], k=tr[:, 1:5].sum(1), mu=tr[:, 5], sigma=tr[:, 6])
+
+
 def hsu_sigma():
     """(T in K, sigma in S/m) on the axis of Hsu's 200 A arc, sorted by T."""
     t, s = np.array(T_AXIS) * 1e3, np.array(J_AXIS) / np.array(E_AXIS) * 1e4
@@ -96,3 +112,5 @@ if __name__ == "__main__":
     np.savez(DATA / "argon_lte_1atm_menart.npz", **d)
     print("argon_lte_1atm_menart", " ".join(f"{t:.0f}K:{r:.2f}" for t, r in zip(MENART_T[::2], np.interp(MENART_T[::2], d["T"], ratio))))
     np.savez_compressed(DATA / "argon_lte_1atm_ar2.npz", **second_ionisation(d))
+    if len(sys.argv) > 1:
+        np.savez_compressed(DATA / "argon_lte_1atm_ppfm.npz", **ppfm(sys.argv[1], d))
