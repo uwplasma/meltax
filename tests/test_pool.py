@@ -298,7 +298,7 @@ def test_reverse_derivatives_of_the_monitors_match_forward_ones(free_surface):
     keys = ("u_max", "u_rms", "u_surface", "T_max", "T_surf_mean", "P_hearth", "P_rad", "H_total", "al_loss_kg_s", "c_sd", "cov") + (("slope",) if free_surface else ())
 
     def monitors(par):
-        s = jax.lax.fori_loop(0, 5, lambda i, y: P.ssprk3(pool.euler, y, dt), dict(s0, par=par))
+        s = jax.lax.fori_loop(0, 5, lambda i, y: pool.euler(y, dt / 3), dict(s0, par=par))  # forward Euler: a third of the graph of ssprk3
         m = pool._diagnose({k: v for k, v in s.items() if k != "par"})
         return jnp.stack([m[k] for k in keys])
     forward = np.asarray(jax.jvp(monitors, (base,), ({k: jnp.asarray(float(k == "current")) for k in base},))[1])

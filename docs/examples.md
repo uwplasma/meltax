@@ -18,7 +18,8 @@ from such runs and are drawn by `docs/make_media.py` (its docstring gives the co
 
 ![Temperature and flow of a 200 A free-burning arc](_static/free_arc.webp)
 
-`free_arc.toml` at 200 A on a 70 µm grid. Left: temperature in a vertical plane through the cathode, with the 10 and
+`free_arc.toml` as it stands: 200 A, 0.2 mm cells at the cathode tip, jet 282 m/s.
+Left: temperature in a vertical plane through the cathode, with the 10 and
 15 kK isotherms; the cathode is grey. Right: speed and streamlines. The Lorentz force pumps gas along the axis into
 a jet that spreads over the anode; ambient gas is drawn in from the sides.
 
@@ -36,7 +37,11 @@ of the button rather than under the tips.
 
 ![Melt-pool section and surface flow](_static/pool.webp)
 
-`alloybot/pool_4x115.toml` on a uniform 48-cell grid (`pool.n=48 pool.top=1`) with a hearth contact conductance of 10⁴ W m⁻² K⁻¹, at steady state.
+`alloybot/pool_4x115.toml` as it stands (32 cells across, top layer four times thinner) after 20 s of heating
+(`make_media.py series examples/alloybot/pool_4x115.toml OUT.npz run.t_end=20.0 run.t_mix=0 --every 1`, then
+`make_media.py pool OUT.npz`). The
+melted fraction has stood at 88 % since 11 s; the surface flow reaches 0.35 m/s and the hottest metal 3340 K, both of
+which still depend on the top layer (see below).
 Left: temperature on the centre section, the melt front (liquid fraction 0.5) in cyan and the liquid velocity.
 Right: speed and direction of the flow on the top surface, driven mostly by the temperature dependence of surface
 tension (Marangoni stress) away from the hot spots.
