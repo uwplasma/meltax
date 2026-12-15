@@ -33,3 +33,48 @@ def test_input_reference_lists_every_key():
     keys |= config._args(run, ("arc_cfg", "pool", "log"))
     missing = sorted(k for k in keys if f"`{k}`" not in text)
     assert not missing, missing
+
+
+def test_repository_stays_slim():
+    """No tracked file is over 200 kB, and the only data files are the gas tables: results, restarts and uncompressed
+    media stay out of the repository (figures are WebP, movies H.264 MP4, both in docs/_static)."""
+    import subprocess
+    listed = subprocess.run(["git", "ls-files"], cwd=ROOT, capture_output=True, text=True)
+    if listed.returncode or not listed.stdout:
+        pytest.skip("not a git checkout")
+    files = [ROOT / f for f in listed.stdout.split() if (ROOT / f).is_file()]
+    big = {str(f.relative_to(ROOT)): f.stat().st_size for f in files if f.stat().st_size > 200_000}
+    assert not big, big
+    data = {".npz", ".npy", ".json", ".h5", ".vtk", ".vti", ".pkl", ".csv", ".png", ".gif", ".jpg", ".mov", ".webm"}
+    stray = [str(f.relative_to(ROOT)) for f in files if f.suffix in data and f.parent != ROOT / "src" / "meltax" / "data"]
+    assert not stray, stray
+    media = [f for f in files if f.suffix in {".webp", ".mp4"}]
+    assert all(f.parent == ROOT / "docs" / "_static" for f in media) and sum(f.stat().st_size for f in media) < 1_000_000
+
+
+def _tutorial(name):
+    import sys
+    sys.path.insert(0, str(ROOT / "examples" / "tutorials"))
+    try:
+        return importlib.import_module(name)
+    finally:
+        sys.path.pop(0)
+
+
+def test_tutorial_scripts_compile():
+    import py_compile
+    for path in sorted((ROOT / "examples" / "tutorials").glob("*.py")):
+        py_compile.compile(str(path), doraise=True)
+
+
+@pytest.mark.slow
+def test_tutorial_case_is_differentiable(monkeypatch):
+    """The tutorials' melted fraction, shortened to 40 steps: reverse mode matches a central difference."""
+    import jax
+    button = _tutorial("button")
+    monkeypatch.setattr(button, "STEPS", 40)
+    value, grad = jax.value_and_grad(button.melted)(button.NOMINAL)
+    assert 0.0 <= float(value) < 1.0 and all(bool(jax.numpy.isfinite(g)) for g in grad.values())
+    e = 1e-4
+    fd = (button.melted(button.NOMINAL | {"current": 1 + e}) - button.melted(button.NOMINAL | {"current": 1 - e})) / (2 * e)
+    assert float(grad["current"]) == pytest.approx(float(fd), rel=1e-4, abs=1e-9)

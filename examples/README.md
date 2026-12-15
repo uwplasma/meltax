@@ -11,4 +11,5 @@ Run any case with `meltax run CASE.toml [table.key=value ...]`; results go to `r
 | `pool_free_surface.toml` | the spot weld with a deformable surface under 150 Pa of arc pressure (small-amplitude model); writes the height `eta` |
 | `coupled_spot.toml` | two-way coupled 150 A, 5 mm argon arc and melt pool on a 304 stainless plate: the configuration of Tanaka, Terasaki, Ushio and Lowke (2002) |
 | `tin_melting.toml` | tin melting in a side-heated square cavity: Hannoun, Alexiades and Mai (2003) |
+| `tutorials/` | sensitivities, inverse design and uncertainty of a small melting run, by differentiation: see the [tutorials](../docs/tutorials.md) |
 | `alloybot/` | the four-electrode arc-melting furnace, see its [README](alloybot/README.md) |

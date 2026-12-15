@@ -24,7 +24,7 @@ import numpy as np
 
 STATIC = Path(__file__).parent / "_static"
 plt.rcParams.update({"font.size": 10, "axes.titlesize": 10, "axes.spines.top": False, "axes.spines.right": False,
-                     "figure.dpi": 110, "savefig.dpi": 110, "image.cmap": "inferno"})
+                     "figure.dpi": 150, "savefig.dpi": 150, "image.cmap": "inferno"})
 
 
 def save(fig, name, quality=82):
@@ -39,7 +39,16 @@ def save(fig, name, quality=82):
 
 
 def bar(fig, im, ax, label):
-    fig.colorbar(im, ax=ax, label=label, shrink=0.9, pad=0.02)
+    fig.colorbar(im, ax=ax, label=label, fraction=0.046, pad=0.03)
+
+
+def smooth(ax, x, z, q, n=600, **kw):
+    """Draw q(x, z), given at the centres of a graded grid, as an image resampled on a uniform grid."""
+    from scipy.interpolate import RegularGridInterpolator
+    xu, zu = np.linspace(x[0], x[-1], n), np.linspace(z[0], z[-1], round(n * (z[-1] - z[0]) / (x[-1] - x[0])))
+    P = np.stack(np.meshgrid(xu, zu, indexing="ij"), -1)
+    img = RegularGridInterpolator((x, z), np.ma.filled(q, np.nan))(P)
+    return ax.imshow(img.T, origin="lower", extent=(x[0], x[-1], z[0], z[-1]), interpolation="bilinear", **kw)
 
 
 def arc(path):
@@ -47,22 +56,24 @@ def arc(path):
     d = np.load(path)
     x, z = 1e3 * d["x"], 1e3 * d["z"]
     T, u, solid = d["T_plane_y0"], d["u_plane_y0"], d["solid_plane_y0"]
-    T = np.ma.masked_where(solid > 0.5, T)
-    keep = np.abs(x) <= 8
-    fig, ax = plt.subplots(1, 2, figsize=(8.6, 4.4), sharey=True)
-    im = ax[0].pcolormesh(x[keep], z, T[keep].T / 1e3, cmap="inferno", vmin=0.3, shading="auto")
+    keep = np.abs(x) <= 8.2
+    x, T, u, solid = x[keep], T[keep], u[:, keep], solid[keep]
+    rod = solid > 0.5
+    fig, ax = plt.subplots(1, 2, figsize=(9.2, 4.2), sharey=True, layout="constrained")
+    im = smooth(ax[0], x, z, np.where(rod, np.nan, T) / 1e3, cmap="inferno", vmin=0.3)
     bar(fig, im, ax[0], "temperature (kK)")
-    ax[0].contour(x[keep], z, T[keep].T.filled(0), [10e3, 15e3], colors="w", linewidths=0.6)
+    ax[0].contour(x, z, np.where(rod, 0, T).T, [10e3, 15e3], colors="w", linewidths=0.7)
     speed = np.hypot(u[0], u[2])
-    im = ax[1].pcolormesh(x[keep], z, np.ma.masked_where(solid[keep] > 0.5, speed[keep]).T, cmap="viridis", shading="auto")
+    im = smooth(ax[1], x, z, np.where(rod, np.nan, speed), cmap="viridis")
     bar(fig, im, ax[1], "speed (m/s)")
     from scipy.interpolate import RegularGridInterpolator  # streamplot wants a uniform grid; the arc grid is graded
     xu, zu = np.linspace(-8, 8, 161), np.linspace(z[0], z[-1], 121)
     P = np.stack(np.meshgrid(xu, zu, indexing="ij"), -1)
-    uu = [RegularGridInterpolator((x, z), np.where(solid > 0.5, 0, u[a]))(P).T for a in (0, 2)]
+    inside = RegularGridInterpolator((x, z), rod.astype(float))(P).T > 0.05
+    uu = [np.ma.masked_where(inside, RegularGridInterpolator((x, z), np.where(rod, 0, u[a]))(P).T) for a in (0, 2)]
     ax[1].streamplot(xu, zu, *uu, color="w", linewidth=0.5, density=1.1, arrowsize=0.6)
     for a, t in zip(ax, ("temperature, 10 and 15 kK contours", "flow speed and streamlines")):
-        a.set(xlabel="x (mm)", title=t, aspect="equal", facecolor="0.55")
+        a.set(xlabel="x (mm)", title=t, aspect="equal", facecolor="0.55", xlim=(-8, 8), ylim=(0, z[-1]))
     ax[0].set_ylabel("height above anode (mm)")
     save(fig, "free_arc")
 

@@ -11,6 +11,7 @@ and multi-electrode arcs, stationary weld pools, and the arc-melting furnace of 
 :maxdepth: 1
 
 getting_started
+tutorials
 inputs
 examples
 physics/arc
