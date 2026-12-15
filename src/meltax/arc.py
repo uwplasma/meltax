@@ -766,7 +766,8 @@ def step(cfg: Arc, geo, s: State, em):
     dt_flow = cfg.cfl / jnp.max(g * (speed + inv_d2 * pr["mu"] / rho0))
     terms = energy_terms(cfg, geo, s.T, s.F, em, pr)
     rate = sum(terms.values()) / (rho0 * pr["cp"])
-    dt_T = cfg.cfl / (speed + drift + inv_d2 * pr["k"] / (rho0 * pr["cp"]))  # local pseudo-time step of each cell
+    kmax = pr["k"].at[:, :, :1].max(_wall_mean(geo, pr, s.T))  # the anode half cell may conduct more than the cell's own k
+    dt_T = cfg.cfl / (speed + drift + inv_d2 * kmax / (rho0 * pr["cp"]))  # local pseudo-time step of each cell
     # At a held current the Joule heating falls as sigma rises with T; that feedback is taken implicitly.
     stiff = jnp.maximum(terms["joule"] * jnp.log(_sigma(cfg, geo, gas(s.T + 50.0), s.T + 50.0) / _sigma(cfg, geo, pr, s.T)) / 50.0 / (rho0 * pr["cp"]), 0.0)
     damped = rate / (1.0 + dt_T * stiff)
