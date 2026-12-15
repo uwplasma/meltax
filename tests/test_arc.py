@@ -210,6 +210,14 @@ def test_thermionic_surface_splits_the_current_and_balances_its_energy():
         assert float(jnp.sum(jnp.abs(source) * ~solid)) == 0.0  # nothing is taken from the gas
     j_r = cfg.richardson * 4200.0**2 * np.exp(-QE * cfg.cathode_work_function / (KB * 4200.0))
     assert tot["ions"] < 1.0 and j_r > 2e8  # at 4200 K the surface can emit the whole current
+    # emission_cooling charges the whole current (Tanaka et al. 2002): 200 A at 4.52 V, whatever the split; ion heating unchanged
+    cool = replace(cfg, emission_cooling=4.52)
+    T = jnp.where(jnp.asarray(solid), 2400.0, 12000.0)
+    em = fields(cfg, geo, T, jnp.zeros(cfg.shape))
+    (source, tot), (_, old) = cathode_surface(cool, geo, T, em["Jf"]), cathode_surface(cfg, geo, T, em["Jf"])
+    assert float(tot["emission_cooling"]) == pytest.approx(4.52 * float(tot["current"]), rel=1e-12)
+    assert float(tot["ion_heating"]) == float(old["ion_heating"]) and float(tot["ions"]) > 1.0
+    assert float(jnp.sum(source * _volume(w) * solid)) == pytest.approx(float(tot["ion_heating"] - tot["emission_cooling"] - tot["radiation"]), rel=1e-9)
 
 
 def test_attachment_height_is_the_current_weighted_height_of_the_cathode_surface():

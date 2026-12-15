@@ -101,6 +101,7 @@ class Arc:
     cutoff_radius: float = 3.0e-3  # m, outer radius of the current density on the tip plane (Hsu et al., Eq. 10)
     richardson: float = 5.0e4  # A m^-2 K^-2, emission constant of the cathode surface (thoriated tungsten, Lowke et al. 1997)
     cathode_work_function: float = 2.6  # V, effective
+    emission_cooling: float = 0.0  # V, without `sheath` the cathode loses this per unit of total current (4.52, tungsten: Tanaka et al. 2002); 0: the emitted electrons times `cathode_work_function`
     ionisation_potential: float = 15.76  # V, energy an ion delivers to the cathode
     t_rod: float = 1000.0  # K, held over the last millimetre of each rod inside the domain, where the current leaves
     rod_length: float = 0.0  # m from the tip to the holder along the rod; above zero that last millimetre takes the temperature of the rod beyond the domain (rod_end) instead of t_rod
@@ -649,7 +650,7 @@ def cathode_surface(cfg, geo, T, Jf, layer=None):
         j_e = jnp.minimum(j, cfg.richardson * ts**2 * jnp.exp(-QE * cfg.cathode_work_function / (KB * ts)))
         ions = (j - j_e) * cfg.ionisation_potential
         eps = jnp.clip(-0.0266 + 1.8197e-4 * ts - 2.1946e-8 * ts**2, 0.0, 1.0)  # tungsten, 400 to 3600 K
-        cooling = j_e * cfg.cathode_work_function
+        cooling = j * cfg.emission_cooling if cfg.emission_cooling else j_e * cfg.cathode_work_function
         if layer is not None:
             la, to_rod, _ = _layer_heat(cfg, geo, T, layer, ax)
             into = _cut(Jf[ax], ax, 1, -1) * jnp.where(gl > 0, 1.0, -1.0)  # signed, from the gas into the tungsten, as the electrons' share in energy_terms
