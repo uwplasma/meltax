@@ -3,8 +3,6 @@ from 300 K for half a second by four 115 A arcs. On this 12-cell grid about a qu
 
 `melted(par)` returns the melted volume fraction as a differentiable function of four input multipliers."""
 import jax
-
-jax.config.update("jax_enable_x64", True)
 import jax.numpy as jnp
 
 from meltax import pool as P
