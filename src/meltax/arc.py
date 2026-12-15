@@ -182,8 +182,10 @@ def _cut(q, ax, a, b):
     return jax.lax.slice_in_dim(jnp.asarray(q), a, q.shape[ax] + b if b <= 0 else b, axis=ax)
 
 
-def _diffusion(q, k, w, z_wall, gas=None, potential=None, insulated=False):
+def _diffusion(q, k, w, z_wall, gas=None, potential=None, insulated=False, wall=None):
     """div(k grad q) with harmonic face coefficients; q = z_wall on the anode, zero gradient on open faces.
+
+    `wall`: conductivity of the half cell on the anode in place of the cell's own (see :func:`_wall_mean`).
 
     With `gas` (1 in gas, 0 in solid) and `potential` (the integral of the gas conductivity up to each cell's q), the
     gas half cell of every solid face conducts with the mean conductivity between the two temperatures,
@@ -204,8 +206,19 @@ def _diffusion(q, k, w, z_wall, gas=None, potential=None, insulated=False):
             mean = jnp.where(face, mean, 1.0)  # elsewhere unused, and zero on the domain's faces: 1 / mean would give reverse mode 0 times infinity
             rl = jnp.where(face & (gl > 0), _cut(wp, ax, 0, -1) / (2 * mean), rl)
             rr = jnp.where(face & (gr > 0), _cut(wp, ax, 1, 0) / (2 * mean), rr) + BIG * (face & insulated)
+        if ax == 2 and wall is not None:
+            rr = rr.at[:, :, :1].set(_cut(wp, ax, 1, 2) / (2 * wall))
         out = out + jnp.diff(jnp.diff(qp, axis=ax) / (rl + rr), axis=ax) / _r(w[ax], ax)
     return out
+
+
+def _wall_mean(geo, pr, T):
+    """Mean gas conductivity between the anode and the first cell, (S - S_wall) / (T - T_wall) with S the integral of k:
+    the half cell then carries the flux of steady conduction exactly, where the cell's own k overstates it under a hot arc."""
+    t0, tw = T[:, :, :1], geo["anode_T"]
+    dq, ds = t0 - tw, pr["kint"][:, :, :1] - geo["gas"](tw)["kint"]
+    apart = (jnp.abs(dq) > 1.0) & (ds != 0.0)
+    return jnp.where(apart, ds / jnp.where(apart, dq, 1.0), pr["k"][:, :, :1])
 
 
 def _upwind(q, flux, w, ax, lo=None, hi=None, order=2):
@@ -563,7 +576,7 @@ def _layer_at(cfg, geo, ts, u):
     """Current density, heat flux, ion current density and electron temperature of the layer on a surface at ts, voltage u.
 
     With `emit_above` the surface is activated (thorium at the surface, `cathode_work_function`) above that temperature
-    and bare tungsten below, over 200 K. Javidi Shirvan, Choquet and Nilsson (J. Phys. D 49, 485201, 2016) switch the
+    and bare tungsten below, blended over `emit_width`. Javidi Shirvan, Choquet and Nilsson (J. Phys. D 49, 485201, 2016) switch the
     current off below it; bare tungsten carries next to none there and leaves a cold cathode a path to light on."""
     hot = sheath.interpolate(geo["layer"], ts, u)
     if not cfg.emit_above:
@@ -740,7 +753,7 @@ def energy_terms(cfg, geo, T, F, em, pr):
     k = jnp.where(g > 0, pr["k"], 174.0 * (T / 300.0) ** -0.28 if cfg.cathode == "thermionic" else BIG)  # tungsten, W/(m K)
     surface = cathode_surface(cfg, geo, T, em["Jf"], em["layer"])[0] if cfg.cathode == "thermionic" else 0.0 * T
     return dict(cathode=surface, joule=em["joule"] * em["sigma"] / _sigma(cfg, geo, pr, T), radiation=-4 * jnp.pi * cfg.radiation_scale * pr["nec"] * g,
-                electron=electron, conduction=_diffusion(T, k, w, geo["anode_T"], *((g, pr["kint"], cfg.sheath) if cfg.cathode == "thermionic" else ())), advection=-g * _advection(pr["h"], F, w, h_in, cfg.upwind))
+                electron=electron, conduction=_diffusion(T, k, w, geo["anode_T"], *((g, pr["kint"], cfg.sheath) if cfg.cathode == "thermionic" else ()), wall=_wall_mean(geo, pr, T)), advection=-g * _advection(pr["h"], F, w, h_in, cfg.upwind))
 
 
 def step(cfg: Arc, geo, s: State, em):
@@ -753,7 +766,8 @@ def step(cfg: Arc, geo, s: State, em):
     dt_flow = cfg.cfl / jnp.max(g * (speed + inv_d2 * pr["mu"] / rho0))
     terms = energy_terms(cfg, geo, s.T, s.F, em, pr)
     rate = sum(terms.values()) / (rho0 * pr["cp"])
-    dt_T = cfg.cfl / (speed + drift + inv_d2 * pr["k"] / (rho0 * pr["cp"]))  # local pseudo-time step of each cell
+    kmax = pr["k"].at[:, :, :1].max(_wall_mean(geo, pr, s.T))  # the anode half cell may conduct more than the cell's own k
+    dt_T = cfg.cfl / (speed + drift + inv_d2 * kmax / (rho0 * pr["cp"]))  # local pseudo-time step of each cell
     # At a held current the Joule heating falls as sigma rises with T; that feedback is taken implicitly.
     stiff = jnp.maximum(terms["joule"] * jnp.log(_sigma(cfg, geo, gas(s.T + 50.0), s.T + 50.0) / _sigma(cfg, geo, pr, s.T)) / 50.0 / (rho0 * pr["cp"]), 0.0)
     damped = rate / (1.0 + dt_T * stiff)
@@ -843,7 +857,7 @@ def anode_maps(cfg: Arc, geo, s: State, em, pr):
     jz = np.asarray(em["Jf"][2][:, :, 0])
     T0 = np.asarray(s.T[:, :, 0])
     return dict(jz=jz, q_electron=np.abs(jz) * (cfg.work_function + 2.5 * KB * T0 / QE), pressure=np.asarray(s.p[:, :, 0]), T=T0,
-                q_conduction=np.asarray(2 * pr["k"][:, :, 0] * (s.T[:, :, 0] - geo["anode_T"][:, :, 0]) / widths(cfg)[2][0]))
+                q_conduction=np.asarray(2 * _wall_mean(geo, pr, s.T)[:, :, 0] * (s.T[:, :, 0] - geo["anode_T"][:, :, 0]) / widths(cfg)[2][0]))
 
 
 def diagnostics(cfg: Arc, geo, s: State):

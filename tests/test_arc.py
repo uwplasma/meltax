@@ -585,3 +585,27 @@ def test_rod_faces_conduct_with_the_end_conductivity_when_both_temperatures_lie_
     total = lambda a: jnp.sum(conduction(a) ** 2)
     back, forward = float(jax.grad(total)(1.0)), float(jax.jvp(total, (1.0,), (1.0,))[1])
     assert np.isfinite(back) and abs(back - forward) <= 1e-10 * abs(forward), (back, forward)
+
+
+@pytest.mark.parametrize("t_gas", [9000.0, 15000.0])
+def test_anode_half_cell_conducts_with_the_mean_conductivity_between_wall_and_cell(t_gas):
+    """A uniform gas over a colder anode loses, per unit area, 2 (S(T) - S(T_wall)) / dz from its first cells, S being the
+    integral of k: the flux of steady conduction across the half cell. The cell's own k gives more; reverse = forward."""
+    from meltax.arc import _diffusion, _wall_mean, anode_maps, initial
+    cfg = Arc(edges=uniform((16, 16, 12), (0.016, 0.016, 0.012)), t_anode=1000.0)
+    geo = setup(cfg)
+    gas, w = geo["gas"], widths(cfg)
+
+    def loss(scale, mean=True):
+        T = jnp.full(cfg.shape, t_gas) * scale
+        pr = gas(T)
+        return -_diffusion(T, pr["k"], w, geo["anode_T"], wall=_wall_mean(geo, pr, T) if mean else None)[:, :, 0] * w[2][0]
+    exact = 2 * float(gas(jnp.asarray(t_gas))["kint"] - gas(jnp.asarray(1000.0))["kint"]) / w[2][0]
+    assert np.allclose(loss(1.0), exact, rtol=1e-12)
+    assert float(loss(1.0, mean=False)[0, 0]) > 1.3 * exact
+    s = initial(geo)._replace(T=jnp.full(cfg.shape, t_gas))  # the anode map handed to a pool carries the same flux
+    maps = anode_maps(cfg, geo, s, {"Jf": (None, None, jnp.zeros(cfg.shape))}, gas(s.T))
+    assert np.allclose(maps["q_conduction"], exact, rtol=1e-12)
+    total = lambda a: jnp.sum(loss(a))
+    back, forward = float(jax.grad(total)(1.0)), float(jax.jvp(total, (1.0,), (1.0,))[1])
+    assert np.isfinite(back) and abs(back - forward) <= 1e-10 * abs(forward), (back, forward)
