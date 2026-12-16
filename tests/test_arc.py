@@ -210,6 +210,15 @@ def test_thermionic_surface_splits_the_current_and_balances_its_energy():
         assert float(jnp.sum(jnp.abs(source) * ~solid)) == 0.0  # nothing is taken from the gas
     j_r = cfg.richardson * 4200.0**2 * np.exp(-QE * cfg.cathode_work_function / (KB * 4200.0))
     assert tot["ions"] < 1.0 and j_r > 2e8  # at 4200 K the surface can emit the whole current
+    # emission_cooling replaces the work function in the loss only (Tanaka et al. 2002, Eq. 10): same split, same ion heating
+    cool = replace(cfg, emission_cooling=4.52)
+    T = jnp.where(jnp.asarray(solid), 2400.0, 12000.0)
+    em = fields(cfg, geo, T, jnp.zeros(cfg.shape))
+    (source, tot), (_, old) = cathode_surface(cool, geo, T, em["Jf"]), cathode_surface(cfg, geo, T, em["Jf"])
+    assert float(tot["emission_cooling"]) == pytest.approx(4.52 * float(tot["current"] - tot["ions"]), rel=1e-12)
+    assert float(tot["emission_cooling"]) == pytest.approx(4.52 / cfg.cathode_work_function * float(old["emission_cooling"]), rel=1e-12)
+    assert float(tot["ion_heating"]) == float(old["ion_heating"]) and float(tot["ions"]) > 1.0
+    assert float(jnp.sum(source * _volume(w) * solid)) == pytest.approx(float(tot["ion_heating"] - tot["emission_cooling"] - tot["radiation"]), rel=1e-9)
 
 
 def test_attachment_height_is_the_current_weighted_height_of_the_cathode_surface():
@@ -558,6 +567,20 @@ def test_the_surface_passes_from_bare_to_activated_over_emit_width():
     assert at(5.0, 2500.0) == pytest.approx(bare, rel=1e-3) and at(5.0, 4100.0) == pytest.approx(activated, rel=1e-3) and activated > 20 * bare
     assert at(5.0, 3323.0) == pytest.approx(at(50.0, 3323.0), rel=1e-12)  # half of each at the switch
     assert at(5.0, 3273.0) < 0.2 * at(50.0, 3273.0) < at(50.0, 3323.0)  # one wide width below it a narrow switch has closed
+
+
+def test_heat_conducted_from_the_gas_is_what_the_tungsten_receives():
+    """`cathode_conduction` is taken on the gas side of the rod faces; the rod's own conduction term, which only
+    redistributes heat inside it (its top face is adiabatic), sums to the same power."""
+    from meltax.arc import energy_terms, initial
+    cfg = Arc(edges=uniform((16, 16, 12), (0.016, 0.016, 0.012)), cathode="thermionic", tip_radius=1e-3)
+    geo, w = setup(cfg), widths(cfg)
+    g = geo["gasmask"]
+    s = initial(geo)._replace(T=jnp.where(g > 0, 12000.0, 3200.0))
+    _, scal = diagnostics(cfg, geo, s)
+    terms = energy_terms(cfg, geo, s.T, s.F, fields(cfg, geo, s.T, s.phi), geo["gas"](s.T))
+    received = float(jnp.sum(terms["conduction"] * (1 - g) * _volume(w)))
+    assert received > 100.0 and scal["cathode_conduction"] == pytest.approx(received, rel=1e-9)
 
 
 def test_sheath_is_refused_without_a_thermionic_cathode_or_with_a_floor_outside_the_layer_table():

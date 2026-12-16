@@ -101,6 +101,7 @@ class Arc:
     cutoff_radius: float = 3.0e-3  # m, outer radius of the current density on the tip plane (Hsu et al., Eq. 10)
     richardson: float = 5.0e4  # A m^-2 K^-2, emission constant of the cathode surface (thoriated tungsten, Lowke et al. 1997)
     cathode_work_function: float = 2.6  # V, effective
+    emission_cooling: float = 0.0  # V, without `sheath`: work function that cools the cathode per emitted electron (4.52, tungsten: Tanaka et al. 2002, Eq. 10); 0: `cathode_work_function`
     ionisation_potential: float = 15.76  # V, energy an ion delivers to the cathode
     t_rod: float = 1000.0  # K, held over the last millimetre of each rod inside the domain, where the current leaves
     rod_length: float = 0.0  # m from the tip to the holder along the rod; above zero that last millimetre takes the temperature of the rod beyond the domain (rod_end) instead of t_rod
@@ -636,7 +637,8 @@ def cathode_surface(cfg, geo, T, Jf, layer=None):
     On every face between tungsten at T_s and gas the current density j splits into electrons, at most the
     Richardson value A T_s^2 exp(-e phi / k_B T_s), and ions for the rest; the tungsten gains j_i V_i and loses
     j_e phi and the grey-body radiation eps(T_s) sigma_SB T_s^4 (Lowke, Morrow and Haidar, J. Phys. D 30, 2033,
-    1997, Eqs. 8 and 9). Nothing is taken from the gas, as in that paper.
+    1997, Eqs. 8 and 9); `emission_cooling` replaces phi in the loss only. This source takes nothing from the gas;
+    the gas heats the tungsten by conduction across the same faces (see _diffusion).
 
     With `layer` (see _layer) the tungsten gains instead the layer's heat per unit current, at the present T_s and the
     layer's voltage, times j, less the radiation."""
@@ -649,7 +651,7 @@ def cathode_surface(cfg, geo, T, Jf, layer=None):
         j_e = jnp.minimum(j, cfg.richardson * ts**2 * jnp.exp(-QE * cfg.cathode_work_function / (KB * ts)))
         ions = (j - j_e) * cfg.ionisation_potential
         eps = jnp.clip(-0.0266 + 1.8197e-4 * ts - 2.1946e-8 * ts**2, 0.0, 1.0)  # tungsten, 400 to 3600 K
-        cooling = j_e * cfg.cathode_work_function
+        cooling = j_e * (cfg.emission_cooling or cfg.cathode_work_function)
         if layer is not None:
             la, to_rod, _ = _layer_heat(cfg, geo, T, layer, ax)
             into = _cut(Jf[ax], ax, 1, -1) * jnp.where(gl > 0, 1.0, -1.0)  # signed, from the gas into the tungsten, as the electrons' share in energy_terms
@@ -889,7 +891,11 @@ def diagnostics(cfg: Arc, geo, s: State):
     near_tip = dist <= max(5e-4, dist.min())  # gas within 0.5 mm of a tip, or the nearest gas cell on a coarse grid
     hottest = np.unravel_index(np.argmax(np.asarray(g * s.T)), g.shape)
     cathode = {f"cathode_{k}": float(v) for k, v in cathode_surface(cfg, geo, s.T, em["Jf"], em["layer"])[1].items()} if cfg.cathode == "thermionic" else {}
-    if cathode:  # rms distance from the rod axis of the current crossing the cathode surface, m
+    if cathode:  # heat conducted from the gas into the tungsten, W: what an insulated surface would leave in the gas
+        k = jnp.where(g > 0, pr["k"], 174.0 * (s.T / 300.0) ** -0.28)
+        kept = _diffusion(s.T, k, w, geo["anode_T"], g, pr["kint"], True, wall=_wall_mean(geo, pr, s.T))
+        cathode["cathode_conduction"] = float(jnp.sum((kept - terms["conduction"]) * g * vol))
+        # rms distance from the rod axis of the current crossing the cathode surface, m
         cathode["cathode_attachment_radius"] = float(np.sqrt(cathode.pop("cathode_radius2") / cathode["cathode_current"]))
     scal = dict(
         current_anode=float(np.sum(jz * area)), volts=float(em["volts"]),
