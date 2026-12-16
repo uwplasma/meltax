@@ -35,6 +35,45 @@ against Hsu's values.
 Haidar (J. Phys. D 30, 2033, 1997), who computed a peak jet speed of about 440 m/s: meltax gives 351 to 364 m/s
 (−17 to −20 %). The conducting cathode is an option (`cathode = "thermionic"`), not the default.
 
+## Cold anode, 200 A, 5 mm: voltage against the first cell
+
+In equilibrium the cold gas on a cooled anode hardly conducts, so the computed voltage rises as the first cell
+gets thinner. Lowke and Tanaka (J. Phys. D 39, 3634, 2006, Table 1) show this for a 200 A arc 5 mm long between a
+60° thoriated-tungsten cone and a copper anode, and set that cell near an electron diffusion length, 0.4 mm. The
+same arc here, with the anode at 600 K and the thermionic cathode of `examples/thermionic_arc.toml`:
+
+| first cell on the anode | Lowke and Tanaka, equilibrium | meltax |
+|---|---|---|
+| 100 µm | 11.4 V | 11.4 V |
+| 200 µm | 10.9 V | 10.9 V |
+| 400 µm | 10.6 V | 10.5 to 10.6 V |
+
+Their model with electron diffusion, which does not depend on the cell, gives 9.9 to 10.3 V. In an arc case the
+first cell on the anode is `grid.coarse`; the examples use 0.35 mm, and a cooled anode should keep it between 0.2
+and 0.4 mm. The meltax values are read between 2000 and 2500 field updates. Beyond that these three runs leave
+mirror symmetry: the column leans along a diagonal of the grid and the monitors flicker by a few per cent. The
+iteration to a steady state uses a local time step, so this says the symmetric state is not held by that
+iteration, not that the arc is unsteady; a time-accurate check of this arc has not been run.
+
+## Cathode energy balance, 150 A, 5 mm
+
+Against the balance computed by Tanaka, Terasaki, Ushio and Lowke (Metall. Mater. Trans. A 33, 2043, 2002,
+Table II) for a 150 A arc, 5 mm long. The last column uses their choices where meltax has them: 4.52 V in the
+cooling term (`emission_cooling`), an emission limit with 2.63 V and 3 A cm⁻² K⁻², and no electron enthalpy flux.
+
+| | Tanaka et al. | meltax default | their settings |
+|---|---|---|---|
+| thermionic cooling | 678 W | 332 W | 524 W |
+| ion heating | 156 W | 352 W | 536 W |
+| conducted from the arc | 478 W | 148 W | 171 W |
+| tip temperature | 3500 K | 3490 K | 3630 K |
+| voltage | 8.1 V | 8.9 V | 9.0 V |
+
+The tip temperature and the voltage are within 4 and 11 %; the way the cathode gets its heat is not reproduced.
+In their balance the arc conducts three times more heat into the cathode and the ions carry 10 A; here the ions
+carry 22 to 34 A and make up the difference. Their model lets electrons diffuse out of the hot gas at the
+cathode, which this one does not, and their table itself closes only within 10 %.
+
 ## Spot weld on 304 stainless steel
 
 `examples/spot_weld.toml`, 100 A, against Zacharia and David (1991), whose model and the measurements of Kraus (1989)
