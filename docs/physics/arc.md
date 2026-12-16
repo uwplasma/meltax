@@ -29,7 +29,9 @@ current.
   radius, as in Hsu, Etemadi and Pfender (J. Appl. Phys. 54, 1293, 1983). `"cone"` and `"surface"` put the same
   density on the faces of the cone. With `"thermionic"` the rods conduct current and heat and the surface emits
   electrons up to the Richardson-Dushman limit, the rest of the current being carried by ions; the surface balance
-  is that of Lowke, Morrow and Haidar (J. Phys. D 30, 2033, 1997, Eqs. 8 and 9). The emitted electrons enter the
+  is that of Lowke, Morrow and Haidar (J. Phys. D 30, 2033, 1997, Eqs. 8 and 9); `emission_cooling` sets a
+  separate work function for the cooling term, as Tanaka et al. (Metall. Mater. Trans. A 33, 2043, 2002) do with
+  4.52 V. The gas also heats the rod by conduction, reported as `cathode_conduction`. The emitted electrons enter the
   gas at the gas temperature by default (`cold_emission = 0`, as if heated in the unresolved sheath); with
   `cold_emission = 1` they enter at the surface temperature of the tungsten. Values in between mix the two.
 - **Rod beyond the domain (`rod_length`):** a thermionic rod is cut by the top of the domain, and its last
