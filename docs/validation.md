@@ -58,9 +58,10 @@ mirror symmetry: the column leans along a diagonal of the grid, and temperatures
 of the arc differ by several thousand kelvin. With the 100 and 200 µm cells the monitors show it from about
 2700 updates, the voltage moving by up to 3 % and the jet speed by up to 13 %. The code before the mean wall
 conductivity does the same at the same point. The iteration to a steady state uses a local time step, so this
-says the symmetric state is not held by that iteration, not that the arc is unsteady. Marched in real time from
-the converged state for 1.4 ms, the arc with the 400 µm cell keeps its voltage within 4 mV and its jet within
-0.7 m/s, and its mirror asymmetry stays at the 0.001 K it starts with.
+says the symmetric state is not held by that iteration, not that the arc is unsteady. The same arc on the
+graded grid of the examples with a 400 µm first cell (10.8 V there) was marched in real time from its converged
+state for 1.4 ms: it settles in the first 0.7 ms, over the remaining 0.7 ms its voltage moves by 4 mV and its jet
+by 0.75 m/s, and its mirror asymmetry stays at the 0.001 K it starts with.
 
 ## Cathode energy balance, 150 A, 5 mm
 
@@ -135,11 +136,13 @@ measured on the melt in question.
   millisecond with the ring turned by 45° on the grid or made 1.5 times wider. The growing mode is a sideways
   displacement of the merged column: a 0.1 % imbalance between two opposite electrodes grows at 3.5 per
   millisecond, and a ten times smaller one reaches each amplitude 0.6 to 0.7 ms later, as exponential growth
-  requires; an imbalance that alternates round the ring decays. Updating the electromagnetic fields five times
-  as often gives 4.2 per millisecond. One 115 A arc, on the axis or tilted at its place on the ring, is steady
+  requires; an imbalance that alternates round the ring does not grow: after 4 ms it is no larger than its
+  seed, while the displacement grows from round-off in the same runs. Updating the electromagnetic fields five
+  times as often gives 4.2 per millisecond. One 115 A arc, on the axis or tilted at its place on the ring, is steady
   for 34 and 16 ms (run before the magnetic field was made mirror symmetric, which a single centred arc does not
-  need); two opposite arcs are steady for 7 ms; one column carrying the whole 460 A shows no growth over 2 ms,
-  eight times the growth time of the four-arc mode. Whether a real furnace does the same is not known: no
+  need); two opposite arcs on the same ring keep equal jets to one part in 10⁸ for 7 ms, their voltage still
+  drifting by 0.3 V; one column carrying the whole 460 A shows no growth over 2 ms, seven to eight times the
+  growth time of the four-arc mode. Whether a real furnace does the same is not known: no
   published experiment or calculation of a symmetric set of arcs losing its symmetry was found, and effects of
   the model (equilibrium gas at the cold edges, the prescribed cathode current) have not been ruled out. The
   voltage of each electrode sampled at 100 kHz, or fast imaging, would test it. After the symmetry is lost the
