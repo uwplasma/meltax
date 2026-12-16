@@ -134,6 +134,8 @@ results are predictions.
 
 - The four-cathode furnace does not yet reach a steady state with the thermionic cathode, so the furnace
   cases use the prescribed cathode.
+- In the furnace arc case the four arcs merge over the centre, and that state loses its symmetry after a few
+  milliseconds ([validation](docs/validation.md)); the pool cases are heated by four separate spots.
 - Two-way arc and pool coupling has not yet been compared with a published coupled case.
 - The free surface is for small slopes, has no contact angle, and the heat and current maps do not follow it.
 - Metal vapour in the arc is not modelled.

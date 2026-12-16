@@ -28,10 +28,18 @@ a jet that spreads over the anode; ambient gas is drawn in from the sides.
 ![Four-electrode furnace: temperature and anode heat flux](_static/furnace.webp)
 
 `alloybot/arc_4x115.toml`: four cathodes tilted by 35° over a titanium-alloy button, 115 A each, 0.2 mm grid,
-run time-accurately. Left: temperature on the vertical plane through two opposite electrodes. Right: heat flux into
-the button (electron and conduction terms) averaged over the second half of the record; the dashed circle is the
-button edge. The four arcs repel one another's columns and bend outward, so the strongest heating sits near the edge
-of the button rather than under the tips.
+run time-accurately for 2.6 ms (`run.steps=1800`). Left: temperature on the vertical plane through two opposite
+electrodes. Right: heat flux into the button (electron and conduction terms) averaged over the second half of the
+record, during which the run had not settled (the voltage was still rising, from 12.4 to 13.8 V); the dashed
+circle is the button edge. The four arcs draw together into one column about 4 mm in radius
+over the centre of the button, as two arcs of the same polarity a few millimetres apart do in twin-electrode
+welding (Wang et al., J. Phys. D 47, 275202, 2014).
+
+This merged state does not last in the model. A departure from four-fold symmetry grows by a factor of 40 to 55
+each millisecond; starting from round-off it reaches 10 % after 5 ms, and the column then leaves the centre and the
+arc stops settling. One arc of the same current, on the axis or tilted, stays steady. What the four arcs do after the
+symmetry is lost is outside what the model has been checked against ([validation](validation.md)), so the pool
+cases below are heated by four spots under the electrodes and not by these maps.
 
 ## Melt pool
 
