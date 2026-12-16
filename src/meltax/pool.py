@@ -218,10 +218,12 @@ def anode_maps(path, g, el):
     foot, the shear stress and the arc pressure (zero when absent), the pressure force on the button, and the
     fractions of the arc's anode current and heat that fall inside the button radius. Other keys are ignored.
     The maps of a time-accurate arc run carry time means (``_mean``) and fluctuations (``_rms``) beside the last
-    instant: the means are used where present, and the fluctuations never.
+    instant: a mean replaces its last instant, and the fluctuations are never used. Such a run writes no mean of
+    anode_q_radiation and anode_shear, which stay those of the last instant.
     """
     d = np.load(path) if isinstance(path, (str, PathLike)) else path  # a file or a dict of the same arrays
-    d = {k: d[f"{k}_mean"] if f"{k}_mean" in d else d[k] for k in d if not k.endswith(("_mean", "_rms"))}
+    keep = [k for k in d if (k in ("x", "y") or k.startswith("anode_")) and not k.endswith("_rms") and not (k.endswith("_mean") and k[:-5] in d)]
+    d = {k: d[f"{k}_mean"] if f"{k}_mean" in d else d[k] for k in keep}
     xy = np.stack([g["X"][..., 0], g["Y"][..., 0]], -1)
     on = lambda a: RegularGridInterpolator((d["x"], d["y"]), a, bounds_error=False, fill_value=0.0)(xy) * g["metal"][..., 0]
     q = sum(d[k] for k in d if k.startswith("anode_q_"))

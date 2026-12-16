@@ -179,3 +179,6 @@ def test_anode_maps_capture_the_gaussian_fraction_on_the_button(tmp_path):
     timed |= dict(x=x, y=x, anode_q_e_rms=7.0 * last["anode_q_e"], anode_jz_rms=7.0 * last["anode_jz"])
     mt = P.anode_maps(timed, g, el)
     assert all(mt[k] == pytest.approx(m[k], rel=1e-12) for k in ("current_total", "heat_total", "pressure_force")) and np.allclose(mt["q"], m["q"])
+    # a file holding only a mean heat flux (examples/alloybot/studies.mean_map) keeps it
+    only = P.anode_maps(dict(x=x, y=x, anode_jz=last["anode_jz"], anode_q_mean=last["anode_q_e"] + last["anode_q_r"]), g, el)
+    assert only["heat_total"] == pytest.approx(m["heat_total"], rel=1e-12)
