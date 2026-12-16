@@ -128,7 +128,13 @@ measured on the melt in question.
 ## Not yet validated
 
 - The four-electrode furnace: no measured temperatures or pool shapes are published for it. Its geometry is
-  estimated from photographs, and its results are predictions.
+  estimated from photographs, and its results are predictions. In the arc model its four arcs merge over the
+  centre and that state is unstable: the departure from four-fold symmetry grows at 3.7 to 4.0 per millisecond
+  on grids of 0.3, 0.2 and 0.14 mm and with half the time step, and at about 3 per millisecond with the ring
+  turned by 45° on the grid or made 1.5 times wider, while one 115 A arc is steady for 16 to 34 ms. No published experiment or
+  calculation of a symmetric set of arcs losing its symmetry was found, so this is a prediction of the model to
+  be tested, by the voltage of each electrode at 100 kHz or by fast imaging. After the symmetry is lost the
+  voltage swings between 10 and 43 V and the heating wanders; that regime is not to be relied on.
 - The arc-pool coupling has not been compared with a published coupled calculation; its tests check only that
   the exchange conserves current, heat and force, keeps symmetry and settles.
 - The free surface is checked against analytic solutions (static shape, standing waves), not yet against a
