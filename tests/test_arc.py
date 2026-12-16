@@ -584,7 +584,7 @@ def test_heat_conducted_from_the_gas_is_what_the_tungsten_receives():
 def test_complete_argon_table_agrees_with_an_independent_composition_and_with_the_default_transport():
     """The table from the data of Vagnoni, Murphy and Ghedini (2026): its density is that of a Saha composition with
     Ar2+ within 1 % to 30 kK and its enthalpy within 5 % (largest at 14 kK, on the first ionisation front); the enthalpy is the integral of the specific heat within
-    1 %; viscosity and both conductivities are within 10 % of the default table where argon is singly ionised."""
+    1 %; viscosity and both conductivities are within 10 % of the Menart table (the default transport) where argon is singly ionised."""
     import importlib.util
     from pathlib import Path
 

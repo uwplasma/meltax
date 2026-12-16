@@ -168,3 +168,9 @@ properties you use; each case file names its source.
 ## Licence
 
 MIT, see [LICENSE](LICENSE).
+
+One data file has its own licence: `src/meltax/data/argon_lte_1atm_ppfm.npz` is adapted from "Argon, krypton and
+xenon thermophysical properties at different temperatures and pressures" by A. Vagnoni, A. B. Murphy and E. Ghedini
+(Entropy 28, 830, 2026; computed with PPFM, Zenodo record 17191785), under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Changes: the four parts of the thermal conductivity are
+summed, and the net emission coefficient of Menart and Malik is added.

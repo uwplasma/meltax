@@ -25,7 +25,7 @@ the specific heat is 4 % and 17 % low for it. Excitation energy (about 1 % of th
 Complete table to 30 kK. ppfm() reads the 1 atm argon files of Vagnoni, Murphy and Ghedini (Entropy 28, 830, 2026;
 data under CC BY 4.0, computed with PPFM, Zenodo record 17191785): density, specific heat, enthalpy, viscosity,
 electrical conductivity, and the thermal conductivity as the sum of its electron, heavy-particle, reactive and
-internal parts ("Traditional" transport files), every 100 K from 300 to 30000 K with the higher ions. The data
+internal parts ("Traditional" transport files; the "Phenomenological" ones differ by under 2 %), every 100 K from 300 to 30000 K with the higher ions. The data
 have no radiation, so the net emission stays that of the Menart table. Writes argon_lte_1atm_ppfm.npz with
 `python arc_property_variants.py DIRECTORY`, DIRECTORY being the unpacked data set.
 """
