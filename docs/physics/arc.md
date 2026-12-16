@@ -79,7 +79,10 @@ current.
   and it has no Ar3+, without which its specific heat is about 4 % low at 28 kK and 17 % at 30 kK. In the 200 A
   arc with a near-cathode layer, whose gas reaches 26 kK at the cathode tip, that table gives a jet 7 % faster
   and the same peak temperature and voltage; with the transport uncorrected this is not a prediction of the
-  full effect.
+  full effect. `gas = "argon_lte_1atm_ppfm"` is complete to 30 kK: density, specific heat, enthalpy, viscosity and
+  both conductivities from the tables of Vagnoni, Murphy and Ghedini (Entropy 28, 830, 2026; CC BY 4.0), with the
+  net emission of Menart and Malik. At 25 kK its electrical conductivity is 28 % and its viscosity 60 % below the
+  default table, and its specific heat is 11 times larger.
 
 ## Numerical method
 
