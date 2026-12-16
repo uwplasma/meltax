@@ -94,7 +94,9 @@ def test_window_gradient_with_a_thermionic_cathode_and_its_rod_matches_finite_di
     geo, lin = linearise(cfg, dict(currents=cfg.currents))
     s = advance(cfg, geo, initial(geo), 2)[0]
     means = lambda g, s: jnp.stack([jnp.sum(s.T * g["gasmask"]) / jnp.sum(g["gasmask"]), jnp.sum(s.T * g["held"]) / jnp.sum(g["held"])])  # gas, and the rod's held end
-    fd = _fd(cfg, "currents", 0.02, lambda c: {"m": means(setup(c), advance(c, setup(c), s, 2)[0])})["m"]
+    # steps of 0.005 and 0.00125 A give the same difference to 1e-9 (1.654369092 K/A for the gas); over 0.02 A the
+    # mean is not smooth and the difference is 1.6562
+    fd = _fd(cfg, "currents", 0.005, lambda c: {"m": means(setup(c), advance(c, setup(c), s, 2)[0])})["m"]
     assert float(fd[0]) > 0.1 and float(fd[1]) > 0.1
     # One reverse pass for both, each mean over its own finite difference: reverse mode through the conduction across the
     # rod's surface and through the rod beyond the domain. An error of 1e-4 in either part moves the sum from 2 by as much.
@@ -140,5 +142,6 @@ def test_window_gradient_of_a_time_accurate_two_cathode_segment_matches_finite_d
     assert float(value) == pytest.approx(float(window(cfg)["J"]), rel=1e-10)
     for k in par:
         for i, v in enumerate(np.ravel(par[k])):
-            fd = float(_fd(cfg, k, 1e-4 * v, window, i)["J"])
+            # relative steps of 1e-3, 1e-4, 1e-5 and 1e-6 leave the difference 5e-5, 1e-5, 2e-6 and 1e-7 from the gradient
+            fd = float(_fd(cfg, k, 1e-6 * v, window, i)["J"])
             assert float(np.ravel(grad[k])[i]) == pytest.approx(fd, rel=1e-5), (k, i, float(np.ravel(grad[k])[i]), fd)

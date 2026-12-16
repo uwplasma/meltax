@@ -476,7 +476,12 @@ def _boundary_kernel(cfg, x, y, z, block=8):
     """Data for Biot-Savart values of A on the outer faces: current summed over blocks of block^3 cells, kernels
     1/|P - X| plus or minus the image below the anode, for the face centres P of the x, y and top faces."""
     w = widths(cfg)
-    ids = [np.arange(len(c)) // block for c in (x, y, z)]
+
+    def mirrored(n):  # one block on the middle and the rest counted outward: mirror images on a grid symmetric about 0
+        off, half = np.arange(n) - (n - 1) / 2, 0.5 * min(n, block - (n - block) % 2)
+        ring = np.where(np.abs(off) < half, 0, np.floor((np.abs(off) - half) / block) + 1)
+        return np.unique(np.sign(off) * ring, return_inverse=True)[1]
+    ids = [mirrored(len(x)), mirrored(len(y)), np.arange(len(z)) // block]
     nb = [i[-1] + 1 for i in ids]
     block_id = (ids[0][:, None, None] * nb[1] + ids[1][None, :, None]) * nb[2] + ids[2][None, None, :]
     vol = _volume(w)

@@ -59,6 +59,22 @@ def test_anode_collects_the_injected_current_and_joule_power_is_current_times_vo
     assert float(jnp.sum(em["joule"] * _volume(w))) == pytest.approx(200.0 * volts, rel=1e-5)
 
 
+@pytest.mark.parametrize("n", [20, 21, 24])
+def test_field_of_a_centred_current_keeps_the_mirror_symmetry_of_the_grid(n):
+    """B_y of a centred column is odd in x and even in y on any number of cells, whether or not it is a multiple of the
+    block that gathers the current for the boundary values of the vector potential."""
+    cfg = Arc(edges=uniform((n, n, 12), (0.02, 0.02, 0.012)), currents=(0.0,))
+    geo = setup(cfg)
+    X, Y = np.meshgrid(geo["x"], geo["y"], indexing="ij")
+    J = jnp.zeros((3,) + cfg.shape).at[2].set(jnp.asarray(np.where(np.hypot(X, Y) < 3e-3, 1e7, 0.0))[:, :, None])
+    by = np.asarray(magnetic_field(cfg, geo, J))[1]
+    assert np.abs(by + by[::-1]).max() < 1e-9 * np.abs(by).max() and np.abs(by - by[:, ::-1]).max() < 1e-9 * np.abs(by).max()
+    # and gathering the current in blocks costs under 1 % of the field at mid-height, the column lying in the middle block
+    from meltax.arc import _boundary_kernel
+    exact = np.asarray(magnetic_field(cfg, dict(geo, boundary=_boundary_kernel(cfg, geo["x"], geo["y"], geo["z"], block=1)), J))[1]
+    assert np.abs(by - exact)[:, :, 6].max() < 0.01 * np.abs(exact).max()
+
+
 def test_field_of_a_uniform_current_column_matches_ampere():
     # A column of radius a and uniform J_z from the anode to the top, without rods: B_theta = mu0 I r / (2 pi a^2) inside.
     xy = graded(-0.012, 0.012, 2.5e-4, -4e-3, 4e-3, 1e-3)
