@@ -173,3 +173,9 @@ def test_anode_maps_capture_the_gaussian_fraction_on_the_button(tmp_path):
     assert np.all(m["q"][~g["metal"][..., 0]] == 0)  # only the metal top receives heat
     i = np.argmin(np.abs(g["x"]))
     assert m["q"][i, i] == pytest.approx(1000.0 * np.exp(-(g["x"][i] ** 2) / s**2) / (2 * np.pi * s**2), rel=0.02)
+    # maps of a time-accurate arc run: the time means replace the last instant, and the rms maps are not heat
+    last = dict(np.load(tmp_path / "m.npz"))
+    timed = {k: 3.0 * v for k, v in last.items() if k.startswith("anode")} | {f"{k}_mean": v for k, v in last.items() if k.startswith("anode")}
+    timed |= dict(x=x, y=x, anode_q_e_rms=7.0 * last["anode_q_e"], anode_jz_rms=7.0 * last["anode_jz"])
+    mt = P.anode_maps(timed, g, el)
+    assert all(mt[k] == pytest.approx(m[k], rel=1e-12) for k in ("current_total", "heat_total", "pressure_force")) and np.allclose(mt["q"], m["q"])
