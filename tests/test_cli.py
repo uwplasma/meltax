@@ -5,7 +5,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from meltax import cli, config
+from meltax import cli, config, coupled
 
 EXAMPLES = Path(__file__).parents[1] / "examples"
 ARC = """model = "arc"
@@ -135,6 +135,7 @@ def test_help_and_bad_case_exit(tmp_path, capsys):
 
 
 COARSE = {"arc": ["grid.fine=1e-3", "grid.coarse=2e-3", "run.steps=50"], "pool": ["pool.n=8", "run.t_end=1e-3", "run.t_mix=0.0", "run.chunk=5"]}
+COARSE["coupled"] = ["grid.fine=1e-3", "grid.coarse=2e-3", "pool.n=8", "run.t_end=2e-3", "run.exchange_every=1e-3", "run.arc_updates=20", "run.samples=1"]
 
 
 @pytest.mark.slow  # 4 to 25 s per case, mostly compilation
@@ -148,7 +149,7 @@ def test_every_example_takes_a_step_on_a_coarse_grid(path, tmp_path):
         T = np.asarray(state.T)
         assert len(history) >= 1 and np.isfinite(T).all() and T.max() > 1e3
     else:
-        cli.run_pool(c.system, tmp_path, **c.run)
+        (coupled.run_case if model == "coupled" else cli.run_pool)(c.system, tmp_path, **c.run)
         T = np.load(tmp_path / "fields.npz")["T"]
         assert np.isfinite(T).all() and T.max() > 300.0 and T.min() > 250.0
 

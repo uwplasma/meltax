@@ -291,7 +291,7 @@ def command(kind, p):
 def model_hash():
     h = hashlib.sha256()
     for f in ("pool.py", "metal.py"):
-        h.update((HERE / f).read_bytes())
+        h.update(Path(M.__file__).with_name(f).read_bytes())
     return h.hexdigest()[:8]
 
 
