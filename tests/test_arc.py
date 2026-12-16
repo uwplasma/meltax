@@ -69,6 +69,10 @@ def test_field_of_a_centred_current_keeps_the_mirror_symmetry_of_the_grid(n):
     J = jnp.zeros((3,) + cfg.shape).at[2].set(jnp.asarray(np.where(np.hypot(X, Y) < 3e-3, 1e7, 0.0))[:, :, None])
     by = np.asarray(magnetic_field(cfg, geo, J))[1]
     assert np.abs(by + by[::-1]).max() < 1e-9 * np.abs(by).max() and np.abs(by - by[:, ::-1]).max() < 1e-9 * np.abs(by).max()
+    # and gathering the current in blocks costs under 1 % of the field at mid-height, the column lying in the middle block
+    from meltax.arc import _boundary_kernel
+    exact = np.asarray(magnetic_field(cfg, dict(geo, boundary=_boundary_kernel(cfg, geo["x"], geo["y"], geo["z"], block=1)), J))[1]
+    assert np.abs(by - exact)[:, :, 6].max() < 0.01 * np.abs(exact).max()
 
 
 def test_field_of_a_uniform_current_column_matches_ampere():

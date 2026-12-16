@@ -477,9 +477,10 @@ def _boundary_kernel(cfg, x, y, z, block=8):
     1/|P - X| plus or minus the image below the anode, for the face centres P of the x, y and top faces."""
     w = widths(cfg)
 
-    def mirrored(n):  # blocks counted outward from the middle, so a grid symmetric about x = 0 or y = 0 has symmetric blocks
-        off = np.arange(n) - (n - 1) / 2
-        return np.unique(np.sign(off) * (np.floor(np.abs(off)) // block + 1), return_inverse=True)[1]
+    def mirrored(n):  # one block on the middle and the rest counted outward: mirror images on a grid symmetric about 0
+        off, half = np.arange(n) - (n - 1) / 2, 0.5 * min(n, block - (n - block) % 2)
+        ring = np.where(np.abs(off) < half, 0, np.floor((np.abs(off) - half) / block) + 1)
+        return np.unique(np.sign(off) * ring, return_inverse=True)[1]
     ids = [mirrored(len(x)), mirrored(len(y)), np.arange(len(z)) // block]
     nb = [i[-1] + 1 for i in ids]
     block_id = (ids[0][:, None, None] * nb[1] + ids[1][None, :, None]) * nb[2] + ids[2][None, None, :]
