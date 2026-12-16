@@ -40,26 +40,34 @@ Haidar (J. Phys. D 30, 2033, 1997), who computed a peak jet speed of about 440 m
 In equilibrium the cold gas on a cooled anode hardly conducts, so the computed voltage rises as the first cell
 gets thinner. Lowke and Tanaka (J. Phys. D 39, 3634, 2006, Table 1) show this for a 200 A arc 5 mm long between a
 60° thoriated-tungsten cone and a copper anode, and set that cell near an electron diffusion length, 0.4 mm. The
-same arc here, with the anode at 600 K and the thermionic cathode of `examples/thermionic_arc.toml`:
+same arc here, with a 3.2 mm rod and a 60° cone as in their case, the thermionic cathode model and the anode
+at 600 K:
 
 | first cell on the anode | Lowke and Tanaka, equilibrium | meltax |
 |---|---|---|
 | 100 µm | 11.4 V | 11.4 V |
 | 200 µm | 10.9 V | 10.9 V |
-| 400 µm | 10.6 V | 10.5 to 10.6 V |
+| 400 µm (425 µm here) | 10.6 V | 10.5 to 10.6 V |
 
-Their model with electron diffusion, which does not depend on the cell, gives 9.9 to 10.3 V. In an arc case the
-first cell on the anode is `grid.coarse`; the examples use 0.35 mm, and a cooled anode should keep it between 0.2
-and 0.4 mm. The meltax values are read between 2000 and 2500 field updates. Beyond that these three runs leave
-mirror symmetry: the column leans along a diagonal of the grid and the monitors flicker by a few per cent. The
-iteration to a steady state uses a local time step, so this says the symmetric state is not held by that
-iteration, not that the arc is unsteady; a time-accurate check of this arc has not been run.
+Their model with electron diffusion gives 9.9, 10.1 and 10.3 V on the same three cells, so it depends on the
+cell much less. In an arc case the first cell on the anode is `grid.coarse`; the examples use 0.35 mm, and a
+cooled anode should keep it between 0.2 and 0.4 mm.
+
+The meltax values are read between 2000 and 2500 field updates. By 3000 updates all three states have lost
+mirror symmetry: the column leans along a diagonal of the grid, and temperatures at mirror points in the fringe
+of the arc differ by several thousand kelvin. With the 100 and 200 µm cells the monitors show it from about
+2700 updates, the voltage moving by up to 3 % and the jet speed by up to 13 %. The code before the mean wall
+conductivity does the same at the same point. The iteration to a steady state uses a local time step, so this
+says the symmetric state is not held by that iteration, not that the arc is unsteady; a time-accurate check of
+this arc has not been run.
 
 ## Cathode energy balance, 150 A, 5 mm
 
 Against the balance computed by Tanaka, Terasaki, Ushio and Lowke (Metall. Mater. Trans. A 33, 2043, 2002,
-Table II) for a 150 A arc, 5 mm long. The last column uses their choices where meltax has them: 4.52 V in the
-cooling term (`emission_cooling`), an emission limit with 2.63 V and 3 A cm⁻² K⁻², and no electron enthalpy flux.
+Table II) for a 150 A arc, 5 mm long, from a 3.2 mm rod with a 60° tip. Here the anode is held at a prescribed
+temperature profile, 2000 K at the centre, in place of their stainless-steel pool. The last column uses their
+choices where meltax has them: 4.52 V in the cooling term (`emission_cooling`), an emission limit with 2.63 V
+and 3 A cm⁻² K⁻², and no electron enthalpy flux.
 
 | | Tanaka et al. | meltax default | their settings |
 |---|---|---|---|
@@ -69,10 +77,11 @@ cooling term (`emission_cooling`), an emission limit with 2.63 V and 3 A cm⁻²
 | tip temperature | 3500 K | 3490 K | 3630 K |
 | voltage | 8.1 V | 8.9 V | 9.0 V |
 
-The tip temperature and the voltage are within 4 and 11 %; the way the cathode gets its heat is not reproduced.
-In their balance the arc conducts three times more heat into the cathode and the ions carry 10 A; here the ions
-carry 22 to 34 A and make up the difference. Their model lets electrons diffuse out of the hot gas at the
-cathode, which this one does not, and their table itself closes only within 10 %.
+The tip temperature is within 0.3 and 4 %, and the voltage is 9 and 11 % high (theirs is taken from the top of
+the cathode to the bottom of the anode). The way the cathode gets its heat is not reproduced. In their balance
+the arc conducts three times more heat into the cathode and the ions carry about 10 A (156 W at 15.68 V); here
+the ions carry 22 to 34 A and make up the difference. Their current includes an electron diffusion term, which
+this model does not have. Their cathode balance is itself out by 77 W, about 11 %.
 
 ## Spot weld on 304 stainless steel
 
