@@ -36,6 +36,8 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 from scipy.interpolate import RegularGridInterpolator
+from scipy.optimize import brentq
+from scipy.special import gammainc
 from solvax import fast_diagonal, flux_form_operator, pcg
 
 from . import sheath
@@ -339,10 +341,23 @@ def _segment_field(points, a, b, core):
     return 1e-7 * np.cross(t, ra) * (term / rho2)[..., None]
 
 
+def hsu_decay(current, rc, j_max):
+    """b of Hsu's density j_max exp(-b r) cut at r = rc that carries ``current``: I = pi rc^2 j_max 2 P(2, b rc) / (b rc)^2.
+
+    That is below pi rc^2 j_max (the uniform profile, b = 0) for every b > 0, so a larger current raises.
+    """
+    q = current / (np.pi * rc**2 * j_max)
+    if q >= 1.0:
+        raise ValueError(f"|current| {current:.0f} A >= pi cutoff_radius^2 j_max = {np.pi * rc**2 * j_max:.0f} A, beyond the Hsu profile")
+    return brentq(lambda x: 2 * gammainc(2, x) / x**2 - q, 1e-30, np.sqrt(2 / q) + 1, xtol=1e-15, rtol=1e-15) / rc
+
+
 def setup(cfg: Arc):
     """Grid, cathode geometry, current sinks, rod fields and elliptic operators for `cfg`."""
     if cfg.sheath and (cfg.cathode != "thermionic" or not 0.0 < cfg.sheath_floor < 60.0 or cfg.emit_width <= 0.0):
         raise ValueError("sheath needs cathode = 'thermionic', 0 < sheath_floor < 60 V and emit_width > 0")
+    if any(a[2] <= 0 for a in cfg.axes):
+        raise ValueError("every rod axis needs a positive z component (pointing up, away from the anode)")
     n, w = cfg.shape, widths(cfg)
     x, y, z = (0.5 * (np.asarray(e)[1:] + np.asarray(e)[:-1]) for e in cfg.edges)
     pts, vol = np.stack(np.meshgrid(x, y, z, indexing="ij"), -1), _volume(w)
@@ -389,9 +404,7 @@ def setup(cfg: Arc):
                 raise ValueError("rod_length needs rod cells in the half millimetre under each rod's held end, and a holder beyond the domain")
             ends.append((end, probe / max(probe.sum(), 1), s[probe].mean() if probe.any() else 0.0, s[end].mean(), live[len(ends)]))
             continue
-        b, rc = 1.0 / cfg.cutoff_radius, cfg.cutoff_radius
-        for _ in range(200):  # I = 2 pi j_max (1 - (1 + b rc) exp(-b rc)) / b^2
-            b = np.sqrt(2 * np.pi * cfg.j_max * (1 - (1 + b * rc) * np.exp(-b * rc)) / abs(current))
+        b, rc = hsu_decay(abs(current), cfg.cutoff_radius, cfg.j_max), cfg.cutoff_radius
         # Above the tip plane the rod carries the current with the plane's profile (the continuation that Hsu's Eq. 4,
         # B from the enclosed current, implies); it enters only the magnetic field.
         j_rod += (np.sign(current) * cfg.j_max * np.exp(-b * r) * ((s > 0) & (r < rc)))[..., None] * axis
@@ -431,7 +444,7 @@ def setup(cfg: Arc):
     if cfg.anode_field:
         from scipy.interpolate import RegularGridInterpolator
         m = np.load(cfg.anode_field)
-        put = RegularGridInterpolator((m["x"], m["y"]), m["T"], bounds_error=False, fill_value=None)
+        put = RegularGridInterpolator((m["x"], m["y"]), m["T"])  # raises where the grid leaves the map
         anode = put(np.stack(np.meshgrid(x, y, indexing="ij"), -1))[..., None]
     t0[solid] = cfg.t_cathode
     t0[held] = cfg.t_rod

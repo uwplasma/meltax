@@ -98,6 +98,18 @@ def test_pool_run_writes_summary_and_fields(tmp_path, capsys):
     assert "results in" in capsys.readouterr().out
 
 
+def test_button_volume_uses_the_pool_properties(tmp_path, monkeypatch):
+    monkeypatch.setattr(config.P, "Pool", lambda R, H, el, cur, **k: (R, H))
+    R, H = config.load(case(tmp_path, POOL), ["button.volume=2e-6", "pool.gamma=0.3", "pool.rho=2000.0"]).system
+    assert H == pytest.approx(config.P.sessile_drop(2e-6, gamma=0.3, rho=2000.0)["height"]) and R == pytest.approx(np.sqrt(2e-6 / (np.pi * H)))
+
+
+def test_mixing_time_without_liquid_is_none(tmp_path):
+    cli.main(["run", str(case(tmp_path, POOL)), "electrodes.currents=[0.0]", "run.t_end=0.01", "--out", str(tmp_path / "out")])
+    s = json.loads((tmp_path / "out" / "summary.json").read_text())
+    assert s["final"]["melt_fraction"] == 0.0 and s["mixing_time_s"] is None
+
+
 def test_arc_run_restarts_and_resumes(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     path = case(tmp_path, ARC)

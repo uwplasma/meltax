@@ -93,7 +93,7 @@ def run_pool(pool, out, t_end=20.0, t_mix=0.0, T0=300.0, chunk=200, dt_scale=1.0
         s = pool.run(s, t_mix, chunk=50, log=mix)
         cov, tm = np.array([m["cov"] for m in mix]) / max(mix[0]["cov"], 1e-30), np.array([m["t"] for m in mix]) - mix[0]["t"]
         below = np.nonzero(cov < 0.05)[0]
-        summary.update(mixing_time_s=float(tm[below[0]]) if len(below) else None, mixing=mix)
+        summary.update(mixing_time_s=float(tm[below[0]]) if len(below) and mix[0]["cov"] > 0 else None, mixing=mix)
     T, f = pool.thermo(s["h"], s["c"])
     summary.update(final=pool.diagnose(s), wall_s=time.time() - t0, history=log)
     _save(out, summary, fields=dict(T=T, f=f, U=s["U"], c=s["c"], x=pool.g["x"], z=pool.g["z"], **({"eta": s["eta"]} if "eta" in s else {})))

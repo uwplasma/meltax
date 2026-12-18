@@ -165,6 +165,37 @@ def test_hot_face_solves_its_balance_without_pinning():
     assert np.abs(evap - surplus)[m].max() < 1e-6 * surplus[m].max()
 
 
+def test_enthalpy_inverts_thermo_through_the_mush():
+    pool = P.Pool(4e-3, 4e-3, P.electrodes(4e-3, n=1), ZERO(1), n=8, flow=False)
+    T = jnp.linspace(300.0, 3000.0, pool.g["Z"].size).reshape(pool.g["Z"].shape)  # crosses the mush
+    assert float(jnp.max(jnp.abs(pool.thermo(pool.enthalpy(T))[0] - T))) < 1e-9
+
+
+@pytest.mark.parametrize("c", [0.0, 1.0])
+def test_enthalpy_of_a_pure_end_member_has_a_finite_gradient(c):
+    pool = P.Pool(4e-3, 4e-3, P.electrodes(4e-3, n=1), ZERO(1), n=8, flow=False, alloy=("Ti", "Al"))
+    for T in (1000.0, 2300.0, 3500.0):
+        g, fd = jax.grad(lambda t: pool.enthalpy(t, c))(T), (pool.enthalpy(T + 1e-3, c) - pool.enthalpy(T - 1e-3, c)) / 2e-3
+        assert float(g) == pytest.approx(float(fd), rel=1e-6)
+        assert float(pool.thermo(pool.enthalpy(jnp.full(pool.g["Z"].shape, T), c), c)[0].max()) == pytest.approx(T, rel=1e-9)
+
+
+def test_drop_balance_reads_the_gravity_override():
+    moon, earth = (P.drop_balance(3.4e-6, 1000.0, 1e4, film=None, gravity=g)["melt_fraction"] for g in (1.62, 9.81))
+    assert moon != pytest.approx(earth, rel=1e-3)  # the 15.0 mm moon drop against the 10.7 mm one
+
+
+def test_unknown_property_raises():
+    with pytest.raises(TypeError, match="emissivty"):
+        P.heat_balance(10e-3, 10e-3, 0.0, power=800.0, film=None, emissivty=0.1)
+
+
+def test_run_stops_when_the_surface_balance_hits_its_bracket_cap():
+    pool = P.Pool(4e-3, 4e-3, P.electrodes(4e-3, n=1), lambda t: jnp.full(1, 2e4), n=8, flow=False, film=None)
+    with pytest.raises(FloatingPointError, match="surface balance not met"):
+        pool.run(pool.init(2000.0), 1e-4)
+
+
 @pytest.mark.slow  # about 50 s on a CPU
 def test_coarse_uniform_grid_keeps_the_top_cells_positive():
     H = 0.012

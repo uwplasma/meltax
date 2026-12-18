@@ -39,7 +39,7 @@ def _args(f, skip=()):
     return {k for k in inspect.signature(f).parameters if k not in skip and k not in ("self", "kw", "over")}
 
 
-POOL_KEYS = _args(P.Pool.__init__, ("R", "H", "el", "currents", "tau")) | set(M.V) | {"gravity", "h_liquid", "sulphur", "vapour"}
+POOL_KEYS = _args(P.Pool.__init__, ("R", "H", "el", "currents", "tau")) | set(M.V) | P.EXTRA_KEYS
 
 
 def _check(table, allowed, where):
@@ -135,7 +135,8 @@ def pool(case):
     b = case.get("button", {})
     _check(b, {"radius", "height", "volume"}, "[button]")
     if "volume" in b:  # cylinder of the volume and the height of the 150-degree sessile drop
-        H = P.sessile_drop(b["volume"])["height"]
+        pv = {k: _value(v) for k, v in case.get("pool", {}).items() if k in ("gamma", "rho", "gravity")}
+        H = P.sessile_drop(b["volume"], **pv)["height"]
         R, H = float(np.sqrt(b["volume"] / (np.pi * H))), float(H)
     elif {"radius", "height"} <= set(b):
         R, H = b["radius"], b["height"]

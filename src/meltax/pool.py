@@ -33,8 +33,18 @@ def captured_fraction(R, r_foot, sigma, n=400):
     return float(w[X**2 + Y**2 <= R**2].sum() * (2 * R / n) ** 2)
 
 
+EXTRA_KEYS = {"emissivity_liquid", "gravity", "h_liquid", "sulphur", "vapour", "R_seat", "lid_view", "T_lid"}  # read with v.get
+
+
+def _props(over):
+    """metal.V with the overrides ``over``; a key that is neither in metal.V nor in EXTRA_KEYS raises."""
+    if set(over) - set(M.V) - EXTRA_KEYS:
+        raise TypeError(f"unknown properties {sorted(set(over) - set(M.V) - EXTRA_KEYS)}")
+    return {**M.V, **over}
+
+
 @lru_cache(maxsize=64)
-def sessile_drop(volume, theta=np.deg2rad(150.0), gamma=None, rho=None, n=400):
+def sessile_drop(volume, theta=np.deg2rad(150.0), gamma=None, rho=None, n=400, gravity=None):
     """Static axisymmetric drop of ``volume`` on a flat plate with contact angle ``theta`` (Young-Laplace).
 
     In units of the capillary length a = sqrt(gamma/(rho g)), with s the arc length from the apex, phi the slope and
@@ -46,7 +56,7 @@ def sessile_drop(volume, theta=np.deg2rad(150.0), gamma=None, rho=None, n=400):
     from scipy.optimize import brentq
 
     gamma, rho = M.V["gamma"] if gamma is None else gamma, M.V["rho"] if rho is None else rho
-    a = np.sqrt(gamma / (rho * M.G))
+    a = np.sqrt(gamma / (rho * (M.G if gravity is None else gravity)))
 
     def shape(b):
         rhs = lambda s, y: [np.cos(y[2]), np.sin(y[2]), 2 / b + y[1] - (np.sin(y[2]) / y[0] if y[0] > 1e-12 else 1 / b),
@@ -79,7 +89,7 @@ def heat_balance(R, H, current, nusselt=np.inf, r_foot=2.5e-3, power=None, film=
     Returns the skull thickness, melt fraction, surface and base temperatures and powers. ``boils`` marks
     a surface temperature above the boiling point, where the balance needs evaporation and is not valid.
     """
-    v = {**M.V, **over}
+    v = _props(over)
     if "emissivity" in over and "emissivity_liquid" not in over:  # one value given: use it for both phases
         v["emissivity_liquid"] = over["emissivity"]
     A, Tm = np.pi * R**2, 0.5 * (v["T_sol"] + v["T_liq"])
@@ -89,8 +99,8 @@ def heat_balance(R, H, current, nusselt=np.inf, r_foot=2.5e-3, power=None, film=
     ks = 0.5 * (v["k_300"] + v["k_sol"])
 
     def solve(Ts):
-        q = (P_in - (v["emissivity"] * M.SB * (Ts**4 - v["T_water"] ** 4) + evap(Ts)) * A) / A
-        q -= side * v["emissivity"] * M.SB * (Tside(Ts, q) ** 4 - v["T_water"] ** 4) * 2 * np.pi * R * H / A
+        q = (P_in - (float(M.radiation(Ts, v)) + evap(Ts)) * A) / A
+        q -= side * float(M.radiation(Tside(Ts, q), v)) * 2 * np.pi * R * H / A
         s = ks * ((Tm - v["T_water"]) / max(q, 1e-9) - 1.0 / v["h_contact"])
         if s >= H:  # no melt: conduction through the whole solid
             return q, H, v["T_water"] + q * (H / ks + 1.0 / v["h_contact"])
@@ -120,11 +130,11 @@ def drop_balance(volume, power, h_contact, theta=np.deg2rad(150.0), film=1e-3, q
     (q/k) sqrt(alpha a/u_M), u_M = sqrt(|gamma_T| q sqrt(alpha nu)/(mu k)); those spots radiate and evaporate at
     that temperature. ``film`` as in ``metal.evaporation`` (None: no evaporation, 0: vacuum bound).
     """
-    v = {**M.V, **over}
+    v = _props(over)
     if "emissivity" in over and "emissivity_liquid" not in over:  # one value given: use it for both phases
         v["emissivity_liquid"] = over["emissivity"]
     a_spot = v["sigma_q"] if a_spot is None else a_spot  # hot-spot radius: the Gaussian heat-flux radius
-    d = sessile_drop(volume, theta, v["gamma"], v["rho"])
+    d = sessile_drop(volume, theta, v["gamma"], v["rho"], gravity=v.get("gravity"))
     Ac, Af, H, Tm, Tw = d["area_contact"], d["area_free"], d["height"], v["T_sol"], v["T_water"]
     h_liquid = h_contact if h_liquid is None else h_liquid
     ks = 0.5 * (v["k_300"] + v["k_sol"])
@@ -446,7 +456,7 @@ class Pool:
 
     def __init__(self, R, H, el, currents, n=40, tau=None, flow=True, D=5e-9, margin=1.1, frozen=False, sweeps=2, top=1.0,
                  forces=("lorentz", "marangoni", "buoyancy", "shear"), maps=None, film=1e-3, ny=None, slip_y=False, walls=None, maps_period=None, alloy=None, les=None, free_surface=None, **over):
-        v = self.v = {**M.V, **over}
+        v = self.v = _props(over)
         if "emissivity" in over and "emissivity_liquid" not in over:  # one value given: use it for both phases
             v["emissivity_liquid"] = over["emissivity"]
         g, gu = grid(R, H, n, margin, top, ny=ny), grid(R, H, n, margin, ny=ny)
@@ -521,8 +531,9 @@ class Pool:
         return T, f * self.metal
 
     def enthalpy(self, T, c=None):
-        v, (_, hl, Tsol, Tliq) = self.v, self._phase(c)
-        return jnp.where(T < Tsol, v["cp_sol"] * T, hl + v["cp_liq"] * (T - Tliq))
+        v, (hs, hl, Tsol, Tliq) = self.v, self._phase(c)
+        width = jnp.where(Tliq > Tsol, Tliq - Tsol, 1.0)  # a pure metal has no mush; keeps the gradient finite
+        return jnp.where(T < Tsol, v["cp_sol"] * T, jnp.where(T < Tliq, hs + (hl - hs) * (T - Tsol) / width, hl + v["cp_liq"] * (T - Tliq)))
 
     def x_top(self, c):
         """Mole fraction of B in the top cells (alloy runs)."""
@@ -813,8 +824,11 @@ class Pool:
             if clock.time() - shown > self.progress:  # progress line for long runs (stdout), every ``progress`` seconds of wall time
                 shown = clock.time()
                 print(f"  t = {float(s['t']):.4f} / {end:.4f} s, {steps} steps, {1e3 * (shown - wall0) / steps:.2f} ms per step", flush=True)
+            d = self.diagnose(s)
+            if not np.isfinite(d["surface_residual"]) or d["surface_residual"] > 1e-3:  # the surface temperature hit the T_boil + 500 K cap of its bracket
+                raise FloatingPointError(f"surface balance not met at t = {d['t']:.6g} s: relative residual {d['surface_residual']:.3g}, T_surf_max {d['T_surf_max']:.0f} K")
             if log is not None:
-                log.append(self.diagnose(s))
+                log.append(d)
         return s
 
     def report_bad(self, s, new):

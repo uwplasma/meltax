@@ -105,7 +105,7 @@ def test_heat_balance_conserves_energy_and_conducts_through_the_skull():
     for power, film in ((800.0, None), (3000.0, 1e-3), (3000.0, None)):
         b = P.heat_balance(R, H, 0.0, power=power, film=film, side=False)
         assert b["P_rad"] + b["P_evap"] + b["P_hearth"] == pytest.approx(power, rel=1e-9)
-        assert b["P_rad"] == pytest.approx(A * v["emissivity"] * M.SB * (b["T_surface"] ** 4 - v["T_water"] ** 4), rel=1e-9)  # grey top
+        assert b["P_rad"] == pytest.approx(A * float(M.radiation(b["T_surface"])), rel=1e-9)  # grey top, solid or liquid emissivity
         if 0 < b["skull"] < H:
             assert b["skull"] == pytest.approx(float(T.skull_thickness(b["q"], Tm, v["T_water"], ks, v["h_contact"])), rel=1e-9)
             assert 0 < b["melt_fraction"] < 1
