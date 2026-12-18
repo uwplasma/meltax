@@ -208,6 +208,36 @@ def test_tip_plane_current_follows_hsu_and_nothing_flows_above_the_plane():
     assert float(em1["J"][2][i, i, k]) == pytest.approx(0.5 * (top + bottom), rel=0.03)
 
 
+def test_setup_rejects_a_plane_current_beyond_hsu_a_horizontal_rod_and_a_short_anode_map(tmp_path):
+    xy = graded(-0.012, 0.012, 1e-3, -3e-3, 3e-3, 2e-3)
+    cfg = Arc(edges=(xy, xy, graded(0.0, 0.013, 1e-3, 8e-3, 11e-3, 2e-3)), cathode="plane")
+    with pytest.raises(ValueError, match="positive z"):
+        setup(replace(cfg, axes=((1.0, 0.0, 0.0),)))
+    np.savez(tmp_path / "map.npz", x=np.linspace(-5e-3, 5e-3, 5), y=np.linspace(-5e-3, 5e-3, 5), T=np.full((5, 5), 3000.0))
+    with pytest.raises(ValueError, match="out of bounds"):
+        setup(replace(cfg, anode_field=str(tmp_path / "map.npz")))
+
+
+@pytest.mark.parametrize("cathode", ["plane", "cone", "surface"])
+def test_setup_rejects_a_current_beyond_the_hsu_rod_profile(cathode):
+    xy = graded(-0.012, 0.012, 1e-3, -3e-3, 3e-3, 2e-3)
+    cfg = Arc(edges=(xy, xy, graded(0.0, 0.013, 1e-3, 8e-3, 11e-3, 2e-3)), cathode=cathode)
+    with pytest.raises(ValueError, match="Hsu"):
+        setup(replace(cfg, currents=(np.pi * cfg.cutoff_radius**2 * cfg.j_max,)))
+
+
+@pytest.mark.parametrize("fraction", [0.5, 0.99, 0.999])
+def test_hsu_decay_carries_the_current(fraction):
+    from scipy.special import gammainc
+    from meltax.arc import hsu_decay
+    rc, j_max = Arc().cutoff_radius, Arc().j_max
+    I = fraction * np.pi * rc**2 * j_max
+    x = hsu_decay(I, rc, j_max) * rc
+    assert 2 * np.pi * j_max * rc**2 * gammainc(2, x) / x**2 == pytest.approx(I, rel=1e-10)
+    with pytest.raises(ValueError, match="range of the Hsu profile"):
+        hsu_decay(0.0, rc, j_max)
+
+
 def test_thermionic_surface_splits_the_current_and_balances_its_energy():
     from meltax.arc import KB, QE, cathode_surface
     cfg = Arc(edges=uniform((24, 24, 18), (0.024, 0.024, 0.018)), cathode="thermionic")
@@ -457,7 +487,7 @@ def test_a_march_with_the_layer_moves_the_rod_within_its_cap_and_reports_the_lay
     moved = np.abs(np.asarray(s.T) - np.asarray(s0.T))[rod]
     assert np.all(np.isfinite(np.asarray(s.T))) and 0.0 < moved.max() <= 3 * cfg.em_every * cfg.dT_max / (16 * cfg.em_every) * (1 + 1e-12)
     slow = replace(cfg, sheath_step=0.5)  # V, less than the first update moves the layer voltages
-    em = fields(slow, geo, s0.T, s0.phi)
+    em = jax.jit(fields, static_argnums=0)(slow, geo, s0.T, s0.phi)  # compiled, as advance runs it
     kept = np.asarray(advance(slow, geo, s0, 1)[0].phi)  # the state keeps the damped potential, not the solution
     assert np.allclose(kept, np.asarray(em["phi_next"]), rtol=1e-12, atol=1e-12) and np.max(np.abs(kept)) < 0.9 * np.max(np.abs(np.asarray(em["phi"])))
     assert float(mon["sheath_0"]) > 0.0 and 0.0 <= float(mon["layer_residual"]) < 1.0 and np.isfinite(float(mon["layer_gap"]))

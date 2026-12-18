@@ -39,7 +39,7 @@ def _args(f, skip=()):
     return {k for k in inspect.signature(f).parameters if k not in skip and k not in ("self", "kw", "over")}
 
 
-POOL_KEYS = _args(P.Pool.__init__, ("R", "H", "el", "currents", "tau")) | set(M.V) | {"gravity", "h_liquid", "sulphur", "vapour"}
+POOL_KEYS = _args(P.Pool.__init__, ("R", "H", "el", "currents", "tau")) | set(M.V) | P.EXTRA_KEYS
 
 
 def _check(table, allowed, where):
@@ -134,8 +134,10 @@ def pool(case):
     _check(case, {"model", "button", "electrodes", "pool", "run"}, "case")
     b = case.get("button", {})
     _check(b, {"radius", "height", "volume"}, "[button]")
+    _check(case.get("pool", {}), POOL_KEYS, "[pool]")
     if "volume" in b:  # cylinder of the volume and the height of the 150-degree sessile drop
-        H = P.sessile_drop(b["volume"])["height"]
+        pv = {k: _value(v) for k, v in case.get("pool", {}).items() if k in ("gamma", "rho", "gravity")}
+        H = P.sessile_drop(b["volume"], **pv)["height"]
         R, H = float(np.sqrt(b["volume"] / (np.pi * H))), float(H)
     elif {"radius", "height"} <= set(b):
         R, H = b["radius"], b["height"]
@@ -154,7 +156,6 @@ def pool(case):
         currents = lambda t: scale * values[(jnp.arange(n) + jnp.floor(n * t / period).astype(int)) % n]
     else:
         currents = lambda t: scale * values
-    _check(case.get("pool", {}), POOL_KEYS, "[pool]")
     kw = {k: _value(v) for k, v in case.get("pool", {}).items()}
     run = case.get("run", {})
     from .cli import run_pool
