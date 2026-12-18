@@ -142,7 +142,15 @@ measured on the melt in question.
   for 34 and 16 ms (run before the magnetic field was made mirror symmetric, which a single centred arc does not
   need); two opposite arcs on the same ring keep equal jets to one part in 10⁸ for 7 ms, their voltage still
   drifting by 0.3 V; one column carrying the whole 460 A shows no growth over 2 ms, seven to eight times the
-  growth time of the four-arc mode. Whether a real furnace does the same is not known: no
+  growth time of the four-arc mode. Two runs were then predicted before they were made, from a proposed
+  threshold for the arcs to merge. Four arcs on an 11 mm ring were predicted to stay apart and steady; that
+  prediction failed. The arcs moved inward while apart and the departure from symmetry fell from 4.3 × 10⁻³ to
+  about 10⁻⁵ and stayed below 10⁻³; they met over the centre near 2.4 ms, and the displacement then grew at about 2.9 per
+  millisecond (1, 10 and 50 % at 2.80, 3.30 and 4.45 ms) into the unsteady regime. Two arcs on a 4.5 mm ring
+  were predicted to merge; they bridged over the centre, the difference between their jets grew at 0.4 to 0.6
+  per millisecond, depending on the fit window (1, 10 and 50 % at 2.53, 6.21 and 10.55 ms), and from 15.7 ms to the end at 21.3 ms they
+  held a steady single spot off the axis, with 15.18 and 8.81 V on the two electrodes. A merge threshold with a
+  fixed arc length is therefore not supported. Whether a real furnace does the same is not known: no
   published experiment or calculation of a symmetric set of arcs losing its symmetry was found, and effects of
   the model (equilibrium gas at the cold edges, the prescribed cathode current) have not been ruled out. The
   voltage of each electrode sampled at 100 kHz, or fast imaging, would test it. After the symmetry is lost the
