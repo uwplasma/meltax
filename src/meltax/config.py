@@ -134,6 +134,7 @@ def pool(case):
     _check(case, {"model", "button", "electrodes", "pool", "run"}, "case")
     b = case.get("button", {})
     _check(b, {"radius", "height", "volume"}, "[button]")
+    _check(case.get("pool", {}), POOL_KEYS, "[pool]")
     if "volume" in b:  # cylinder of the volume and the height of the 150-degree sessile drop
         pv = {k: _value(v) for k, v in case.get("pool", {}).items() if k in ("gamma", "rho", "gravity")}
         H = P.sessile_drop(b["volume"], **pv)["height"]
@@ -155,7 +156,6 @@ def pool(case):
         currents = lambda t: scale * values[(jnp.arange(n) + jnp.floor(n * t / period).astype(int)) % n]
     else:
         currents = lambda t: scale * values
-    _check(case.get("pool", {}), POOL_KEYS, "[pool]")
     kw = {k: _value(v) for k, v in case.get("pool", {}).items()}
     run = case.get("run", {})
     from .cli import run_pool

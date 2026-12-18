@@ -234,6 +234,8 @@ def test_hsu_decay_carries_the_current(fraction):
     I = fraction * np.pi * rc**2 * j_max
     x = hsu_decay(I, rc, j_max) * rc
     assert 2 * np.pi * j_max * rc**2 * gammainc(2, x) / x**2 == pytest.approx(I, rel=1e-10)
+    with pytest.raises(ValueError, match="range of the Hsu profile"):
+        hsu_decay(0.0, rc, j_max)
 
 
 def test_thermionic_surface_splits_the_current_and_balances_its_energy():

@@ -100,8 +100,8 @@ def test_pool_run_writes_summary_and_fields(tmp_path, capsys):
 
 def test_button_volume_uses_the_pool_properties(tmp_path, monkeypatch):
     monkeypatch.setattr(config.P, "Pool", lambda R, H, el, cur, **k: (R, H))
-    R, H = config.load(case(tmp_path, POOL), ["button.volume=2e-6", "pool.gamma=0.3", "pool.rho=2000.0"]).system
-    assert H == pytest.approx(config.P.sessile_drop(2e-6, gamma=0.3, rho=2000.0)["height"]) and R == pytest.approx(np.sqrt(2e-6 / (np.pi * H)))
+    R, H = config.load(case(tmp_path, POOL), ["button.volume=2e-6", "pool.gamma=0.3", "pool.rho=2000.0", "pool.gravity=1.62", "pool.R_seat=1e-4", "pool.lid_view=0.5", "pool.T_lid=500.0"]).system
+    assert H == pytest.approx(config.P.sessile_drop(2e-6, gamma=0.3, rho=2000.0, gravity=1.62)["height"]) and R == pytest.approx(np.sqrt(2e-6 / (np.pi * H)))
 
 
 def test_mixing_time_without_liquid_is_none(tmp_path):

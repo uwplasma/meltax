@@ -33,7 +33,7 @@ def captured_fraction(R, r_foot, sigma, n=400):
     return float(w[X**2 + Y**2 <= R**2].sum() * (2 * R / n) ** 2)
 
 
-EXTRA_KEYS = {"emissivity_liquid", "gravity", "h_liquid", "sulphur", "vapour", "R_seat", "lid_view", "T_lid"}  # read with v.get
+EXTRA_KEYS = {"gravity", "h_liquid", "sulphur", "vapour", "R_seat", "lid_view", "T_lid"}  # read with v.get
 
 
 def _props(over):
@@ -635,7 +635,7 @@ class Pool:
         r, dr = jax.jvp(res, (Tb,), (jnp.ones_like(Tb),))
         step = -r / jnp.maximum(dr, 1.0)
         Ts = Tb + step - jax.lax.stop_gradient(step)  # value: the Newton root; derivative: implicit function theorem
-        self._newton_residual = jnp.max(jnp.abs(jax.lax.stop_gradient(r)) / Tb * self.metal[..., -1])
+        self._newton_residual = jnp.max(jnp.where(self.metal[..., -1] > 0, jnp.abs(jax.lax.stop_gradient(r)) / jnp.maximum(jnp.abs(Tb), 1.0), 0.0))
         Ts = jnp.where(self.metal[..., -1] > 0, Ts, T[..., -1])
         # the cell receives what half a cell of conduction carries from the face, (Ts - T_top)/c; the face loses the rest.
         # This equals loss(Ts) where the balance holds. The cell then never loses more than loss(T_top), the loss it would have

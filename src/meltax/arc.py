@@ -347,8 +347,8 @@ def hsu_decay(current, rc, j_max):
     That is below pi rc^2 j_max (the uniform profile, b = 0) for every b > 0, so a larger current raises.
     """
     q = current / (np.pi * rc**2 * j_max)
-    if q >= 1.0:
-        raise ValueError(f"|current| {current:.0f} A >= pi cutoff_radius^2 j_max = {np.pi * rc**2 * j_max:.0f} A, beyond the Hsu profile")
+    if not 0.0 < q < 1.0:
+        raise ValueError(f"|current| {current:.0f} A not in (0, pi cutoff_radius^2 j_max = {np.pi * rc**2 * j_max:.0f} A), the range of the Hsu profile")
     return brentq(lambda x: 2 * gammainc(2, x) / x**2 - q, 1e-30, np.sqrt(2 / q) + 1, xtol=1e-15, rtol=1e-15) / rc
 
 

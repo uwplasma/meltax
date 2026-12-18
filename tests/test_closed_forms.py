@@ -115,6 +115,11 @@ def test_heat_balance_conserves_energy_and_conducts_through_the_skull():
     assert nu["T_surface"] == pytest.approx(Tm + nu["q"] * (H - nu["skull"]) / (3.0 * v["k_liq"]), rel=1e-9)
     # from the current: eta V I times the part of the Gaussian landing on the button (all of it on a wide button)
     wide = P.heat_balance(30e-3, H, 100.0, film=None, side=True)
+    b = P.heat_balance(R, H, 0.0, power=3000.0, film=None, side=True, h_contact=1e3, emissivity=0.2)  # a poor contact: liquid top and side
+    e = {**v, "emissivity": 0.2, "emissivity_liquid": 0.2}
+    top = float(M.radiation(b["T_surface"], e))  # the side sees the hearth through the flux below the top, before the side loss
+    Tside = 0.5 * (b["T_surface"] + min(b["T_surface"], v["T_water"] + (3000.0 / A - top) / 1e3))
+    assert b["P_rad"] == pytest.approx(A * top + 2 * np.pi * R * H * float(M.radiation(Tside, e)), rel=1e-9)
     assert wide["P_in"] == pytest.approx(v["arc_efficiency"] * v["arc_voltage"] * 100.0, rel=1e-6)
     one = P.heat_balance(R, H, 0.0, power=3000.0, film=None, side=False, emissivity=0.2)
     assert one["P_rad"] == pytest.approx(A * 0.2 * M.SB * (one["T_surface"] ** 4 - v["T_water"] ** 4), rel=1e-9)

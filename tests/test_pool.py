@@ -188,6 +188,15 @@ def test_drop_balance_reads_the_gravity_override():
 def test_unknown_property_raises():
     with pytest.raises(TypeError, match="emissivty"):
         P.heat_balance(10e-3, 10e-3, 0.0, power=800.0, film=None, emissivty=0.1)
+    with pytest.raises(TypeError, match="emissivty"):
+        P.drop_balance(3.4e-6, 1000.0, 1e4, film=None, emissivty=0.1)
+    with pytest.raises(TypeError, match="latent_heat"):
+        P.Pool(4e-3, 4e-3, P.electrodes(4e-3, n=1), ZERO(1), n=4, latent_heat=5e5)
+
+
+def test_run_on_a_shifted_scale_with_a_zero_surface_temperature():  # T = 0 at the top: the surface residual stays finite
+    pool = P.Pool(4e-3, 4e-3, P.electrodes(4e-3, n=1), ZERO(1), n=4, flow=False, film=None, T_water=0.0, emissivity=0.0)
+    assert float(pool.diagnose(pool.run(pool.init(0.0), 1e-4))["surface_residual"]) == 0.0
 
 
 def test_run_stops_when_the_surface_balance_hits_its_bracket_cap():
