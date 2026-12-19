@@ -54,6 +54,12 @@ Left: temperature on the centre section, the melt front (liquid fraction 0.5) in
 Right: speed and direction of the flow on the top surface, driven mostly by the temperature dependence of surface
 tension (Marangoni stress) away from the hot spots.
 
+Where the heat lands matters more for the composition than for the melting. The same 20 s run heated by the
+time-mean maps of the merged arc above (`pool.maps`), scaled to the same 3.98 kW into the button, melts 86 % of it
+against 88 %, but loses aluminium at 1.7 × 10⁻⁶ kg/s against 2.2 × 10⁻⁷ kg/s, about eight times faster, with 2 %
+of the surface at the boiling limit and none with the four spots. Both are 32-cell runs, and the surface layer
+that sets the evaporation is not converged at that resolution, so the ratio is an indication, not a prediction.
+
 ## Melting
 
 ```{raw} html
