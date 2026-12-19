@@ -111,7 +111,7 @@ class Arc:
     tip_radius: float = 0.0  # m, radius of the flat end of the cone
     t_cathode: float = 3000.0  # K
     t_anode: float = 1000.0  # K
-    anode_field: str = ""  # npz with x, y (m) and T (K, shape (len(x), len(y))), e.g. a melt surface map from the pool model
+    anode_field: str = ""  # npz with x, y (m) and T (K, shape (len(x), len(y))), e.g. a melt surface map from the pool model; t_anode beyond the map
     b_uniform: tuple = (0.0, 0.0, 0.0)  # T, a uniform external field, e.g. from an asymmetric return lead (arc blow)
     anode_profile: tuple = ()  # ((r, T), ...) in m and K: anode temperature against distance from the z axis, instead of t_anode
     t_ambient: float = 1000.0  # K, gas entering through the open faces
@@ -444,7 +444,7 @@ def setup(cfg: Arc):
     if cfg.anode_field:
         from scipy.interpolate import RegularGridInterpolator
         m = np.load(cfg.anode_field)
-        put = RegularGridInterpolator((m["x"], m["y"]), m["T"])  # raises where the grid leaves the map
+        put = RegularGridInterpolator((m["x"], m["y"]), m["T"], bounds_error=False, fill_value=cfg.t_anode)  # beyond the map (the hearth round a button): t_anode
         anode = put(np.stack(np.meshgrid(x, y, indexing="ij"), -1))[..., None]
     t0[solid] = cfg.t_cathode
     t0[held] = cfg.t_rod

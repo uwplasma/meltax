@@ -199,10 +199,14 @@ def test_run_on_a_shifted_scale_with_a_zero_surface_temperature():  # T = 0 at t
     assert float(pool.diagnose(pool.run(pool.init(0.0), 1e-4))["surface_residual"]) == 0.0
 
 
-def test_run_stops_when_the_surface_balance_hits_its_bracket_cap():
+def test_run_reports_once_when_the_surface_balance_hits_its_bracket_cap_and_keeps_the_state(capsys):
+    """Without evaporation nothing limits the surface temperature, so a strong arc reaches the cap of its bracket:
+    the run says so once, goes on, and the log carries the residual."""
     pool = P.Pool(4e-3, 4e-3, P.electrodes(4e-3, n=1), lambda t: jnp.full(1, 2e4), n=8, flow=False, film=None)
-    with pytest.raises(FloatingPointError, match="surface balance not met"):
-        pool.run(pool.init(2000.0), 1e-4)
+    log = []
+    s = pool.run(pool.init(2000.0), 3e-4, log=log, chunk=1)
+    assert capsys.readouterr().out.count("surface balance not met") == 1
+    assert len(log) > 1 and log[-1]["surface_residual"] > 1e-3 and np.isfinite(np.asarray(s["h"])).all()
 
 
 @pytest.mark.slow  # about 50 s on a CPU

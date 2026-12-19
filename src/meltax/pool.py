@@ -807,7 +807,7 @@ class Pool:
         A chunk that ends non-finite is repeated with half the step (up to three times); ``retries`` counts them."""
         end, scale0 = float(s["t"]) + time, self.dt_scale
         import time as clock
-        wall0, steps, shown = clock.time(), 0, clock.time()
+        wall0, steps, shown, capped = clock.time(), 0, clock.time(), False
         while float(s["t"]) < end - 1e-6 * self.dt_scale * self.timestep(s):
             left = int(np.ceil((end - float(s["t"])) / (self.dt_scale * self.timestep(s)))) + 1
             new = self.march(s, min(chunk, max(1, left)), end, self.dt_scale)
@@ -825,8 +825,10 @@ class Pool:
                 shown = clock.time()
                 print(f"  t = {float(s['t']):.4f} / {end:.4f} s, {steps} steps, {1e3 * (shown - wall0) / steps:.2f} ms per step", flush=True)
             d = self.diagnose(s)
-            if not np.isfinite(d["surface_residual"]) or d["surface_residual"] > 1e-3:  # the surface temperature hit the T_boil + 500 K cap of its bracket
-                raise FloatingPointError(f"surface balance not met at t = {d['t']:.6g} s: relative residual {d['surface_residual']:.3g}, T_surf_max {d['T_surf_max']:.0f} K")
+            if not capped and not d["surface_residual"] <= 1e-3:  # the surface temperature is at the T_boil + 500 K cap of its bracket
+                capped = True  # said once; `surface_residual` in the log carries it from here on
+                print(f"warning: surface balance not met from t = {d['t']:.6g} s: relative residual {d['surface_residual']:.3g}, "
+                      f"T_surf_max {d['T_surf_max']:.0f} K (no evaporation to limit the surface temperature?)", flush=True)
             if log is not None:
                 log.append(d)
         return s
