@@ -208,14 +208,16 @@ def test_tip_plane_current_follows_hsu_and_nothing_flows_above_the_plane():
     assert float(em1["J"][2][i, i, k]) == pytest.approx(0.5 * (top + bottom), rel=0.03)
 
 
-def test_setup_rejects_a_plane_current_beyond_hsu_a_horizontal_rod_and_a_short_anode_map(tmp_path):
+def test_setup_rejects_a_plane_current_beyond_hsu_and_a_horizontal_rod_and_fills_round_a_short_anode_map(tmp_path):
     xy = graded(-0.012, 0.012, 1e-3, -3e-3, 3e-3, 2e-3)
     cfg = Arc(edges=(xy, xy, graded(0.0, 0.013, 1e-3, 8e-3, 11e-3, 2e-3)), cathode="plane")
     with pytest.raises(ValueError, match="positive z"):
         setup(replace(cfg, axes=((1.0, 0.0, 0.0),)))
     np.savez(tmp_path / "map.npz", x=np.linspace(-5e-3, 5e-3, 5), y=np.linspace(-5e-3, 5e-3, 5), T=np.full((5, 5), 3000.0))
-    with pytest.raises(ValueError, match="out of bounds"):
-        setup(replace(cfg, anode_field=str(tmp_path / "map.npz")))
+    geo = setup(replace(cfg, anode_field=str(tmp_path / "map.npz"), t_anode=700.0))  # a map smaller than the grid: t_anode outside it
+    r = np.hypot(*np.meshgrid(geo["x"], geo["y"], indexing="ij"))
+    T = np.asarray(geo["anode_T"])[..., 0]
+    assert np.allclose(T[r < 4e-3], 3000.0) and np.all(T[np.maximum(*np.abs(np.meshgrid(geo["x"], geo["y"], indexing="ij"))) > 5e-3] == 700.0)
 
 
 @pytest.mark.parametrize("cathode", ["plane", "cone", "surface"])
