@@ -825,7 +825,9 @@ class Pool:
                 shown = clock.time()
                 print(f"  t = {float(s['t']):.4f} / {end:.4f} s, {steps} steps, {1e3 * (shown - wall0) / steps:.2f} ms per step", flush=True)
             d = self.diagnose(s)
-            if not capped and not d["surface_residual"] <= 1e-3:  # the surface temperature is at the T_boil + 500 K cap of its bracket
+            if not np.isfinite(d["surface_residual"]):  # the surface iteration itself failed: not the cap, a broken state
+                raise FloatingPointError(f"surface balance not finite at t = {d['t']:.6g} s, T_surf_max {d['T_surf_max']:.0f} K")
+            if not capped and d["surface_residual"] > 1e-3:  # the surface temperature is at the T_boil + 500 K cap of its bracket
                 capped = True  # said once; `surface_residual` in the log carries it from here on
                 print(f"warning: surface balance not met from t = {d['t']:.6g} s: relative residual {d['surface_residual']:.3g}, "
                       f"T_surf_max {d['T_surf_max']:.0f} K (no evaporation to limit the surface temperature?)", flush=True)

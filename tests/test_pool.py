@@ -207,6 +207,10 @@ def test_run_reports_once_when_the_surface_balance_hits_its_bracket_cap_and_keep
     s = pool.run(pool.init(2000.0), 3e-4, log=log, chunk=1)
     assert capsys.readouterr().out.count("surface balance not met") == 1
     assert len(log) > 1 and log[-1]["surface_residual"] > 1e-3 and np.isfinite(np.asarray(s["h"])).all()
+    diagnose = pool.diagnose  # a residual that is not a number is a broken surface iteration, and still stops the run
+    pool.diagnose = lambda state: dict(diagnose(state), surface_residual=float("nan"))
+    with pytest.raises(FloatingPointError, match="not finite"):
+        pool.run(s, 1e-4, chunk=1)
 
 
 @pytest.mark.slow  # about 50 s on a CPU
