@@ -161,6 +161,8 @@ def series(case, out, overrides=(), every=0.25):
     jax.config.update("jax_enable_x64", True)
     c = config.load(case, overrides)
     p, run = c.system, c.run
+    if run.get("t_mix", 0) > 0 and p.alloy:  # as cli.run_pool: the tracer would overwrite the composition
+        raise ValueError("run.t_mix needs a pool without alloy")
     s = p.init(run.get("T0", 300.0))
     snaps, t_end = [], run.get("t_end", 20.0)
     while float(s["t"]) < t_end - 1e-9:
@@ -169,8 +171,6 @@ def series(case, out, overrides=(), every=0.25):
         snaps.append([np.asarray(a, np.float32) for a in (T, f, s["U"], s["c"])] + [float(s["t"])])
         print(f"t = {float(s['t']):.2f} s, melt {p.diagnose(s)['melt_fraction']:.2f}", flush=True)
     if run.get("t_mix", 0) > 0:  # tracer in the lower half of the liquid, as cli.run_pool; keep only the mixing
-        if p.alloy:
-            raise ValueError("run.t_mix needs a pool without alloy")
         f, Z = np.asarray(p.thermo(s["h"])[1]), p.g["Z"]
         s["c"] = jax.numpy.asarray(((Z < np.median(Z[f > 0.99])) & (f > 0.99)) * 1.0)
         snaps, t_end = [], t_end + run["t_mix"]
