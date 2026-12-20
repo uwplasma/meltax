@@ -138,6 +138,7 @@ class Arc:
     em_every: int = 25  # flow steps between updates of the potential and the magnetic field
     rtol: float = 1e-6  # of the pressure and potential solves
     pcg_steps: int = 2000  # iteration cap of those solves
+    single_preconditioner: bool = False  # apply their preconditioner in single precision (the iteration stays in double): for GPUs with slow double precision
     radiation_scale: float = 1.0  # multiplies the net emission; other than 1 only in sensitivity studies
     electron_enthalpy: float = 1.0  # multiplies the electron enthalpy terms, in the gas and 2.5 k T / e at the anode (0: Lowke and Tanaka 2006)
     sheath: bool = False  # thermionic cathode: a near-cathode layer (meltax.sheath) carries current and heat across every tungsten face
@@ -315,8 +316,12 @@ def _elliptic(op, laplacian, coefficient, rhs, x0, cfg, volume, scaled, faces=No
     two scalings by coefficient^(-1/2) (Concus and Golub, SIAM J. Numer. Anal. 10, 1103, 1973)."""
     op, s = op.with_coefficients(conductivity=coefficient), coefficient**-0.5 if scaled else 1.0
     c = op.conductances() if faces is None else faces(op.conductances())
+    inverse = laplacian.solve
+    if cfg.single_preconditioner:
+        single = jax.tree.map(lambda a: a.astype(jnp.float32), laplacian)
+        inverse = lambda r: single.solve(r.astype(jnp.float32)).astype(r.dtype)
     def solve(matvec, b):  # wrapped below so that derivatives solve the same system instead of differentiating the iterations
-        sol = pcg(matvec, b, x0=x0, precond=lambda r: s * laplacian.solve(s * r / volume), rtol=cfg.rtol, max_steps=cfg.pcg_steps)
+        sol = pcg(matvec, b, x0=x0, precond=lambda r: s * inverse(s * r / volume), rtol=cfg.rtol, max_steps=cfg.pcg_steps)
         return sol.x, sol.iterations
     x, iterations = jax.lax.custom_linear_solve(op.apply if faces is None else lambda v: op._apply(v, c), rhs, solve, symmetric=True, has_aux=True)
     return c, x, iterations

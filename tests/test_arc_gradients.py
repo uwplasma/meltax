@@ -145,3 +145,23 @@ def test_window_gradient_of_a_time_accurate_two_cathode_segment_matches_finite_d
             # relative steps of 1e-3, 1e-4, 1e-5 and 1e-6 leave the difference 5e-5, 1e-5, 2e-6 and 1e-7 from the gradient
             fd = float(_fd(cfg, k, 1e-6 * v, window, i)["J"])
             assert float(np.ravel(grad[k])[i]) == pytest.approx(fd, rel=1e-5), (k, i, float(np.ravel(grad[k])[i]), fd)
+
+
+def test_single_precision_preconditioner_changes_neither_the_arc_nor_its_derivatives():
+    """Only the preconditioner is applied in single precision: same solution to the solver tolerance, in about as many iterations."""
+    runs = []
+    for single in (False, True):
+        cfg = Arc(edges=TINY, single_preconditioner=single)
+        geo, lin = linearise(cfg, dict(currents=(200.0,)))
+        s, mon = advance(cfg, geo, initial(geo), 20)
+
+        def speed(p):  # through the potential and the pressure solves
+            c, g = with_par(cfg, geo, lin, p)
+            return step(c, g, s, fields(c, g, s.T, s.phi))[1]["u_max"]
+        runs.append((s, {k: float(v) for k, v in mon.items()}, float(jax.grad(speed)(lin[0])["currents"][0])))
+    (s0, m0, d0), (s1, m1, d1) = runs
+    print({k: (m0[k], m1[k]) for k in ("volts", "energy", "pcg_phi", "pcg_p")}, d0, d1)
+    assert float(jnp.max(jnp.abs(s1.phi - s0.phi))) <= 10 * cfg.rtol * float(jnp.max(jnp.abs(s0.phi)))
+    assert abs(m1["volts"] - m0["volts"]) <= 10 * cfg.rtol * m0["volts"] and abs(m1["energy"] - m0["energy"]) <= 10 * cfg.rtol
+    assert all(m1[k] <= 1.25 * m0[k] + 2 for k in ("pcg_phi", "pcg_p"))
+    assert np.isfinite(d1) and abs(d1 - d0) <= 1e-4 * abs(d0)
