@@ -148,6 +148,17 @@ def test_surface_temperature_solves_the_face_balance():
     assert np.abs(np.asarray(Ts - T[..., -1] - (arc - loss) * c))[m].max() < 1e-6 * float(jnp.max(Ts))
 
 
+def test_surface_gradient_is_finite_and_vanishes_outside_the_metal():
+    # k = 0 in the cells outside the metal; the branch discarded there must not leave NaN in the reverse-mode gradient
+    H = 0.012
+    pool = P.Pool(9.5e-3, H, P.electrodes(H), lambda t: jnp.full(4, 115.0), n=16, flow=False, top=4.0)
+    T = jnp.asarray(300.0 + 3000.0 * np.random.default_rng(0).random(pool.metal.shape))
+    k = pool.conductivity(T, pool.thermo(pool.enthalpy(T))[1], pool.init()["U"])
+    m = pool.metal[..., -1]
+    g = np.asarray(jax.grad(lambda T: jnp.sum(pool.surface(T, k, 0.1)[0] ** 2 * m))(T))
+    assert np.isfinite(g).all() and not g[np.asarray(pool.metal) == 0].any() and g[..., -1][np.asarray(m) > 0].all()
+
+
 def test_hot_face_solves_its_balance_without_pinning():
     # the smooth flux law leaves one root of the face balance at and above boiling: radiation plus latent heat of the
     # evaporated flux equals what the face does not conduct into the melt, to round-off on every face
