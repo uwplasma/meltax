@@ -618,7 +618,8 @@ class Pool:
         step carries the derivative (implicit function theorem); ``diagnose`` reports the relative residual before it.
         """
         arc = jnp.tensordot(self.currents(t), self.qb[self.phase(t)], 1) * (1.0 if par is None else par["current"] * par["arc_efficiency"])
-        c, comp = 0.5 * self.d[2][-1] / jnp.maximum(k[..., -1], 1e-9), c
+        # outside the metal k = 0 and Ts = T_top: evaluate there at k = 1 so the discarded branch has a finite gradient
+        c, comp = 0.5 * self.d[2][-1] / jnp.maximum(jnp.where(self.metal[..., -1] > 0, k[..., -1], 1.0), 1e-9), c
         res = lambda x: x - T[..., -1] - (arc - self.loss(x, comp)) * c
         lo = T[..., -1] - self.loss(T[..., -1], comp) * c  # residual <= 0 (the loss increases with temperature)
         hi = jnp.maximum(jnp.minimum(T[..., -1] + arc * c, M.T_BOIL + 500.0), T[..., -1])  # residual >= 0
