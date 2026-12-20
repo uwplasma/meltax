@@ -161,6 +161,8 @@ def series(case, out, overrides=(), every=0.25):
     jax.config.update("jax_enable_x64", True)
     c = config.load(case, overrides)
     p, run = c.system, c.run
+    if run.get("t_mix", 0) > 0 and p.alloy:  # as cli.run_pool: the tracer would overwrite the composition
+        raise ValueError("run.t_mix needs a pool without alloy")
     s = p.init(run.get("T0", 300.0))
     snaps, t_end = [], run.get("t_end", 20.0)
     while float(s["t"]) < t_end - 1e-9:
