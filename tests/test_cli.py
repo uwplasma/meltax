@@ -98,17 +98,24 @@ def test_pool_run_writes_summary_and_fields(tmp_path, capsys):
     assert "results in" in capsys.readouterr().out
 
 
-def test_summary_records_the_code_that_ran(tmp_path, capsys):
+def test_summary_records_the_code_that_ran(tmp_path, capsys, monkeypatch):
     import hashlib
+    import subprocess
 
     import meltax
 
     cli.main(["run", str(case(tmp_path, POOL)), "run.t_end=0.01", "--out", str(tmp_path / "out")])
-    c = json.loads((tmp_path / "out" / "summary.json").read_text())["code"]
-    path = Path(meltax.__file__).parent
+    text = (tmp_path / "out" / "summary.json").read_text()
+    c = json.loads(text)["code"]
+    path = Path(meltax.__file__).resolve().parent
     h = hashlib.sha256(b"".join(f.read_bytes() for f in sorted(path.glob("*.py")))).hexdigest()
-    assert c["path"] == str(path) and h.startswith(c["source"]) and c["version"] == meltax.__version__
+    assert h.startswith(c["source"]) and c["version"] == meltax.__version__ and str(path.parent) not in text  # no local path kept
     assert f"from {path}" in capsys.readouterr().out.splitlines()[0]
+    head = subprocess.run(["git", "-C", str(path), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+    if (path.parents[1] / ".git").exists():  # run from a checkout: its commit, and none when git is missing
+        assert c["commit"] == head
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: (_ for _ in ()).throw(FileNotFoundError("git")))
+    assert cli.code()[0] == dict(c, commit=None)
 
 
 def test_button_volume_uses_the_pool_properties(tmp_path, monkeypatch):

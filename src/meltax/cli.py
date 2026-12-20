@@ -21,21 +21,24 @@ from . import arc as A
 
 
 def code():
-    """The code that runs: version, package directory, sha256 of its *.py files and the git commit of the checkout (or None)."""
-    path = Path(__file__).parent
-    h = hashlib.sha256()
-    for f in sorted(path.glob("*.py")):
-        h.update(f.read_bytes())
-    try:
-        r = subprocess.run(["git", "-C", str(path), "rev-parse", "HEAD"], capture_output=True, text=True, timeout=10, check=False)
-        commit = r.stdout.strip() if r.returncode == 0 else None
+    """The code that runs: version, sha256 of the package's *.py files (None without them), the git commit when the
+    package is the src/meltax of a checkout (else None) and, for the start line only, the package directory."""
+    path = Path(__file__).resolve().parent
+    files = sorted(path.glob("*.py"))
+    source = hashlib.sha256(b"".join(f.read_bytes() for f in files)).hexdigest()[:16] if files else None
+    commit = None
+    try:  # a package installed inside some other repository must not report that repository's commit
+        r = subprocess.run(["git", "-C", str(path), "rev-parse", "--show-toplevel", "HEAD"], capture_output=True, text=True, timeout=10, check=False)
+        top, _, head = r.stdout.strip().partition("\n")
+        if r.returncode == 0 and Path(top).resolve() / "src" / "meltax" == path:
+            commit = head
     except (OSError, subprocess.SubprocessError):
-        commit = None
-    return dict(version=__version__, path=str(path), source=h.hexdigest()[:16], commit=commit)
+        pass
+    return dict(version=__version__, source=source, commit=commit), path
 
 
 def _save(out, summary, **arrays):
-    summary = dict(summary, code=code())
+    summary = dict(summary, code=code()[0])
     out.mkdir(parents=True, exist_ok=True)
     for name, a in arrays.items():
         np.savez_compressed(out / f"{name}.npz", **{k: np.asarray(v, np.float32) for k, v in a.items()})
@@ -136,7 +139,7 @@ def main(argv=None):
     tag = "".join("_" + re.sub(r"[^\w.=-]", "", o.rsplit(".", 1)[-1]) for o in a.overrides)
     out = Path(a.out or Path("results") / (Path(a.case).stem + tag))
     from .coupled import run_case
-    c = code()
-    print("meltax", c["version"], c["commit"] or c["source"], "from", c["path"], flush=True)
+    c, path = code()
+    print("meltax", c["version"], c["commit"] or c["source"], "from", path, flush=True)
     dict(arc=run_arc, pool=run_pool, coupled=run_case)[case.model](case.system, out, **case.run)
     print("results in", out)
