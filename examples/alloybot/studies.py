@@ -121,6 +121,8 @@ def simulate(name, button, nel, cur, n=32, t_melt=20.0, t_mix=10.0, T0=300.0, sa
     t0 = time.time()
     pool = P.Pool(R, H, P.electrodes(H, n=nel, **(el_kw or {})), cur, n=n, **kw)
     pool.dt_scale = dt_scale
+    if t_mix > 0 and pool.alloy:  # as cli.run_pool: the tracer would overwrite the composition
+        raise ValueError("t_mix needs a pool without alloy")
     log = []
     s = pool.run(pool.init(T0), t_melt, log=log)
     f = np.asarray(pool.thermo(s["h"])[1])
