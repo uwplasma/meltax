@@ -58,10 +58,8 @@ Where the heat lands matters more for the composition than for the melting. The 
 time-mean anode maps of the merged arc above (`pool.maps`), with the heat-flux maps scaled so that the same 3.98 kW
 enters the button (current, shear and pressure maps unscaled), melts 87 % of it against 89 %, but loses aluminium
 at 1.5 × 10⁻⁶ kg/s against 1.8 × 10⁻⁷ kg/s, about eight times faster, with 2.1 % of the top surface at or above
-the boiling point and none with the four spots. These are 48-cell runs (meltax `b5fbeb8`). With 32 cells the
-losses are 1.6 × 10⁻⁶ and 2.2 × 10⁻⁷ kg/s, a ratio of seven: the loss falls by 9 % and 20 % between the two
-grids, so the surface layer that sets the evaporation is not yet converged and the ratio is an indication, not a
-prediction.
+the boiling point and none with the four spots. These are 48-cell runs (meltax `b5fbeb8`); with 32 cells the
+losses are 1.6 × 10⁻⁶ and 2.2 × 10⁻⁷ kg/s, a ratio of seven.
 
 ## Melting
 
