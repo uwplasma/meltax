@@ -169,3 +169,12 @@ def test_every_example_takes_a_step_on_a_coarse_grid(path, tmp_path):
 def test_arc_run_shorter_than_one_record(tmp_path):
     cli.run_arc(config.load(case(tmp_path, ARC)).system, tmp_path / "out", steps=10)
     assert (tmp_path / "out" / "summary.json").exists()
+
+
+def test_mixing_tracer_does_not_replace_an_alloy_composition(tmp_path):
+    # in an alloy pool c is the composition: a 0/1 tracer in it would run half the liquid as pure B
+    import jax.numpy as jnp
+
+    pool = config.P.Pool(4e-3, 4e-3, config.P.electrodes(4e-3, n=1), lambda t: jnp.zeros(1), n=8, flow=False, film=None, alloy=("Ti", "Al"))
+    with pytest.raises(ValueError, match="t_mix"):
+        cli.run_pool(pool, tmp_path / "out", t_end=1e-3, t_mix=1e-3, T0=2300.0)
