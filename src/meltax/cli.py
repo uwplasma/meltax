@@ -101,6 +101,8 @@ def run_pool(pool, out, t_end=20.0, t_mix=0.0, T0=300.0, chunk=200, dt_scale=1.0
     time is when the coefficient of variation of the tracer in the liquid falls below 5 % of its start.
     Returns the final state."""
     out, t0 = Path(out), time.time()
+    if t_mix > 0 and pool.alloy:  # the tracer lives in c, which in an alloy is the composition the physics uses
+        raise ValueError("run.t_mix needs a pool without alloy: the mixing tracer would overwrite its composition c")
     pool.dt_scale = dt_scale
     log = []
     s = pool.run(pool.init(T0), t_end, chunk=chunk, log=log)
