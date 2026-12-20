@@ -5,8 +5,10 @@ Results go to ``results/<case>[_<overrides>]/`` under the working directory unle
 ``restart.npz`` for arcs.
 """
 import argparse
+import hashlib
 import json
 import re
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -18,7 +20,22 @@ from . import __version__
 from . import arc as A
 
 
+def code():
+    """The code that runs: version, package directory, sha256 of its *.py files and the git commit of the checkout (or None)."""
+    path = Path(__file__).parent
+    h = hashlib.sha256()
+    for f in sorted(path.glob("*.py")):
+        h.update(f.read_bytes())
+    try:
+        r = subprocess.run(["git", "-C", str(path), "rev-parse", "HEAD"], capture_output=True, text=True, timeout=10, check=False)
+        commit = r.stdout.strip() if r.returncode == 0 else None
+    except (OSError, subprocess.SubprocessError):
+        commit = None
+    return dict(version=__version__, path=str(path), source=h.hexdigest()[:16], commit=commit)
+
+
 def _save(out, summary, **arrays):
+    summary = dict(summary, code=code())
     out.mkdir(parents=True, exist_ok=True)
     for name, a in arrays.items():
         np.savez_compressed(out / f"{name}.npz", **{k: np.asarray(v, np.float32) for k, v in a.items()})
@@ -119,5 +136,7 @@ def main(argv=None):
     tag = "".join("_" + re.sub(r"[^\w.=-]", "", o.rsplit(".", 1)[-1]) for o in a.overrides)
     out = Path(a.out or Path("results") / (Path(a.case).stem + tag))
     from .coupled import run_case
+    c = code()
+    print("meltax", c["version"], c["commit"] or c["source"], "from", c["path"], flush=True)
     dict(arc=run_arc, pool=run_pool, coupled=run_case)[case.model](case.system, out, **case.run)
     print("results in", out)

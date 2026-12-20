@@ -98,6 +98,19 @@ def test_pool_run_writes_summary_and_fields(tmp_path, capsys):
     assert "results in" in capsys.readouterr().out
 
 
+def test_summary_records_the_code_that_ran(tmp_path, capsys):
+    import hashlib
+
+    import meltax
+
+    cli.main(["run", str(case(tmp_path, POOL)), "run.t_end=0.01", "--out", str(tmp_path / "out")])
+    c = json.loads((tmp_path / "out" / "summary.json").read_text())["code"]
+    path = Path(meltax.__file__).parent
+    h = hashlib.sha256(b"".join(f.read_bytes() for f in sorted(path.glob("*.py")))).hexdigest()
+    assert c["path"] == str(path) and h.startswith(c["source"]) and c["version"] == meltax.__version__
+    assert f"from {path}" in capsys.readouterr().out.splitlines()[0]
+
+
 def test_button_volume_uses_the_pool_properties(tmp_path, monkeypatch):
     monkeypatch.setattr(config.P, "Pool", lambda R, H, el, cur, **k: (R, H))
     R, H = config.load(case(tmp_path, POOL), ["button.volume=2e-6", "pool.gamma=0.3", "pool.rho=2000.0", "pool.gravity=1.62", "pool.R_seat=1e-4", "pool.lid_view=0.5", "pool.T_lid=500.0"]).system
