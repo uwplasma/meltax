@@ -113,12 +113,14 @@ def test_evaporating_column_conserves_species_and_energy():
     assert np.abs(lost - want)[top].max() < 1e-3 * np.abs(want)[top].max()
 
 
-def test_cold_surface_evaporates_nothing_with_finite_derivative():
-    # the vapour pressure underflows to 0 below about 55 K; the flux must stay a finite zero, as must its derivative
+def test_cold_surface_flux_and_derivative_stay_finite_and_negligible():
+    # the vapour pressure underflows to 0 on a cold surface (below about 55 K here, 160 K for the refractory table)
+    heavy = {"W": (7.0, -50000.0, 183.84e-3, 1.0)}
     for T in (10.0, 30.0, 300.0):
         for film in (None, 1e-3):
-            q, dq = jax.value_and_grad(lambda x: M.evaporation(x, film)[1])(jnp.asarray(T))
-            assert np.isfinite(float(q)) and np.isfinite(float(dq)) and 0.0 <= float(q) < 1e-30
+            for species in (None, heavy):
+                q, dq = jax.value_and_grad(lambda x: M.evaporation(x, film, species=species)[1])(jnp.asarray(T))
+                assert np.isfinite(float(q)) and np.isfinite(float(dq)) and 0.0 <= float(q) < 1e-30
     T = jnp.linspace(1500.0, 3500.0, 21)
     J = M.evaporation(T, 1e-3)[0]
     for k in ("Al", "Ti"):  # a film only slows the vacuum flux
