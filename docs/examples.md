@@ -57,8 +57,8 @@ tension (Marangoni stress) away from the hot spots.
 Where the heat lands matters more for the composition than for the melting. The same 20 s run heated by the
 time-mean anode maps of the merged arc above (`pool.maps`), with the heat-flux maps scaled so that the same 3.98 kW
 enters the button (current, shear and pressure maps unscaled), melts 86 % of it against 88 %, but loses aluminium
-at 1.7 × 10⁻⁶ kg/s against 2.2 × 10⁻⁷ kg/s, about eight times faster, with 2.4 % of the top surface at or above
-the boiling point and none with the four spots. Both are 32-cell runs (meltax `2dad70e`), and the surface layer
+at 1.6 × 10⁻⁶ kg/s against 2.2 × 10⁻⁷ kg/s, about seven times faster, with 2.1 % of the top surface at or above
+the boiling point and none with the four spots. Both are 32-cell runs (meltax `b5fbeb8`), and the surface layer
 that sets the evaporation is not converged at that resolution, so the ratio is an indication, not a prediction.
 
 ## Melting
