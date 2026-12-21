@@ -8,9 +8,9 @@ description = "Arc and melt-pool simulation in JAX: welding arcs, weld pools and
 readme = "README.md"
 license = { text = "MIT" }
 authors = [{ name = "UW Plasma group" }]
-requires-python = ">=3.11"
+requires-python = ">=3.10"
 dynamic = ["version"]
-dependencies = ["jax>=0.4.38", "numpy>=1.24", "scipy>=1.10", "solvax>=0.37"]
+dependencies = ["jax>=0.4.38", "numpy>=1.24", "scipy>=1.10", "solvax>=0.37", "tomli>=2; python_version < '3.11'"]
 classifiers = [
   "Development Status :: 3 - Alpha",
   "Intended Audience :: Science/Research",

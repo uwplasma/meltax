@@ -11,12 +11,16 @@ File names in a case are relative to the case file.
 """
 import dataclasses
 import inspect
-import tomllib
 from pathlib import Path
 from typing import NamedTuple
 
 import jax.numpy as jnp
 import numpy as np
+
+try:
+    import tomllib
+except ModuleNotFoundError:  # Python 3.10
+    import tomli as tomllib
 
 from . import arc as A
 from . import metal as M
