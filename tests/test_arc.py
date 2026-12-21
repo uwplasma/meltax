@@ -496,6 +496,8 @@ def test_sheath_faces_carry_the_current_and_split_their_power_between_the_rod_an
         to_rod = float(jnp.sum(source * _volume(w))) + float(tot["radiation"])
         to_gas = float(jnp.sum(terms["electron"] * _volume(w))) + 2.5 * KB / QE * 12000.0 * amps  # the gas cells lose the enthalpy of the current that leaves them
         scale = abs(to_rod) + abs(to_gas) + abs(work)  # W; the face power itself is small when the rod is hot
+        still = energy_terms(replace(cfg, electron_enthalpy=0.0), geo, Tn, F, e, geo["gas"](Tn))["electron"]  # the layer still hands its power to the gas
+        assert abs(float(jnp.sum(still * _volume(w))) - to_gas) < 1e-9 * scale
         print(f"closure rod={rod} emit_above={emit_above} updates={updates} reversed={e is flip}: power {power:.9g} W, terms {scale:.6g} W, miss {power - to_rod - to_gas - work:.3g} W, "
               f"amps {amps:.12g}, pcg {int(em['pcg'])}, layer_residual {float(em['layer_residual']):.3g}")
         assert abs(power - to_rod - to_gas - work) < 1e-9 * scale

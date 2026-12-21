@@ -780,19 +780,19 @@ def energy_terms(cfg, geo, T, F, em, pr):
     """Volumetric terms of the enthalpy equation, W/m^3, as a dict; pr are the gas properties at T.
 
     Between field updates the current is held, so the Joule heating J^2 / sigma follows the present sigma."""
-    w, g = widths(cfg), geo["gasmask"]
-    def carried(ax):  # temperature of the electrons crossing each face; across a cathode face, between the two choices of cold_emission
-        up = _upwind(T, -em["Jf"][ax], w, ax)
+    w, g, m = widths(cfg), geo["gasmask"], cfg.electron_enthalpy
+    def carried(ax):  # m times the temperature of the electrons crossing each face; across a cathode face, between the two choices of cold_emission
+        up = m * _upwind(T, -em["Jf"][ax], w, ax)
         if cfg.cathode != "thermionic" or cfg.cold_emission == 1.0 and not cfg.sheath:
             return up
         gl, gr, tl, tr = (_cut(_pad(q, ax), ax, i, i - 1) for q in (g, T) for i in (0, 1))
-        if cfg.sheath:  # the layer hands the gas 3.2 k_B T_e / e per unit current (Benilov, Cunha and Naidis 2005, Eq. 10)
+        if cfg.sheath:  # the layer hands the gas 3.2 k_B T_e / e per unit current (Benilov, Cunha and Naidis 2005, Eq. 10), whatever m
             return up.at[_interior(ax)].set(jnp.where(em["layer"][ax]["face"] > 0, _layer_heat(cfg, geo, T, em["layer"], ax)[2] * QE / (2.5 * KB), up[_interior(ax)]))
-        return jnp.where(gl != gr, cfg.cold_emission * up + (1.0 - cfg.cold_emission) * jnp.where(gl > 0, tl, tr), up)
+        return jnp.where(gl != gr, cfg.cold_emission * up + (1.0 - cfg.cold_emission) * m * jnp.where(gl > 0, tl, tr), up)
     electron = sum((jnp.diff(em["Jf"][ax] * carried(ax), axis=ax)  # electrons drift against J
-                    - T * jnp.diff(em["Jf"][ax], axis=ax)) / _r(w[ax], ax) for ax in range(3))
-    wall = geo["sink"] * (cfg.t_cathode - T) * (cfg.cathode != "plane")  # electrons emitted by a surface arrive at its temperature
-    electron = g * (electron + wall) * 2.5 * KB / QE * cfg.electron_enthalpy
+                    - m * T * jnp.diff(em["Jf"][ax], axis=ax)) / _r(w[ax], ax) for ax in range(3))
+    wall = m * geo["sink"] * (cfg.t_cathode - T) * (cfg.cathode != "plane")  # electrons emitted by a surface arrive at its temperature
+    electron = g * (electron + wall) * 2.5 * KB / QE
     h_in = geo["gas"](jnp.asarray(cfg.t_ambient))["h"]
     k = jnp.where(g > 0, pr["k"], 174.0 * (T / 300.0) ** -0.28 if cfg.cathode == "thermionic" else BIG)  # tungsten, W/(m K)
     surface = cathode_surface(cfg, geo, T, em["Jf"], em["layer"])[0] if cfg.cathode == "thermionic" else 0.0 * T
