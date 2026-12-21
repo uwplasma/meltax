@@ -32,7 +32,6 @@ jobs:
         env:
           JAX_PLATFORMS: cpu
       - uses: codecov/codecov-action@v5
-        if: matrix.python-version == '3.12'
         with:
           files: coverage.xml
   slow:
