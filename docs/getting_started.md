@@ -2,7 +2,7 @@
 
 ## Install
 
-meltax needs Python 3.11 or later.
+meltax needs Python 3.10 or later.
 
 ```bash
 git clone https://github.com/uwplasma/meltax && cd meltax

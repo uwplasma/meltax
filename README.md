@@ -3,7 +3,7 @@
 [![tests](https://github.com/uwplasma/meltax/actions/workflows/tests.yml/badge.svg)](https://github.com/uwplasma/meltax/actions/workflows/tests.yml)
 [![docs](https://github.com/uwplasma/meltax/actions/workflows/docs.yml/badge.svg)](https://github.com/uwplasma/meltax/actions/workflows/docs.yml)
 [![codecov](https://codecov.io/gh/uwplasma/meltax/branch/main/graph/badge.svg)](https://codecov.io/gh/uwplasma/meltax)
-[![Python](https://img.shields.io/badge/python-3.11%2B-blue.svg)](pyproject.toml)
+[![Python](https://img.shields.io/badge/python-3.10%2B-blue.svg)](pyproject.toml)
 [![license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 **Differentiable simulation of electric arcs and the metal they melt, in JAX.**
@@ -32,7 +32,7 @@ git clone https://github.com/uwplasma/meltax && cd meltax
 pip install -e .
 ```
 
-Python 3.11 or later. This installs JAX for the CPU; for a GPU, install JAX for your accelerator first.
+Python 3.10 or later. This installs JAX for the CPU; for a GPU, install JAX for your accelerator first.
 [SOLVAX](https://github.com/uwplasma/SOLVAX) supplies the linear solvers and is installed with it.
 
 ## Quick start
