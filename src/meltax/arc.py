@@ -54,6 +54,8 @@ P_ENDS = (("dirichlet", "dirichlet"), ("dirichlet", "dirichlet"), ("neumann", "d
 
 def graded(lo, hi, fine, core_lo, core_hi, coarse, ratio=1.15):
     """Cell edges from lo to hi: width `fine` inside [core_lo, core_hi], growing by `ratio` up to `coarse` outside."""
+    if not (min(fine, coarse) > 0 and lo - 1e-12 <= core_lo and core_hi <= hi + 1e-12 and core_hi - core_lo >= 0.5 * fine):
+        raise ValueError("graded: sizes must be positive and the fine region at least half a cell wide and inside the grid")
     def side(start, end):  # widths marching from the core to a boundary
         out, w = [], fine
         while abs(end - start) - sum(out) > 1e-12:
@@ -75,19 +77,30 @@ def uniform(shape, size):
 def arc_grid(fine, half, core, top, tip, coarse=None, below=1.5e-3, above=0.8e-3, anode_cell=None, cathode_cell=None):
     """Edges refined to `fine` within `core` of the axis and from `below` to `above` the tip plane z = `tip`, growing to
     `coarse` (default 2.5 fine) out to `half` from the axis and up to `top` above the tips.
-    `anode_cell`, `cathode_cell`: height of the first cells at the anode and on both sides of the tip plane; cells grow from it."""
-    coarse = coarse or 2.5 * fine
+    `anode_cell` (at most `coarse`), `cathode_cell` (at most `fine`): height of the first cell on the anode and of the two
+    cells that meet at the tip plane."""
+    coarse, a, c = 2.5 * fine if coarse is None else coarse, anode_cell or 0.0, cathode_cell or 0.0
+    if min(fine, coarse, tip, top) <= 0 or 0 in (anode_cell, cathode_cell) or not 0 <= a <= coarse or not 0 <= c <= min(fine, top) or a + c > tip:
+        raise ValueError("arc_grid: sizes must be positive, anode_cell <= coarse, cathode_cell <= fine, and both fit under the tip")
     below, above = (fine * max(1, round(v / fine)) for v in (below, above))  # a cell face lies on the tip plane
-    if anode_cell and anode_cell > tip - below or cathode_cell and cathode_cell > min(below, above):
-        raise ValueError("anode_cell must fit below the fine region and cathode_cell inside it")
     xy = graded(-half, half, fine, -core, core, coarse)
-    z = graded(0.0, tip + top, fine, tip - below, tip + above, coarse)
-    parts = [[e for e in z if a - 1e-12 <= e <= b + 1e-12] for a, b in ((0.0, tip - below), (tip - below, tip), (tip, tip + above), (tip + above, np.inf))]
-    if anode_cell:
-        parts[0] = graded(0.0, tip - below, anode_cell, 0.0, anode_cell, coarse)
-    if cathode_cell:
-        parts[1:3] = graded(tip - below, tip, cathode_cell, tip - cathode_cell, tip, fine), graded(tip, tip + above, cathode_cell, tip, tip + cathode_cell, fine)
-    return (xy, xy, tuple(e for p in parts[:-1] for e in p[:-1]) + tuple(parts[-1]))
+    if not (a or c) and tip > below - 1e-12 and top > above - 1e-12:
+        return (xy, xy, graded(0.0, tip + top, fine, tip - below, tip + above, coarse))
+
+    def size(z):  # each refined interval keeps its cell size, which grows by about 15 % per cell away from it
+        near = ((0.0, a, a or coarse), (tip - below, tip + above, fine), (tip - c, tip + c, c or fine))
+        return np.minimum(coarse, np.min([w + np.log(1.15) * np.maximum(0.0, np.maximum(lo - z, z - hi)) for lo, hi, w in near], axis=0))
+    z = [0.0] + [a] * (a > 0)
+    for lo, hi in ((a, tip - c), (tip + c, tip + top)):  # equal steps of the integral of dz / size
+        if hi - lo > 1e-12:
+            x = np.linspace(lo, hi, 2001)
+            cells = np.concatenate([[0.0], np.cumsum(np.diff(x) / size(0.5 * (x[1:] + x[:-1])))])
+            z += list(np.interp(np.linspace(0.0, cells[-1], max(1, round(cells[-1])) + 1)[1:], cells, x))
+        z += [tip, tip + c] * (c > 0 and hi < tip)
+    w = np.diff(z)
+    if max(np.max(w[1:] / w[:-1]), np.max(w[:-1] / w[1:])) > 2 + 1e-9:
+        raise ValueError("arc_grid: neighbouring cells would differ by more than a factor of 2; change anode_cell, cathode_cell or fine")
+    return (xy, xy, tuple(float(v) for v in z))
 
 
 def ring(n=4, radius=6e-3, gap=5e-3, tilt=35.0, phase=45.0):
@@ -774,19 +787,19 @@ def energy_terms(cfg, geo, T, F, em, pr):
     """Volumetric terms of the enthalpy equation, W/m^3, as a dict; pr are the gas properties at T.
 
     Between field updates the current is held, so the Joule heating J^2 / sigma follows the present sigma."""
-    w, g = widths(cfg), geo["gasmask"]
-    def carried(ax):  # temperature of the electrons crossing each face; across a cathode face, between the two choices of cold_emission
-        up = _upwind(T, -em["Jf"][ax], w, ax)
+    w, g, m = widths(cfg), geo["gasmask"], cfg.electron_enthalpy
+    def carried(ax):  # m times the temperature of the electrons crossing each face; across a cathode face, between the two choices of cold_emission
+        up = m * _upwind(T, -em["Jf"][ax], w, ax)
         if cfg.cathode != "thermionic" or cfg.cold_emission == 1.0 and not cfg.sheath:
             return up
         gl, gr, tl, tr = (_cut(_pad(q, ax), ax, i, i - 1) for q in (g, T) for i in (0, 1))
-        if cfg.sheath:  # the layer hands the gas 3.2 k_B T_e / e per unit current (Benilov, Cunha and Naidis 2005, Eq. 10)
+        if cfg.sheath:  # the layer hands the gas 3.2 k_B T_e / e per unit current (Benilov, Cunha and Naidis 2005, Eq. 10), whatever m
             return up.at[_interior(ax)].set(jnp.where(em["layer"][ax]["face"] > 0, _layer_heat(cfg, geo, T, em["layer"], ax)[2] * QE / (2.5 * KB), up[_interior(ax)]))
-        return jnp.where(gl != gr, cfg.cold_emission * up + (1.0 - cfg.cold_emission) * jnp.where(gl > 0, tl, tr), up)
+        return jnp.where(gl != gr, cfg.cold_emission * up + (1.0 - cfg.cold_emission) * m * jnp.where(gl > 0, tl, tr), up)
     electron = sum((jnp.diff(em["Jf"][ax] * carried(ax), axis=ax)  # electrons drift against J
-                    - T * jnp.diff(em["Jf"][ax], axis=ax)) / _r(w[ax], ax) for ax in range(3))
-    wall = geo["sink"] * (cfg.t_cathode - T) * (cfg.cathode != "plane")  # electrons emitted by a surface arrive at its temperature
-    electron = g * (electron + wall) * 2.5 * KB / QE * cfg.electron_enthalpy
+                    - m * T * jnp.diff(em["Jf"][ax], axis=ax)) / _r(w[ax], ax) for ax in range(3))
+    wall = m * geo["sink"] * (cfg.t_cathode - T) * (cfg.cathode != "plane")  # electrons emitted by a surface arrive at its temperature
+    electron = g * (electron + wall) * 2.5 * KB / QE
     h_in = geo["gas"](jnp.asarray(cfg.t_ambient))["h"]
     k = jnp.where(g > 0, pr["k"], 174.0 * (T / 300.0) ** -0.28 if cfg.cathode == "thermionic" else BIG)  # tungsten, W/(m K)
     surface = cathode_surface(cfg, geo, T, em["Jf"], em["layer"])[0] if cfg.cathode == "thermionic" else 0.0 * T

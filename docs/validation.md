@@ -50,8 +50,8 @@ at 600 K:
 | 400 µm (425 µm here) | 10.6 V | 10.5 to 10.6 V |
 
 Their model with electron diffusion gives 9.9, 10.1 and 10.3 V on the same three cells, so it depends on the
-cell much less. In an arc case the first cell on the anode is `grid.coarse`; the examples use 0.35 mm, and a
-cooled anode should keep it between 0.2 and 0.4 mm.
+cell much less. In an arc case `grid.anode_cell` sets the first cell on the anode; without it the cell can be up to
+1.5 `grid.coarse`, and is 0.25 to 0.50 mm in the examples. A cooled anode should keep it between 0.2 and 0.4 mm.
 
 The meltax values are read between 2000 and 2500 field updates. By 3000 updates all three states have lost
 mirror symmetry: the column leans along a diagonal of the grid, and temperatures at mirror points in the fringe
