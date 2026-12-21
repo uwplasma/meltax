@@ -329,7 +329,9 @@ def _elliptic(op, laplacian, coefficient, rhs, x0, cfg, volume, scaled, faces=No
     op, s = op.with_coefficients(conductivity=coefficient), coefficient**-0.5 if scaled else 1.0
     c = op.conductances() if faces is None else faces(op.conductances())
     def solve(matvec, b):  # wrapped below so that derivatives solve the same system instead of differentiating the iterations
-        sol = pcg(matvec, b, x0=x0, precond=lambda r: s * laplacian.solve(s * r / volume), rtol=cfg.rtol, max_steps=cfg.pcg_steps)
+        # x0 is the start of the solve itself: next to the b of a derivative, of any size, it would leave an error of eps |x0|
+        start = jnp.where(jnp.sum((b - matvec(x0)) ** 2) < 1e6 * jnp.sum(b**2), x0, 0.0)
+        sol = pcg(matvec, b, x0=start, precond=lambda r: s * laplacian.solve(s * r / volume), rtol=cfg.rtol, max_steps=cfg.pcg_steps)
         return sol.x, sol.iterations
     x, iterations = jax.lax.custom_linear_solve(op.apply if faces is None else lambda v: op._apply(v, c), rhs, solve, symmetric=True, has_aux=True)
     return c, x, iterations

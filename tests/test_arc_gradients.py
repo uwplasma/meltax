@@ -42,6 +42,23 @@ def test_tangents_of_one_field_update_and_one_step_match_finite_differences():
             assert abs(float(d[q]) - float(fd[q])) <= (1e-4 if k == "sigma_floor" else 1e-5) * scale, (k, q, float(d[q]), float(fd[q]))
 
 
+def test_derivatives_are_linear_in_the_tangent_and_the_cotangent():
+    """An objective in other units has the same derivative: the solves of the derivatives do not start from the fields."""
+    cfg = Arc(edges=TINY, rtol=1e-10)
+    geo, lin = linearise(cfg, dict(currents=(200.0,)))
+    s, _ = advance(cfg, geo, initial(geo), 20)
+
+    def speed(p):  # through the potential and the pressure solves
+        c, g = with_par(cfg, geo, lin, p)
+        return step(c, g, s, fields(c, g, s.T, s.phi))[1]["u_max"]
+    vjp = jax.jit(jax.vjp(speed, lin[0])[1])
+    jvp = jax.jit(lambda t: jax.jvp(speed, (lin[0],), (t,))[1])
+    ref = float(vjp(jnp.asarray(1.0))[0]["currents"][0])
+    for k in (1e-20, 1e-12, 1.0, 1e12, 1e20):
+        back, forward = float(vjp(jnp.asarray(k))[0]["currents"][0]) / k, float(jvp({"currents": jnp.array([k])})) / k
+        assert (back, forward) == pytest.approx((ref, ref), rel=1e-7), (k, back, forward, ref)
+
+
 def test_reverse_derivatives_of_the_monitors_are_finite_with_cells_at_rest():
     """The rods never move, and the square root in the Mach number has no derivative at zero speed."""
     cfg = Arc(edges=TINY, rtol=1e-12, pcg_steps=4000)
