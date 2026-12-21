@@ -110,7 +110,7 @@ def _knudsen(T, film, p, T_gas, D0, species, sherwood, iterations=6):
         M0 = M0 - (q * (1 - e) - 1 + 1.94 * M0) / (3.24 * k * q * e + 1.94)
     M0 = jax.lax.stop_gradient(jnp.clip(M0, 0.0, 1.0))
     z = jnp.zeros_like(ps)
-    Mb = jax.lax.fori_loop(0, iterations, newton, (M0, z, z + 1.0), unroll=True)[0]
+    Mb = jax.lax.fori_loop(0, iterations, newton, (M0, z, z + 1.0))[0]
     choked = jax.lax.stop_gradient(res(z + 1.0) <= 0)
     Mb = jax.lax.stop_gradient(jnp.where(choked, 1.0, Mb))
     r, dr = jax.jvp(res, (Mb,), (jnp.ones_like(Mb),))

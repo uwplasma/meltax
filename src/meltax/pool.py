@@ -632,7 +632,7 @@ class Pool:
             return jnp.clip(n, lo, hi), lo, hi
 
         b = tuple(jax.lax.stop_gradient(v) for v in (hi, lo, hi))
-        Tb = jax.lax.stop_gradient(jax.lax.fori_loop(0, iterations, newton, b, unroll=4)[0])
+        Tb = jax.lax.stop_gradient(jax.lax.fori_loop(0, iterations, newton, b)[0])
         r, dr = jax.jvp(res, (Tb,), (jnp.ones_like(Tb),))
         step = -r / jnp.maximum(dr, 1.0)
         Ts = Tb + step - jax.lax.stop_gradient(step)  # value: the Newton root; derivative: implicit function theorem
