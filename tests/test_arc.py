@@ -335,6 +335,30 @@ def test_electron_enthalpy_term_scales_with_its_multiplier_and_the_anode_profile
     assert np.all(np.asarray(setup(Arc(edges=edges))["anode_T"]) == 1000.0)
 
 
+def test_anode_electron_enthalpy_goes_with_the_volume_term():
+    """With electron_enthalpy = 0 the anode gets |j| phi_a (Lowke and Tanaka 2006) and the gas no electron term; with 1
+    the anode also gets 2.5 k T / e |j|, and with the volume term that is the enthalpy the current sink releases (to
+    the small share carried across the faces of the rod)."""
+    from meltax.arc import KB, QE, anode_maps, energy_terms, initial
+    for m in (0.0, 1.0):
+        cfg = Arc(edges=uniform((16, 16, 12), (0.016, 0.016, 0.012)), electron_enthalpy=m)
+        geo = setup(cfg)
+        s = initial(geo)
+        em, pr, w = fields(cfg, geo, s.T, s.phi), geo["gas"](s.T), widths(cfg)
+        F = tuple(jnp.zeros(cfg.shape[:ax] + (cfg.shape[ax] + 1,) + cfg.shape[ax + 1:]) for ax in range(3))
+        volume = float(np.sum(np.asarray(energy_terms(cfg, geo, s.T, F, em, pr)["electron"]) * _volume(w)))
+        a = anode_maps(cfg, geo, s, em, pr)
+        enthalpy = a["q_electron"] - np.abs(a["jz"]) * cfg.work_function
+        assert np.allclose(enthalpy, m * np.abs(a["jz"]) * 2.5 * KB * a["T"] / QE, rtol=1e-12, atol=0.0)
+        div = sum(np.diff(np.asarray(em["Jf"][ax]), axis=ax) / np.asarray(w[ax]).reshape([-1 if i == ax else 1 for i in range(3)]) for ax in range(3))
+        sink = -m * 2.5 * KB / QE * float(np.sum(np.asarray(s.T * geo["gasmask"]) * div * _volume(w)))
+        surface = float(np.sum(enthalpy * np.outer(w[0], w[1])))
+        if m == 0.0:
+            assert volume == 0.0 and surface == 0.0
+        else:
+            assert surface > 100.0 and volume + surface == pytest.approx(sink, rel=1e-2)
+
+
 @pytest.mark.parametrize("name", ["argon_lte_1atm", "argon_lte_1atm_evans_tankin", "argon_lte_1atm_menart", "argon_lte_1atm_hsu"])
 def test_enthalpy_is_the_integral_of_the_specific_heat_including_ionisation(name):
     gas, T = load(name), np.linspace(300.0, 20000.0, 400)
@@ -705,3 +729,18 @@ def test_anode_half_cell_conducts_with_the_mean_conductivity_between_wall_and_ce
     total = lambda a: jnp.sum(loss(a))
     back, forward = float(jax.grad(total)(1.0)), float(jax.jvp(total, (1.0,), (1.0,))[1])
     assert np.isfinite(back) and abs(back - forward) <= 1e-10 * abs(forward), (back, forward)
+
+
+def test_arc_grid_first_cells_at_the_electrodes():
+    from meltax.arc import arc_grid
+
+    args = dict(fine=3e-4, half=6e-3, core=2e-3, top=3e-3, tip=5e-3)
+    z0 = np.array(arc_grid(**args)[2])
+    assert np.array_equal(z0, graded(0.0, 5e-3 + 3e-3, 3e-4, 5e-3 - 3e-4 * 5, 5e-3 + 3e-4 * 3, 2.5 * 3e-4))  # unset keys leave the grid as it was
+    z = np.array(arc_grid(**args, anode_cell=1e-4, cathode_cell=1e-4)[2])
+    k = np.argmin(abs(z - 5e-3))
+    assert np.all(np.diff(z) > 0) and abs(z[k] - 5e-3) < 1e-12 and z[-1] == z0[-1]
+    assert np.allclose([z[1] - z[0], z[k] - z[k - 1], z[k + 1] - z[k]], 1e-4, rtol=1e-9)
+    for bad in (dict(anode_cell=4e-3), dict(cathode_cell=2e-3)):
+        with pytest.raises(ValueError):
+            arc_grid(**args, **bad)
