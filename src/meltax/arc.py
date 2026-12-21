@@ -803,7 +803,8 @@ def step(cfg: Arc, geo, s: State, em):
     kmax = pr["k"].at[:, :, :1].max(_wall_mean(geo, pr, s.T))  # the anode half cell may conduct more than the cell's own k
     dt_T = cfg.cfl / (speed + drift + inv_d2 * kmax / (rho0 * pr["cp"]))  # local pseudo-time step of each cell
     # At a held current the Joule heating falls as sigma rises with T; that feedback is taken implicitly.
-    stiff = jnp.maximum(terms["joule"] * jnp.log(_sigma(cfg, geo, gas(s.T + 50.0), s.T + 50.0) / _sigma(cfg, geo, pr, s.T)) / 50.0 / (rho0 * pr["cp"]), 0.0)
+    hot = gas(s.T + 50.0)
+    stiff = jnp.maximum(terms["joule"] * jnp.log(_sigma(cfg, geo, hot, s.T + 50.0) / _sigma(cfg, geo, pr, s.T)) / 50.0 / (rho0 * pr["cp"]), 0.0)
     damped = rate / (1.0 + dt_T * stiff)
     dt_T = jnp.minimum(dt_T, cfg.dT_max / jnp.maximum(jnp.abs(damped), 1e-30))
     if cfg.local_time:
@@ -816,7 +817,8 @@ def step(cfg: Arc, geo, s: State, em):
         heat = sum(terms.values()) * cfg.cfl / (inv_d2 * 174.0 * (s.T / 300.0) ** -0.28)
         cap = cfg.dT_max / (16 * cfg.em_every if cfg.sheath else 4)  # with a layer the emission follows T_s only at field updates
         T = jnp.where(g > 0, T, jnp.where(geo["held"] > 0, em["t_held"], s.T + jnp.clip(heat, -cap, cap)))
-    rho = gas(T)["rho"]
+    pr1 = gas(T)
+    rho = pr1["rho"]
     drho_dt = 0.0 * rho if cfg.local_time else g * (rho - rho0) / dt  # unsteady mass continuity div(rho u) + drho/dt = 0
     mu, rho_inf = jnp.where(g > 0, pr["mu"], BIG), gas(jnp.asarray(cfg.t_ambient))["rho"]
     div_u = sum(_ddx(s.u[ax], ax, w, "odd" if ax == 2 else None, None) for ax in range(3))
@@ -845,10 +847,9 @@ def step(cfg: Arc, geo, s: State, em):
     u = jnp.stack(u)
     vol = _volume(w)
     mass = jnp.max(g * jnp.abs(_divergence(F, w) + drho_dt))  # residual of the discrete continuity equation
-    pr1 = gas(T)
     mach2 = jnp.sum(u**2, 0) * pr1["rho"] / (5.0 / 3.0 * gas.pressure)  # against the frozen monatomic sound speed
     mach = jnp.where(mach2 > 0, jnp.sqrt(jnp.where(mach2 > 0, mach2, 1.0)), 0.0)  # cells at rest (the rods) keep reverse derivatives finite
-    rad_stiff = -4 * jnp.pi * cfg.radiation_scale * (gas(s.T + 50.0)["nec"] - pr["nec"]) / 50.0 / (rho * pr["cp"])  # d(rate)/dT
+    rad_stiff = -4 * jnp.pi * cfg.radiation_scale * (hot["nec"] - pr["nec"]) / 50.0 / (rho * pr["cp"])  # d(rate)/dT
     mon = dict(energy=jnp.sum(g * sum(terms.values()) * vol) / jnp.sum(g * terms["joule"] * vol), dt=dt, t_max=jnp.max(g * T), t_rod=jnp.max((1 - g) * T), u_max=jnp.max(jnp.abs(u)), volts=em["volts_axis"] if cfg.cathode == "plane" else em["volts"],
                change=jnp.max(jnp.abs(T - s.T)), pcg_phi=em["pcg"], pcg_p=iterations,
                t_min=jnp.min(jnp.where(g > 0, T, jnp.inf)), rho_min=jnp.min(jnp.where(g > 0, pr1["rho"], jnp.inf)), mach=jnp.max(g * mach), where=jnp.argmax(g * mach) * 1.0, where_dT=jnp.argmax(g * jnp.abs(T - s.T)) * 1.0,
