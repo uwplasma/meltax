@@ -756,6 +756,9 @@ def test_arc_grid_cells_at_the_electrodes_over_a_sweep_of_tips_and_sizes():
             assert (w[k - 1], w[k]) == pytest.approx((c * fine, c * fine))
         if a or c:
             assert max(np.max(w[1:] / w[:-1]), np.max(w[:-1] / w[1:])) < 1.45, (tip, fine, a, c)
-    for bad in (dict(anode_cell=-1e-4), dict(anode_cell=0.0), dict(anode_cell=1e-3), dict(cathode_cell=-1e-4), dict(cathode_cell=4e-4), dict(coarse=-1e-3), dict(tip=0.0)):
+    z = np.array(arc_grid(3e-4, tip=5e-3, **{**args, "top": 3e-4})[2])  # a top inside the fine region
+    assert z[-1] == pytest.approx(5.3e-3, abs=1e-9) and np.abs(z - 5e-3).min() < 1e-9 and np.diff(z).min() > 0
+    for bad in (dict(anode_cell=-1e-4), dict(anode_cell=0.0), dict(anode_cell=1e-3), dict(cathode_cell=-1e-4), dict(cathode_cell=4e-4), dict(coarse=-1e-3), dict(tip=0.0), dict(core=0.0), dict(core=7e-3),
+                dict(tip=0.51e-3, anode_cell=3e-4, cathode_cell=2e-4)):  # the last leaves 10 um between the two first cells
         with pytest.raises(ValueError):
             arc_grid(3e-4, **{"tip": 5e-3, **args, **bad})

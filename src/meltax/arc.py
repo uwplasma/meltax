@@ -54,6 +54,8 @@ P_ENDS = (("dirichlet", "dirichlet"), ("dirichlet", "dirichlet"), ("neumann", "d
 
 def graded(lo, hi, fine, core_lo, core_hi, coarse, ratio=1.15):
     """Cell edges from lo to hi: width `fine` inside [core_lo, core_hi], growing by `ratio` up to `coarse` outside."""
+    if not (min(fine, coarse) > 0 and lo - 1e-12 <= core_lo and core_hi <= hi + 1e-12 and core_hi - core_lo >= 0.5 * fine):
+        raise ValueError("graded: sizes must be positive and the fine region at least half a cell wide and inside the grid")
     def side(start, end):  # widths marching from the core to a boundary
         out, w = [], fine
         while abs(end - start) - sum(out) > 1e-12:
@@ -82,7 +84,7 @@ def arc_grid(fine, half, core, top, tip, coarse=None, below=1.5e-3, above=0.8e-3
         raise ValueError("arc_grid: sizes must be positive, anode_cell <= coarse, cathode_cell <= fine, and both fit under the tip")
     below, above = (fine * max(1, round(v / fine)) for v in (below, above))  # a cell face lies on the tip plane
     xy = graded(-half, half, fine, -core, core, coarse)
-    if not (a or c) and tip > below - 1e-12:
+    if not (a or c) and tip > below - 1e-12 and top > above - 1e-12:
         return (xy, xy, graded(0.0, tip + top, fine, tip - below, tip + above, coarse))
 
     def size(z):  # each refined interval keeps its cell size, which grows by about 15 % per cell away from it
@@ -95,6 +97,9 @@ def arc_grid(fine, half, core, top, tip, coarse=None, below=1.5e-3, above=0.8e-3
             cells = np.concatenate([[0.0], np.cumsum(np.diff(x) / size(0.5 * (x[1:] + x[:-1])))])
             z += list(np.interp(np.linspace(0.0, cells[-1], max(1, round(cells[-1])) + 1)[1:], cells, x))
         z += [tip, tip + c] * (c > 0 and hi < tip)
+    w = np.diff(z)
+    if max(np.max(w[1:] / w[:-1]), np.max(w[:-1] / w[1:])) > 2 + 1e-9:
+        raise ValueError("arc_grid: neighbouring cells would differ by more than a factor of 2; change anode_cell, cathode_cell or fine")
     return (xy, xy, tuple(float(v) for v in z))
 
 
