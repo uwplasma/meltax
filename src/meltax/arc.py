@@ -75,19 +75,27 @@ def uniform(shape, size):
 def arc_grid(fine, half, core, top, tip, coarse=None, below=1.5e-3, above=0.8e-3, anode_cell=None, cathode_cell=None):
     """Edges refined to `fine` within `core` of the axis and from `below` to `above` the tip plane z = `tip`, growing to
     `coarse` (default 2.5 fine) out to `half` from the axis and up to `top` above the tips.
-    `anode_cell`, `cathode_cell`: height of the first cells at the anode and on both sides of the tip plane; cells grow from it."""
-    coarse = coarse or 2.5 * fine
+    `anode_cell` (at most `coarse`), `cathode_cell` (at most `fine`): height of the first cell on the anode and of the two
+    cells that meet at the tip plane."""
+    coarse, a, c = 2.5 * fine if coarse is None else coarse, anode_cell or 0.0, cathode_cell or 0.0
+    if min(fine, coarse, tip, top) <= 0 or 0 in (anode_cell, cathode_cell) or not 0 <= a <= coarse or not 0 <= c <= min(fine, top) or a + c > tip:
+        raise ValueError("arc_grid: sizes must be positive, anode_cell <= coarse, cathode_cell <= fine, and both fit under the tip")
     below, above = (fine * max(1, round(v / fine)) for v in (below, above))  # a cell face lies on the tip plane
-    if anode_cell and anode_cell > tip - below or cathode_cell and cathode_cell > min(below, above):
-        raise ValueError("anode_cell must fit below the fine region and cathode_cell inside it")
     xy = graded(-half, half, fine, -core, core, coarse)
-    z = graded(0.0, tip + top, fine, tip - below, tip + above, coarse)
-    parts = [[e for e in z if a - 1e-12 <= e <= b + 1e-12] for a, b in ((0.0, tip - below), (tip - below, tip), (tip, tip + above), (tip + above, np.inf))]
-    if anode_cell:
-        parts[0] = graded(0.0, tip - below, anode_cell, 0.0, anode_cell, coarse)
-    if cathode_cell:
-        parts[1:3] = graded(tip - below, tip, cathode_cell, tip - cathode_cell, tip, fine), graded(tip, tip + above, cathode_cell, tip, tip + cathode_cell, fine)
-    return (xy, xy, tuple(e for p in parts[:-1] for e in p[:-1]) + tuple(parts[-1]))
+    if not (a or c) and tip > below - 1e-12:
+        return (xy, xy, graded(0.0, tip + top, fine, tip - below, tip + above, coarse))
+
+    def size(z):  # each refined interval keeps its cell size, which grows by about 15 % per cell away from it
+        near = ((0.0, a, a or coarse), (tip - below, tip + above, fine), (tip - c, tip + c, c or fine))
+        return np.minimum(coarse, np.min([w + np.log(1.15) * np.maximum(0.0, np.maximum(lo - z, z - hi)) for lo, hi, w in near], axis=0))
+    z = [0.0] + [a] * (a > 0)
+    for lo, hi in ((a, tip - c), (tip + c, tip + top)):  # equal steps of the integral of dz / size
+        if hi - lo > 1e-12:
+            x = np.linspace(lo, hi, 2001)
+            cells = np.concatenate([[0.0], np.cumsum(np.diff(x) / size(0.5 * (x[1:] + x[:-1])))])
+            z += list(np.interp(np.linspace(0.0, cells[-1], max(1, round(cells[-1])) + 1)[1:], cells, x))
+        z += [tip, tip + c] * (c > 0 and hi < tip)
+    return (xy, xy, tuple(float(v) for v in z))
 
 
 def ring(n=4, radius=6e-3, gap=5e-3, tilt=35.0, phase=45.0):

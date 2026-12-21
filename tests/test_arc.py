@@ -340,6 +340,8 @@ def test_anode_electron_enthalpy_goes_with_the_volume_term():
     the anode also gets 2.5 k T / e |j|, and with the volume term that is the enthalpy the current sink releases (to
     the small share carried across the faces of the rod)."""
     from meltax.arc import KB, QE, anode_maps, energy_terms, initial
+    from meltax.coupled import arc_maps
+    flux = {}
     for m in (0.0, 1.0):
         cfg = Arc(edges=uniform((16, 16, 12), (0.016, 0.016, 0.012)), electron_enthalpy=m)
         geo = setup(cfg)
@@ -357,6 +359,9 @@ def test_anode_electron_enthalpy_goes_with_the_volume_term():
             assert volume == 0.0 and surface == 0.0
         else:
             assert surface > 100.0 and volume + surface == pytest.approx(sink, rel=1e-2)
+        flux[m] = np.asarray(arc_maps(cfg, geo, s)["q"]), a["q_electron"]
+    coupled, alone = (flux[1.0][i] - flux[0.0][i] for i in (0, 1))  # the maps of the coupled model follow the same switch
+    assert np.allclose(coupled, alone, rtol=1e-9, atol=1e-6 * alone.max())
 
 
 @pytest.mark.parametrize("name", ["argon_lte_1atm", "argon_lte_1atm_evans_tankin", "argon_lte_1atm_menart", "argon_lte_1atm_hsu"])
@@ -731,16 +736,26 @@ def test_anode_half_cell_conducts_with_the_mean_conductivity_between_wall_and_ce
     assert np.isfinite(back) and abs(back - forward) <= 1e-10 * abs(forward), (back, forward)
 
 
-def test_arc_grid_first_cells_at_the_electrodes():
+def test_arc_grid_cells_at_the_electrodes_over_a_sweep_of_tips_and_sizes():
+    """The grid runs from the anode to `top` above the tips with a face on the tip plane, the first cells have the height
+    asked for, and neighbouring cells differ by less than 45 %, also when the tip is closer than `below`."""
+    from itertools import product
+
     from meltax.arc import arc_grid
 
-    args = dict(fine=3e-4, half=6e-3, core=2e-3, top=3e-3, tip=5e-3)
-    z0 = np.array(arc_grid(**args)[2])
-    assert np.array_equal(z0, graded(0.0, 5e-3 + 3e-3, 3e-4, 5e-3 - 3e-4 * 5, 5e-3 + 3e-4 * 3, 2.5 * 3e-4))  # unset keys leave the grid as it was
-    z = np.array(arc_grid(**args, anode_cell=1e-4, cathode_cell=1e-4)[2])
-    k = np.argmin(abs(z - 5e-3))
-    assert np.all(np.diff(z) > 0) and abs(z[k] - 5e-3) < 1e-12 and z[-1] == z0[-1]
-    assert np.allclose([z[1] - z[0], z[k] - z[k - 1], z[k + 1] - z[k]], 1e-4, rtol=1e-9)
-    for bad in (dict(anode_cell=4e-3), dict(cathode_cell=2e-3)):
+    args = dict(half=6e-3, core=2e-3, top=3e-3)
+    default = graded(0.0, 5e-3 + 3e-3, 3e-4, 5e-3 - 3e-4 * 5, 5e-3 + 3e-4 * 3, 2.5 * 3e-4)
+    assert arc_grid(3e-4, tip=5e-3, **args)[2] == default
+    for tip, fine, a, c in product((1e-3, 1.3e-3, 2e-3, 5e-3, 8e-3), (1e-4, 2e-4, 3e-4), (None, 0.5, 1.0), (None, 0.5, 1.0)):
+        z = np.array(arc_grid(fine, tip=tip, anode_cell=a and a * fine, cathode_cell=c and c * fine, **args)[2])
+        w, k = np.diff(z), np.argmin(abs(z - tip))
+        assert z[0] == 0 and z[-1] == pytest.approx(tip + 3e-3, abs=1e-9) and abs(z[k] - tip) < 1e-9 and w.min() > 0, (tip, fine, a, c)
+        if a:
+            assert w[0] == pytest.approx(a * fine)
+        if c:
+            assert (w[k - 1], w[k]) == pytest.approx((c * fine, c * fine))
+        if a or c:
+            assert max(np.max(w[1:] / w[:-1]), np.max(w[:-1] / w[1:])) < 1.45, (tip, fine, a, c)
+    for bad in (dict(anode_cell=-1e-4), dict(anode_cell=0.0), dict(anode_cell=1e-3), dict(cathode_cell=-1e-4), dict(cathode_cell=4e-4), dict(coarse=-1e-3), dict(tip=0.0)):
         with pytest.raises(ValueError):
-            arc_grid(**args, **bad)
+            arc_grid(3e-4, **{"tip": 5e-3, **args, **bad})
