@@ -69,7 +69,7 @@ current.
   and 890 W of conduction. Lowke and Tanaka (J. Phys. D 39, 3634, 2006) set that cell to an electron diffusion
   length, 0.4 mm, for this reason, and their equilibrium voltages for 0.1 to 0.4 mm cells are reproduced
   ([validation](../validation.md)). `grid.anode_cell` sets the first cell; without it the cell can be up to 1.5
-  `grid.coarse`, and is 0.50 mm in the examples.
+  `grid.coarse`, and is 0.25 to 0.50 mm in the examples.
 - Pure argon: metal vapour from the pool is not included.
 - The anode is the flat plane $z = 0$. Its temperature can come from the pool, one way through `anode_field` or two
   ways through `meltax.coupled` ([coupling](coupled.md)), but a deformed pool surface does not change its shape.
