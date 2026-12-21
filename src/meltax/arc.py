@@ -72,13 +72,20 @@ def uniform(shape, size):
     return tuple(tuple(float(v) for v in np.linspace(-0.5 * L * (ax < 2), L * (0.5 if ax < 2 else 1.0), m + 1)) for ax, (m, L) in enumerate(zip(shape, size)))
 
 
-def arc_grid(fine, half, core, top, tip, coarse=None, below=1.5e-3, above=0.8e-3):
+def arc_grid(fine, half, core, top, tip, coarse=None, below=1.5e-3, above=0.8e-3, anode_cell=None, cathode_cell=None):
     """Edges refined to `fine` within `core` of the axis and from `below` to `above` the tip plane z = `tip`, growing to
-    `coarse` (default 2.5 fine) out to `half` from the axis and up to `top` above the tips."""
+    `coarse` (default 2.5 fine) out to `half` from the axis and up to `top` above the tips.
+    `anode_cell`, `cathode_cell`: height of the first cells at the anode and on both sides of the tip plane; cells grow from it."""
     coarse = coarse or 2.5 * fine
     below, above = (fine * max(1, round(v / fine)) for v in (below, above))  # a cell face lies on the tip plane
     xy = graded(-half, half, fine, -core, core, coarse)
-    return (xy, xy, graded(0.0, tip + top, fine, tip - below, tip + above, coarse))
+    z = graded(0.0, tip + top, fine, tip - below, tip + above, coarse)
+    parts = [[e for e in z if a - 1e-12 <= e <= b + 1e-12] for a, b in ((0.0, tip - below), (tip - below, tip), (tip, tip + above), (tip + above, np.inf))]
+    if anode_cell:
+        parts[0] = graded(0.0, tip - below, anode_cell, 0.0, anode_cell, coarse)
+    if cathode_cell:
+        parts[1:3] = graded(tip - below, tip, cathode_cell, tip - cathode_cell, tip, fine), graded(tip, tip + above, cathode_cell, tip, tip + cathode_cell, fine)
+    return (xy, xy, tuple(e for p in parts[:-1] for e in p[:-1]) + tuple(parts[-1]))
 
 
 def ring(n=4, radius=6e-3, gap=5e-3, tilt=35.0, phase=45.0):
@@ -130,7 +137,7 @@ class Arc:
     rtol: float = 1e-6  # of the pressure and potential solves
     pcg_steps: int = 2000  # iteration cap of those solves
     radiation_scale: float = 1.0  # multiplies the net emission; other than 1 only in sensitivity studies
-    electron_enthalpy: float = 1.0  # multiplies the electron enthalpy term; other than 1 only in sensitivity studies
+    electron_enthalpy: float = 1.0  # multiplies the electron enthalpy terms, in the gas and 2.5 k T / e at the anode (0: Lowke and Tanaka 2006)
     sheath: bool = False  # thermionic cathode: a near-cathode layer (meltax.sheath) carries current and heat across every tungsten face
     cathode_cooling: float = 4.5  # V, work function that cools the cathode per emitted electron when `sheath` (tungsten under the thoria)
     emit_above: float = 0.0  # K, with `sheath` a surface emits with `cathode_work_function` only above this, and as tungsten below (3323 K: molten thoria, Javidi Shirvan et al. 2016)
@@ -876,7 +883,7 @@ def anode_maps(cfg: Arc, geo, s: State, em, pr):
     electron and conduction heat fluxes (W/m^2), pressure and gas temperature in the first cell."""
     jz = np.asarray(em["Jf"][2][:, :, 0])
     T0 = np.asarray(s.T[:, :, 0])
-    return dict(jz=jz, q_electron=np.abs(jz) * (cfg.work_function + 2.5 * KB * T0 / QE), pressure=np.asarray(s.p[:, :, 0]), T=T0,
+    return dict(jz=jz, q_electron=np.abs(jz) * (cfg.work_function + cfg.electron_enthalpy * 2.5 * KB * T0 / QE), pressure=np.asarray(s.p[:, :, 0]), T=T0,
                 q_conduction=np.asarray(2 * _wall_mean(geo, pr, s.T)[:, :, 0] * (s.T[:, :, 0] - geo["anode_T"][:, :, 0]) / widths(cfg)[2][0]))
 
 

@@ -72,7 +72,7 @@ def arc_maps(cfg, geo, s):
     w, g = A.widths(cfg), geo["gasmask"]
     em, pr = A.fields(cfg, geo, s.T, s.phi), geo["gas"](s.T)
     jz, T0 = em["Jf"][2][:, :, 0], s.T[:, :, 0]
-    q = jnp.abs(jz) * (cfg.work_function + 2.5 * A.KB * T0 / A.QE) + 2 * A._wall_mean(geo, pr, s.T)[:, :, 0] * (T0 - geo["anode_T"][:, :, 0]) / w[2][0]
+    q = jnp.abs(jz) * (cfg.work_function + cfg.electron_enthalpy * 2.5 * A.KB * T0 / A.QE) + 2 * A._wall_mean(geo, pr, s.T)[:, :, 0] * (T0 - geo["anode_T"][:, :, 0]) / w[2][0]
     power = 4 * jnp.pi * cfg.radiation_scale * pr["nec"] * g * A._volume(w)  # W per cell
     x, y, zc = (0.5 * (np.asarray(e[1:]) + np.asarray(e[:-1])) for e in cfg.edges)
     X, Y = np.meshgrid(x, y, indexing="ij")
