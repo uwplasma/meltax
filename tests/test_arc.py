@@ -729,3 +729,18 @@ def test_anode_half_cell_conducts_with_the_mean_conductivity_between_wall_and_ce
     total = lambda a: jnp.sum(loss(a))
     back, forward = float(jax.grad(total)(1.0)), float(jax.jvp(total, (1.0,), (1.0,))[1])
     assert np.isfinite(back) and abs(back - forward) <= 1e-10 * abs(forward), (back, forward)
+
+
+def test_arc_grid_first_cells_at_the_electrodes():
+    from meltax.arc import arc_grid
+
+    args = dict(fine=3e-4, half=6e-3, core=2e-3, top=3e-3, tip=5e-3)
+    z0 = np.array(arc_grid(**args)[2])
+    assert np.array_equal(z0, graded(0.0, 5e-3 + 3e-3, 3e-4, 5e-3 - 3e-4 * 5, 5e-3 + 3e-4 * 3, 2.5 * 3e-4))  # unset keys leave the grid as it was
+    z = np.array(arc_grid(**args, anode_cell=1e-4, cathode_cell=1e-4)[2])
+    k = np.argmin(abs(z - 5e-3))
+    assert np.all(np.diff(z) > 0) and abs(z[k] - 5e-3) < 1e-12 and z[-1] == z0[-1]
+    assert np.allclose([z[1] - z[0], z[k] - z[k - 1], z[k + 1] - z[k]], 1e-4, rtol=1e-9)
+    for bad in (dict(anode_cell=4e-3), dict(cathode_cell=2e-3)):
+        with pytest.raises(ValueError):
+            arc_grid(**args, **bad)

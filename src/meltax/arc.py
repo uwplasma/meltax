@@ -78,6 +78,8 @@ def arc_grid(fine, half, core, top, tip, coarse=None, below=1.5e-3, above=0.8e-3
     `anode_cell`, `cathode_cell`: height of the first cells at the anode and on both sides of the tip plane; cells grow from it."""
     coarse = coarse or 2.5 * fine
     below, above = (fine * max(1, round(v / fine)) for v in (below, above))  # a cell face lies on the tip plane
+    if anode_cell and anode_cell > tip - below or cathode_cell and cathode_cell > min(below, above):
+        raise ValueError("anode_cell must fit below the fine region and cathode_cell inside it")
     xy = graded(-half, half, fine, -core, core, coarse)
     z = graded(0.0, tip + top, fine, tip - below, tip + above, coarse)
     parts = [[e for e in z if a - 1e-12 <= e <= b + 1e-12] for a, b in ((0.0, tip - below), (tip - below, tip), (tip, tip + above), (tip + above, np.inf))]
