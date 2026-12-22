@@ -167,4 +167,4 @@ def test_derivative_through_two_exchanges(mode):
             assert np.allclose(forward / fd, 1.0, atol=2e-4), (h, forward / fd - 1)
     else:
         cotangent = jax.jit(lambda e: jax.vjp(results, one)[1](e)[0])
-        assert np.allclose(np.stack([np.asarray(cotangent(e)) for e in jnp.eye(4)]) / forward, 1.0, atol=1e-7)
+        assert np.allclose(np.stack([np.asarray(cotangent(e)) for e in jnp.eye(4)]) / forward, 1.0, rtol=0, atol=1e-7)
