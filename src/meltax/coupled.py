@@ -129,7 +129,7 @@ def _march(pool, s, ld, steps, end):
 def _diagnose(pool, s, ld):
     with _loaded(pool, ld):
         T, f = pool.thermo(s["h"], s["c"])
-        return dict(P.Pool._diagnose.__wrapped__(pool, s), Ts=pool.surface(T, pool.conductivity(T, f, s["U"]), s["t"])[0])
+        return dict(P.Pool._diagnose.__wrapped__(pool, s), Ts=pool.surface(T, pool.conductivity(T, f, s["U"]), s["t"], par=s.get("par"), c=s["c"])[0])
 
 
 def advance_pool(pool, s, ld, end, chunk=200):
@@ -141,11 +141,15 @@ def advance_pool(pool, s, ld, end, chunk=200):
     return s
 
 
-def exchange(cfg, geo, ex, pool, a, s, end, steps, arc_updates=100, samples=4, t_outside=300.0):
-    """One exchange of ``run`` as a pure function, for derivatives (``jax.grad``, ``jax.jvp``) through the arc, the anode maps,
-    the current and the field in the metal, and the pool: the arc under ``geo["anode_T"]``, then the pool to time ``end`` in at
-    most ``steps`` time steps. ``cfg`` and ``geo`` may come from ``arc.with_par``, and ``s`` may carry the pool's ``par``.
-    Returns the arc state, the pool state and the next anode temperature of the arc, for ``dict(geo, anode_T=...)``."""
+def exchange(cfg, geo, ex, pool, a, s, end, steps, arc_updates=100, samples=4, t_outside=None):
+    """One exchange of ``run`` (with ``relax=1``) as a pure function, for derivatives through the arc, the anode maps, the
+    current and the field in the metal, and the pool: the arc under ``geo["anode_T"]``, then the pool to time ``end`` in at
+    most ``steps`` time steps; if they do not reach ``end``, the pool state is NaN. ``cfg`` and ``geo`` may come from
+    ``arc.with_par``, and ``s`` may carry the pool's ``par``. Returns the arc state, the pool state and the next anode
+    temperature of the arc, for ``dict(geo, anode_T=...)``, with ``t_outside`` (default ``cfg.t_anode``) outside the metal.
+
+    The derivative is that of this many arc updates from this arc state, not of an arc settled under the anode."""
+    t_outside = cfg.t_anode if t_outside is None else t_outside
     blocks = lambda a, n: jax.lax.scan(lambda a, _: (jax.checkpoint(lambda a: A.block(cfg, geo, a))(a), None), a, None, length=n)[0]
 
     def sample(a, _):
@@ -154,6 +158,7 @@ def exchange(cfg, geo, ex, pool, a, s, end, steps, arc_updates=100, samples=4, t
     a, m = jax.lax.scan(sample, blocks(a, arc_updates), None, length=samples)
     ld = loads(pool, ex.to_pool(jax.tree.map(lambda x: jnp.mean(x, 0), m)))
     s = _march.__wrapped__(pool, s, ld, steps, end)
+    s = jax.tree.map(lambda x: jnp.where(s["t"] >= end - 1e-9, x, jnp.nan), s)
     return a, s, ex.to_arc(_diagnose.__wrapped__(pool, s, ld)["Ts"], t_outside)
 
 

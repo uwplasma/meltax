@@ -249,6 +249,13 @@ def anode_maps(path, g, el):
                 current_total=float((d["anode_jz"] * dA).sum()), heat_total=float((q * dA).sum()))
 
 
+def displaced(w, by):
+    """The map w moved by ``by`` cells (two numbers), linear between cells and zero where it comes from outside the grid."""
+    at = [jnp.arange(n)[tuple(slice(None) if a == k else None for a in (0, 1))] - by[k] for k, n in enumerate(w.shape)]
+    inside = (at[0] >= 0) & (at[0] <= w.shape[0] - 1) & (at[1] >= 0) & (at[1] <= w.shape[1] - 1)
+    return jnp.where(inside, map_coordinates(w, jnp.broadcast_arrays(*at), order=1), 0.0)
+
+
 def em_basis(g, el, sigma_j, sigma_e, ret=0.1, spots=None):
     """Current density and magnetic field in the button per ampere in each electrode.
 
@@ -266,7 +273,6 @@ def em_basis(g, el, sigma_j, sigma_e, ret=0.1, spots=None):
     hm = lambda a, b: 2 * a * b / (a + b)
     P = np.stack([g["X"], g["Y"], g["Z"]], -1)
     nb = round(2 * g["R"] / dz)
-    cells = np.stack(np.meshgrid(np.arange(nx), np.arange(ny), indexing="ij"))
     Js, Bs = [], []
     for k, (tip, foot, top) in enumerate(zip(el["tip"], el["foot"], el["top"])):
         w = np.exp(-((g["X"][..., 0] - foot[0]) ** 2 + (g["Y"][..., 0] - foot[1]) ** 2) / (2 * sigma_j**2)) * metal[..., 0]
@@ -279,7 +285,7 @@ def em_basis(g, el, sigma_j, sigma_e, ret=0.1, spots=None):
         J = jnp.stack([0.5 * (fx[1:] + fx[:-1]), 0.5 * (fy[:, 1:] + fy[:, :-1]), 0.5 * (fz[..., 1:] + fz[..., :-1])])
         nt, slope = round((tip[2] - g["H"]) / dz), (tip - foot) / (tip[2] - foot[2])
         shift = jnp.asarray(slope[:2] * (np.arange(nt)[:, None] + 0.5) * dz / dx)  # the column: the surface spot displaced along the rod axis
-        column = jax.vmap(lambda by: map_coordinates(jnp.asarray(w), list(cells - by[:, None, None]), order=1))(shift)
+        column = jax.vmap(partial(displaced, jnp.asarray(w)))(shift)
         below = jnp.zeros((3, nx, ny, nb)).at[2].set(fz[..., :1])
         Je = jnp.concatenate([below, J, -slope[:, None, None, None] * jnp.moveaxis(column, 0, -1)], -1)
         end = foot + slope * nt * dz
@@ -866,8 +872,8 @@ class Pool:
         speed = _root((s["U"] ** 2).sum(0))
         cm = jnp.sum(s["c"] * liq) / jnp.maximum(jnp.sum(liq), 1)
         leak = jnp.max(jnp.stack([jnp.max(jnp.abs(s["uf"][i]) * (_fmin(f, i) < 1e-6)) for i in range(3)]))
-        P = [x.sum() * self.d[0] * self.d[1] for x in self.fluxes(T, self.conductivity(T, f, s["U"]), s["t"], c=s["c"])]
-        Ts, J = self.evaporated(T, self.conductivity(T, f, s["U"]), s["t"], c=s["c"])
+        P = [x.sum() * self.d[0] * self.d[1] for x in self.fluxes(T, self.conductivity(T, f, s["U"]), s["t"], par=s.get("par"), c=s["c"])]
+        Ts, J = self.evaporated(T, self.conductivity(T, f, s["U"]), s["t"], par=s.get("par"), c=s["c"])
         newton_residual = self._newton_residual  # relative residual of the face balance before the last Newton step
         dV = self.d[0] * self.d[1] * self.d[2]
         P_side = ((self.side * M.radiation(T, self.v) * dV).sum())
