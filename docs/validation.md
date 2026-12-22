@@ -40,26 +40,44 @@ Haidar (J. Phys. D 30, 2033, 1997), who computed a peak jet speed of about 440 m
 In equilibrium the cold gas on a cooled anode hardly conducts, so the computed voltage rises as the first cell
 gets thinner. Lowke and Tanaka (J. Phys. D 39, 3634, 2006, Table 1) show this for a 200 A arc 5 mm long between a
 60° thoriated-tungsten cone and a copper anode, and set that cell near an electron diffusion length, 0.4 mm. The
-same arc here, with a 3.2 mm rod and a 60° cone as in their case, the thermionic cathode model and the anode
-at 600 K:
+same arc here, with a 3.2 mm rod, a 60° cone and the thermionic cathode model, in two setups:
 
-| first cell on the anode | Lowke and Tanaka, equilibrium | meltax |
-|---|---|---|
-| 100 µm | 11.4 V | 11.4 V |
-| 200 µm | 10.9 V | 10.9 V |
-| 400 µm (425 µm here) | 10.6 V | 10.5 to 10.6 V |
+| first cell on the anode | Lowke and Tanaka, equilibrium | meltax, setup A | meltax, setup B |
+|---|---|---|---|
+| 100 µm | 11.4 V | 11.4 V | 10.8 V |
+| 200 µm | 10.9 V | 10.9 V | 10.4 V |
+| 400 µm | 10.6 V | 10.5 to 10.6 V (425 µm) | 10.2 V |
+
+- **A**: radiation of Menart and Malik, anode at 600 K, 200 µm cells at the cathode tip and across the column.
+- **B**: radiation of Evans and Tankin, anode at 300 K, 100 µm cells at the tip and 300 µm across the column, up to 500 µm
+  outside, top 10 mm above the tip.
+
+The rise from 400 to 100 µm is 0.8 V in the reference, 0.8 to 0.9 V in A and 0.6 V in B. The voltage itself is uncertain by
+about 1 V: with the 200 µm anode cell it lies between 10.1 and 11.1 V depending on these choices, so the 10.9 V of setup A
+is not evidence for the model. Changes from setup B at that cell (10.4 V):
+
+| change | voltage |
+|---|---|
+| radiation of Menart and Malik, and anode at 600 K | 11.1 V |
+| 200 µm cells at the tip and across the column, up to 400 µm outside, top 9 mm above the tip | 10.3 V |
+| 300 µm cell at the tip | 10.1 to 10.8 V, not steady |
+| 50 µm cell at the tip | 10.1 V |
+| other heights of the cells along the arc, with the same first cells | 10.1 V |
 
 Their model with electron diffusion gives 9.9, 10.1 and 10.3 V on the same three cells, so it depends on the
 cell much less. In an arc case `grid.anode_cell` sets the first cell on the anode; without it the cell can be up to
 1.5 `grid.coarse`, and is 0.25 to 0.50 mm in the examples. A cooled anode should keep it between 0.2 and 0.4 mm.
 
-The meltax values are read between 2000 and 2500 field updates. By 3000 updates all three states have lost
+The runs of setup B and of the second table have a fixed length of 2600 updates, without a stop test. Their values are
+means over updates 1550 to 2600, in which the voltage moves by up to 0.15 V; over updates 1000 to 1500 they are up to about 0.1 V
+different. With the 300 µm cell at the tip the arc has lost its mirror symmetry by then, and the range is given.
+Those of setup A are read between 2000 and 2500 updates. By 3000 updates all three states have lost
 mirror symmetry: the column leans along a diagonal of the grid, and temperatures at mirror points in the fringe
 of the arc differ by several thousand kelvin. With the 100 and 200 µm cells the monitors show it from about
 2700 updates, the voltage moving by up to 3 % and the jet speed by up to 13 %. The code before the mean wall
 conductivity does the same at the same point. The iteration to a steady state uses a local time step, so this
 says the symmetric state is not held by that iteration, not that the arc is unsteady. The same arc on the
-graded grid of the examples with a 400 µm first cell (10.8 V there) was marched in real time from its converged
+graded grid of the examples with a 250 µm first cell (10.8 V there) was marched in real time from its converged
 state for 1.4 ms: it settles in the first 0.7 ms, over the remaining 0.7 ms its voltage moves by 4 mV and its jet
 by 0.75 m/s, and its mirror asymmetry stays at the 0.001 K it starts with.
 
