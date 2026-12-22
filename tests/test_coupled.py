@@ -1,9 +1,12 @@
 """Arc and pool coupling: exact conservation across the remap, energy closure, fixed point, symmetry, and the file path."""
+from dataclasses import replace
+
 import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
 
+from meltax import arc as A
 from meltax import coupled as C
 from meltax import pool as P
 from meltax.arc import Arc, graded
@@ -83,7 +86,6 @@ def test_energy_of_an_exchange_closes_in_the_pools_own_balance():
     pool = plate(n=12)
     ex = C.Exchange(ARC, pool)
     ld = C.loads(pool, ex.to_pool(gaussian_maps()))
-    ld["Jb"], ld["Bb"] = C.em_fields(pool, ld["spots"])
     s, log = pool.init(), []
     log.append(C._diagnose(pool, s, ld))
     for k in range(1, 51):
@@ -100,3 +102,39 @@ def test_anode_temperature_and_voltage_settle_at_steady_conditions():
     a, geo, s, hist = C.run(ARC, pool, t_end=0.5, exchange_every=0.1, arc_updates=200, samples=2, T0=1200.0, log=None)
     v = [r["volts"] for r in hist]
     assert abs(v[-1] - v[-2]) < 0.01 * abs(v[-2]) and abs(hist[-1]["anode_T_max"] - hist[-2]["anode_T_max"]) < 1.0
+
+
+@pytest.mark.parametrize("mode", ["forward", pytest.param("reverse", marks=pytest.mark.slow)])
+def test_derivative_through_two_exchanges(mode):
+    """The arc current changes the arc, the anode maps, the current and field in the metal, and the melt; the pool's surface
+    temperature then changes the arc of the second exchange. Forward mode against finite differences, reverse against forward."""
+    cfg = replace(ARC, rtol=1e-9)  # at 1e-6 the finite differences carry the tolerance of the solves
+    pool = P.Pool(10e-3, H, P.electrodes(H, n=1, gap=5e-3), lambda t: jnp.ones(1), n=8, film=None)
+    ex = C.Exchange(cfg, pool)
+    geo, lin = A.linearise(cfg, dict(currents=jnp.asarray([150.0])))
+    a0, s0 = A.advance(cfg, geo, A.initial(geo), 40)[0], pool.init(2300.0)
+
+    def results(current):
+        a, s, (c, g) = a0, s0, A.with_par(cfg, geo, lin, dict(currents=current[None]))
+        for k in (1, 2):
+            a, s, anode_T = C.exchange(c, g, ex, pool, a, s, 0.004 * k, 8, arc_updates=2, samples=2)
+            g = dict(g, anode_T=anode_T)
+        return jnp.stack([jnp.sum(s["h"]), jnp.sqrt(jnp.sum(s["U"] ** 2)), jnp.mean(anode_T), jnp.max(a.T)])
+    at = jnp.asarray(150.0)
+    forward = np.asarray(jax.jit(lambda i: jax.jvp(results, (i,), (jnp.ones(()),))[1])(at))
+    if mode == "forward":
+        f = jax.jit(results)
+        fd = np.asarray((f(at + 1e-2) - f(at - 1e-2)) / 2e-2)
+        assert np.all(fd != 0) and np.allclose(forward / fd, 1.0, atol=1e-4)
+    else:  # one reverse pass: every result counts once
+        assert float(jax.jit(jax.grad(lambda i: jnp.sum(results(i) / forward)))(at)) == pytest.approx(len(forward), rel=1e-7)
+
+
+def test_exchange_is_one_exchange_of_run():
+    pool = plate(n=8)
+    a, geo, s, _ = C.run(ARC, pool, t_end=0.01, exchange_every=0.01, arc_updates=4, samples=2, log=None)
+    geo0 = A.setup(ARC)
+    geo0["anode_T"] = C.Exchange(ARC, pool).to_arc(jnp.full((8, 8), 300.0), 300.0)
+    b, r, anode_T = C.exchange(ARC, geo0, C.Exchange(ARC, pool), pool, A.initial(geo0), pool.init(), 0.01, 200, arc_updates=4, samples=2)
+    for x, y in ((a.T, b.T), (s["h"], r["h"]), (geo["anode_T"], anode_T)):
+        assert np.allclose(x, y, rtol=1e-9)
