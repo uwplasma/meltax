@@ -95,6 +95,19 @@ The potential, the vector potential and the pressure are solved by preconditione
 with `local_time=false` the march is time-accurate and the anode maps are averaged over the second half of the
 record.
 
+`single_preconditioner = true` applies the preconditioner of the pressure and potential solves in single precision;
+the iteration, its stopping test and the fields stay in double. It is off by default. Wall time per field update on an
+NVIDIA RTX A4000, ten updates from the same state, median of five:
+
+| case | cells | double | single | potential iterations |
+|---|---|---|---|---|
+| four arcs, 0.3 mm (`alloybot/arc_4x115.toml`) | 98 × 98 × 37 | 804 ms | 380 ms | 59 to 74 |
+| four arcs, 0.2 mm | 142 × 142 × 52 | 2957 ms | 1218 ms | 65 to 82 |
+| thermionic cathode (`thermionic_arc.toml`) | 100 × 100 × 106 | 3687 ms | 2545 ms | 288 to 732 |
+
+The voltages of the two agree to 3 × 10⁻⁷ or better. With a thermionic cathode the potential solve needs about 2.5 times the
+iterations, so check `solver_capped` there and raise `pcg_steps` if it is not zero.
+
 ## Gradients
 
 Continuous inputs (any float or tuple field of `Arc`: `currents`, `t_anode`, `j_max`, `tips`, ...) are passed as a
