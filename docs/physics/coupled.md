@@ -32,7 +32,14 @@ each of them, so it suits a few exchanges. If they do not reach the end of the e
 The derivative is that of the march as it is run: `arc_updates` field updates from the given arc state. It approaches
 that of an arc in equilibrium with the anode only as the updates let the arc settle, so check that it no longer changes
 with `arc_updates`: in the test case the derivative of the melt's heat with respect to the current is 16 % low after 2
-updates and within 0.1 % from 160 on.
+updates and within 0.1 % from 160 on. Other results settle later: that of the peak arc temperature still changes by
+14 % between 40 and 160 updates.
+
+Over a long pool march the derivative holds for ever smaller changes, because the front, the flow and the limiter
+switch from cell to cell. In the same case, with about 30 pool steps per exchange it predicts a change of 0.01 % in the
+inputs to 5e-5 of the response; with about 200 steps the derivative is still right (3e-3 for a change of 1e-6), but it
+no longer predicts how the mean anode temperature responds to a change of 0.1 %. Compare with a finite
+change of the size you need before using it in a design.
 
 ## Limits
 

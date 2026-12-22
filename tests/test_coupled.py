@@ -153,7 +153,7 @@ def test_derivative_through_two_exchanges(mode):
         a, (c, g) = a0, A.with_par(cfg, geo, lin, dict(currents=150.0 * x[:1]))
         s = dict(s0, par=dict(current=1.0, arc_efficiency=x[1], h_contact=1.0, dgamma_dT=1.0))
         for k in (1, 2):
-            a, s, anode_T = C.exchange(c, g, ex, pool, a, s, 0.002 * k, 12, arc_updates=2, samples=2)
+            a, s, anode_T = C.exchange(c, g, ex, pool, a, s, 0.05 * k, 60, arc_updates=2, samples=2)  # about 30 and 40 pool steps
             g = dict(g, anode_T=anode_T)
         return jnp.stack([jnp.sum(s["h"]), jnp.sqrt(jnp.sum(s["U"] ** 2)), jnp.mean(anode_T), jnp.sum(a.T[:, :, 0])])
     one = jnp.ones(2)
@@ -162,7 +162,7 @@ def test_derivative_through_two_exchanges(mode):
     assert np.isfinite(forward).all() and np.all(forward != 0)
     if mode == "forward":
         f = jax.jit(results)
-        for h in (1e-3, 1e-4):
+        for h in (1e-4, 1e-5):
             fd = np.stack([np.asarray(f(one + h * e) - f(one - h * e)) / (2 * h) for e in jnp.eye(2)], -1)
             assert np.allclose(forward / fd, 1.0, atol=2e-4), (h, forward / fd - 1)
     else:
