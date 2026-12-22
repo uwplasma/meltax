@@ -6,7 +6,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from meltax.arc import Arc, advance, fields, initial, linearise, ring, sensitivity, setup, step, uniform, window_gradient, with_par
+from meltax.arc import Arc, advance, fields, initial, linearise, ring, sensitivity, setup, solve, step, uniform, window_gradient, with_par
 
 TINY = uniform((16, 16, 14), (0.016, 0.016, 0.014))
 
@@ -162,3 +162,42 @@ def test_window_gradient_of_a_time_accurate_two_cathode_segment_matches_finite_d
             # relative steps of 1e-3, 1e-4, 1e-5 and 1e-6 leave the difference 5e-5, 1e-5, 2e-6 and 1e-7 from the gradient
             fd = float(_fd(cfg, k, 1e-6 * v, window, i)["J"])
             assert float(np.ravel(grad[k])[i]) == pytest.approx(fd, rel=1e-5), (k, i, float(np.ravel(grad[k])[i]), fd)
+
+
+@pytest.mark.parametrize("cathode", ["plane", "thermionic"])
+def test_single_precision_preconditioner_changes_neither_the_arc_nor_its_derivatives(cathode):
+    """Only the preconditioner is applied in single precision: the same solution within the error the solver tolerance
+    leaves in either after 20 updates (up to 30 rtol against a converged run), at most 40 % more iterations, and derivatives
+    right for seeds of 1e-40, 1 and 1e40."""
+    runs = []
+    for single in (False, True):
+        cfg = Arc(edges=TINY, single_preconditioner=single, **(dict(cathode=cathode, tip_radius=1e-3) if cathode == "thermionic" else {}))
+        geo, lin = linearise(cfg, dict(currents=(200.0,)))
+        s, mon = advance(cfg, geo, initial(geo), 20)
+
+        def speed(p):  # through the potential and the pressure solves
+            c, g = with_par(cfg, geo, lin, p)
+            return step(c, g, s, fields(c, g, s.T, s.phi))[1]["u_max"]
+        assert ("f32" in str(jax.make_jaxpr(lambda T: fields(cfg, geo, T, s.phi)["phi"])(s.T))) == single  # the option is connected
+        vjp = jax.jit(jax.vjp(speed, lin[0])[1])
+        runs.append((s, {k: float(v) for k, v in mon.items()}, [float(vjp(jnp.asarray(k))[0]["currents"][0]) / k for k in (1.0, 1e-40, 1e40)]))
+    (s0, m0, d0), (s1, m1, d1) = runs
+    print({k: (m0[k], m1[k]) for k in ("volts", "energy", "pcg_phi", "pcg_p")}, d0, d1)
+    assert float(jnp.max(jnp.abs(s1.phi - s0.phi))) <= 100 * cfg.rtol * float(jnp.max(jnp.abs(s0.phi)))
+    assert abs(m1["volts"] - m0["volts"]) <= 10 * cfg.rtol * m0["volts"] and abs(m1["energy"] - m0["energy"]) <= 10 * cfg.rtol
+    assert all(m1[k] <= 1.4 * m0[k] + 2 for k in ("pcg_phi", "pcg_p"))
+    assert d0 + d1 == pytest.approx([d0[0]] * 6, rel=1e-4)
+
+
+def test_a_solve_that_hits_its_cap_early_in_a_record_is_reported_after_later_solves_converge():
+    cfg = Arc(edges=TINY, em_every=2)
+    geo = setup(cfg)
+    s, _ = advance(cfg, geo, initial(geo), 60)
+    s = s._replace(phi=-300.0 * s.phi)  # a start so far off that the first potential solve is much harder than the later ones
+    free = advance(cfg, geo, s, 6)[1]
+    hard, last = int(free["pcg_phi_peak"]), int(free["pcg_phi"])
+    assert hard >= last + 8
+    cap = (hard + last) // 2
+    record = solve(replace(cfg, pcg_steps=cap), steps=6, chunk=6, state=s, log=None)[2][0]
+    print(hard, last, cap, record["pcg_phi"], record["pcg_phi_peak"])
+    assert record["pcg_phi"] < cap == record["pcg_phi_peak"] and record["solver_capped"] == 1.0

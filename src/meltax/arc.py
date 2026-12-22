@@ -151,6 +151,7 @@ class Arc:
     em_every: int = 25  # flow steps between updates of the potential and the magnetic field
     rtol: float = 1e-6  # of the pressure and potential solves
     pcg_steps: int = 2000  # iteration cap of those solves
+    single_preconditioner: bool = False  # apply their preconditioner in single precision (the iteration stays in double): for GPUs with slow double precision, at rtol near 1e-6
     radiation_scale: float = 1.0  # multiplies the net emission; other than 1 only in sensitivity studies
     electron_enthalpy: float = 1.0  # multiplies the electron enthalpy terms, in the gas and 2.5 k T / e at the anode (0: Lowke and Tanaka 2006)
     sheath: bool = False  # thermionic cathode: a near-cathode layer (meltax.sheath) carries current and heat across every tungsten face
@@ -328,10 +329,16 @@ def _elliptic(op, laplacian, coefficient, rhs, x0, cfg, volume, scaled, faces=No
     two scalings by coefficient^(-1/2) (Concus and Golub, SIAM J. Numer. Anal. 10, 1103, 1973)."""
     op, s = op.with_coefficients(conductivity=coefficient), coefficient**-0.5 if scaled else 1.0
     c = op.conductances() if faces is None else faces(op.conductances())
+    inverse = laplacian.solve
+    if cfg.single_preconditioner:
+        single = jax.tree.map(lambda a: a.astype(jnp.float32), laplacian)
+        def inverse(r):  # of r / max|r|: the right-hand side of a derivative may be outside the range of single precision
+            size = jnp.maximum(jnp.max(jnp.abs(r)), jnp.finfo(r.dtype).tiny)
+            return size * single.solve((r / size).astype(jnp.float32)).astype(r.dtype)
     def solve(matvec, b):  # wrapped below so that derivatives solve the same system instead of differentiating the iterations
         # x0 is the start of the solve itself: next to the b of a derivative, of any size, it would leave an error of eps |x0|
         start = jnp.where(jnp.sum((b - matvec(x0)) ** 2) < 1e6 * jnp.sum(b**2), x0, 0.0)
-        sol = pcg(matvec, b, x0=start, precond=lambda r: s * laplacian.solve(s * r / volume), rtol=cfg.rtol, max_steps=cfg.pcg_steps)
+        sol = pcg(matvec, b, x0=start, precond=lambda r: s * inverse(s * r / volume), rtol=cfg.rtol, max_steps=cfg.pcg_steps)
         return sol.x, sol.iterations
     x, iterations = jax.lax.custom_linear_solve(op.apply if faces is None else lambda v: op._apply(v, c), rhs, solve, symmetric=True, has_aux=True)
     return c, x, iterations
@@ -882,13 +889,14 @@ def step(cfg: Arc, geo, s: State, em):
 
 
 def advance(cfg: Arc, geo, s: State, n: int):
-    """n field updates, each followed by cfg.em_every flow steps, in one compiled loop; monitors of the last step."""
+    """n field updates, each followed by cfg.em_every flow steps, in one compiled loop; monitors of the last step, and as
+    pcg_phi_peak and pcg_p_peak the most iterations that any solve of the n updates took."""
     def block(s, _):
         em = fields(cfg, geo, s.T, s.phi)
         s, mon = jax.lax.scan(lambda s, _: step(cfg, geo, s, em), s, None, length=cfg.em_every)
-        return s, {**{k: v[-1] for k, v in mon.items()}, "time": jnp.sum(mon["dt"])}
+        return s, {**{k: v[-1] for k, v in mon.items()}, "time": jnp.sum(mon["dt"]), **{f"{k}_peak": jnp.max(mon[k]) for k in ("pcg_phi", "pcg_p")}}
     s, mon = jax.lax.scan(block, s, None, length=n)
-    return s, {**{k: v[-1] for k, v in mon.items()}, "time": jnp.sum(mon["time"])}  # time: (pseudo-)time of all n updates, s
+    return s, {**{k: jnp.max(v) if k.endswith("_peak") else v[-1] for k, v in mon.items()}, "time": jnp.sum(mon["time"])}  # time: (pseudo-)time of all n updates, s
 
 
 advance = jax.jit(advance, static_argnums=(0, 3))
@@ -1032,7 +1040,7 @@ def solve(cfg: Arc, steps=20000, chunk=50, tol=5e6, drift=20.0, min_time=5e-4, s
         s, mon = advance(cfg, geo, s, chunk)
         history.append({k: float(v) for k, v in mon.items()})
         h = history[-1]
-        h["solver_capped"] = float(max(h["pcg_phi"], h["pcg_p"]) >= cfg.pcg_steps)
+        h["solver_capped"] = float(max(h["pcg_phi_peak"], h["pcg_p_peak"]) >= cfg.pcg_steps)
         if log:
             log(f"{done:7d} " + " ".join(f"{k}={v:.4g}" for k, v in h.items()), flush=True)
             if h["solver_capped"]:
@@ -1121,8 +1129,8 @@ def summary(history, cfg, steps, chunk=50):
     last = history[max(0, len(history) - max(3, len(history) // 3)):]
     out = dict(mode="pseudo-time" if cfg.local_time else "time-accurate", converged=bool(history[-1].get("stop")), at_update_cap=len(history) * chunk >= steps and not history[-1].get("stop"),
                field_updates=len(history) * chunk, energy_residual=history[-1]["energy"], last_change_K=history[-1]["change"],
-               solver_capped_records=int(sum(h["solver_capped"] for h in history)), max_pcg_phi=max(h["pcg_phi"] for h in history),
-               max_pcg_p=max(h["pcg_p"] for h in history), max_mach=max(h["mach"] for h in history))
+               solver_capped_records=int(sum(h["solver_capped"] for h in history)), max_pcg_phi=max(h.get("pcg_phi_peak", h["pcg_phi"]) for h in history),
+               max_pcg_p=max(h.get("pcg_p_peak", h["pcg_p"]) for h in history), max_mach=max(h["mach"] for h in history))
     for k in ("volts", "t_max", "u_max", "energy"):
         d = np.diff([h[k] for h in last])
         flips = int(np.sum(np.sign(d[1:]) * np.sign(d[:-1]) < 0))
