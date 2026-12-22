@@ -99,14 +99,16 @@ record.
 the iteration, its stopping test and the fields stay in double. It is off by default. Wall time per field update on an
 NVIDIA RTX A4000, ten updates from the same state, median of five:
 
-| case | cells | double | single | potential iterations |
+| case | cells | double | single | potential iterations, last update |
 |---|---|---|---|---|
 | four arcs, 0.3 mm (`alloybot/arc_4x115.toml`) | 98 × 98 × 37 | 804 ms | 380 ms | 59 to 74 |
 | four arcs, 0.2 mm | 142 × 142 × 52 | 2957 ms | 1218 ms | 65 to 82 |
 | thermionic cathode (`thermionic_arc.toml`) | 100 × 100 × 106 | 3687 ms | 2545 ms | 288 to 732 |
 
 The voltages of the two agree to 3 × 10⁻⁷ or better. With a thermionic cathode the potential solve needs about 2.5 times the
-iterations, so check `solver_capped` there and raise `pcg_steps` if it is not zero.
+iterations, so check `solver_capped` there and raise `pcg_steps` if it is not zero: it is 1 when any solve since the
+previous record reached the cap. The flexible form of the iteration (`flexible=True` in `solvax.pcg`) was tried there
+and needs more iterations, 1052.
 
 ## Gradients
 

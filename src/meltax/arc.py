@@ -889,13 +889,14 @@ def step(cfg: Arc, geo, s: State, em):
 
 
 def advance(cfg: Arc, geo, s: State, n: int):
-    """n field updates, each followed by cfg.em_every flow steps, in one compiled loop; monitors of the last step."""
+    """n field updates, each followed by cfg.em_every flow steps, in one compiled loop; monitors of the last step, and as
+    pcg_phi_peak and pcg_p_peak the most iterations that any solve of the n updates took."""
     def block(s, _):
         em = fields(cfg, geo, s.T, s.phi)
         s, mon = jax.lax.scan(lambda s, _: step(cfg, geo, s, em), s, None, length=cfg.em_every)
-        return s, {**{k: v[-1] for k, v in mon.items()}, "time": jnp.sum(mon["dt"])}
+        return s, {**{k: v[-1] for k, v in mon.items()}, "time": jnp.sum(mon["dt"]), **{f"{k}_peak": jnp.max(mon[k]) for k in ("pcg_phi", "pcg_p")}}
     s, mon = jax.lax.scan(block, s, None, length=n)
-    return s, {**{k: v[-1] for k, v in mon.items()}, "time": jnp.sum(mon["time"])}  # time: (pseudo-)time of all n updates, s
+    return s, {**{k: jnp.max(v) if k.endswith("_peak") else v[-1] for k, v in mon.items()}, "time": jnp.sum(mon["time"])}  # time: (pseudo-)time of all n updates, s
 
 
 advance = jax.jit(advance, static_argnums=(0, 3))
@@ -1039,7 +1040,7 @@ def solve(cfg: Arc, steps=20000, chunk=50, tol=5e6, drift=20.0, min_time=5e-4, s
         s, mon = advance(cfg, geo, s, chunk)
         history.append({k: float(v) for k, v in mon.items()})
         h = history[-1]
-        h["solver_capped"] = float(max(h["pcg_phi"], h["pcg_p"]) >= cfg.pcg_steps)
+        h["solver_capped"] = float(max(h["pcg_phi_peak"], h["pcg_p_peak"]) >= cfg.pcg_steps)
         if log:
             log(f"{done:7d} " + " ".join(f"{k}={v:.4g}" for k, v in h.items()), flush=True)
             if h["solver_capped"]:
@@ -1128,8 +1129,8 @@ def summary(history, cfg, steps, chunk=50):
     last = history[max(0, len(history) - max(3, len(history) // 3)):]
     out = dict(mode="pseudo-time" if cfg.local_time else "time-accurate", converged=bool(history[-1].get("stop")), at_update_cap=len(history) * chunk >= steps and not history[-1].get("stop"),
                field_updates=len(history) * chunk, energy_residual=history[-1]["energy"], last_change_K=history[-1]["change"],
-               solver_capped_records=int(sum(h["solver_capped"] for h in history)), max_pcg_phi=max(h["pcg_phi"] for h in history),
-               max_pcg_p=max(h["pcg_p"] for h in history), max_mach=max(h["mach"] for h in history))
+               solver_capped_records=int(sum(h["solver_capped"] for h in history)), max_pcg_phi=max(h.get("pcg_phi_peak", h["pcg_phi"]) for h in history),
+               max_pcg_p=max(h.get("pcg_p_peak", h["pcg_p"]) for h in history), max_mach=max(h["mach"] for h in history))
     for k in ("volts", "t_max", "u_max", "energy"):
         d = np.diff([h[k] for h in last])
         flips = int(np.sum(np.sign(d[1:]) * np.sign(d[:-1]) < 0))

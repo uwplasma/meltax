@@ -6,7 +6,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from meltax.arc import Arc, advance, fields, initial, linearise, ring, sensitivity, setup, step, uniform, window_gradient, with_par
+from meltax.arc import Arc, advance, fields, initial, linearise, ring, sensitivity, setup, solve, step, uniform, window_gradient, with_par
 
 TINY = uniform((16, 16, 14), (0.016, 0.016, 0.014))
 
@@ -168,7 +168,7 @@ def test_window_gradient_of_a_time_accurate_two_cathode_segment_matches_finite_d
 def test_single_precision_preconditioner_changes_neither_the_arc_nor_its_derivatives(cathode):
     """Only the preconditioner is applied in single precision: the same solution within the error the solver tolerance
     leaves in either after 20 updates (up to 30 rtol against a converged run), at most 40 % more iterations, and derivatives
-    right at any scale."""
+    right for seeds of 1e-40, 1 and 1e40."""
     runs = []
     for single in (False, True):
         cfg = Arc(edges=TINY, single_preconditioner=single, **(dict(cathode=cathode, tip_radius=1e-3) if cathode == "thermionic" else {}))
@@ -187,3 +187,21 @@ def test_single_precision_preconditioner_changes_neither_the_arc_nor_its_derivat
     assert abs(m1["volts"] - m0["volts"]) <= 10 * cfg.rtol * m0["volts"] and abs(m1["energy"] - m0["energy"]) <= 10 * cfg.rtol
     assert all(m1[k] <= 1.4 * m0[k] + 2 for k in ("pcg_phi", "pcg_p"))
     assert d0 + d1 == pytest.approx([d0[0]] * 6, rel=1e-4)
+
+
+def test_a_solve_that_hits_its_cap_early_in_a_record_is_reported_after_later_solves_converge():
+    cfg = Arc(edges=uniform((16, 16, 14), (0.016, 0.016, 0.014)), cathode="thermionic", tip_radius=1e-3, single_preconditioner=True, em_every=2)
+    geo = setup(cfg)
+
+    def one_by_one(cfg, s, counts=()):
+        for _ in range(6):
+            s, mon = advance(cfg, geo, s, 1)
+            counts += (int(mon["pcg_phi"]),)
+        return counts
+    cap = max(one_by_one(cfg, initial(geo))) - 1  # one iteration short of what the hardest potential solve needs
+    cfg = replace(cfg, pcg_steps=cap)
+    counts = one_by_one(cfg, initial(geo))
+    record = solve(cfg, steps=6, chunk=6, log=None)[2][0]
+    print(cap, counts, record["pcg_phi"], record["pcg_phi_peak"])
+    assert cap in counts[:-1] and counts[-1] < cap  # an early solve hits the cap, the last one converges
+    assert (record["pcg_phi"], record["pcg_phi_peak"], record["solver_capped"]) == (counts[-1], cap, 1.0)
