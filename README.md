@@ -16,7 +16,7 @@ case file. It is meant for welding arcs, weld pools and arc-melting furnaces.
 - **Melt pool:** melting and freezing, Marangoni, Lorentz and buoyancy flow, evaporation, alloy composition
   and a deforming free surface.
 - **Coupling:** the arc heats and stirs the pool, one way or both ways.
-- **Gradients:** reverse and forward mode through the pool and the arc, for optimisation, inverse design
+- **Gradients:** reverse and forward mode through the arc, the pool and their coupling, for optimisation, inverse design
   and uncertainty quantification.
 - **Checked against published cases:** a free-burning arc, a spot weld and a melting benchmark, with the
   differences reported below.

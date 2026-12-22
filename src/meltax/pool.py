@@ -13,8 +13,8 @@ from os import PathLike
 import jax
 import jax.numpy as jnp
 from jax.lax.linalg import tridiagonal_solve
+from jax.scipy.ndimage import map_coordinates
 import numpy as np
-from scipy import ndimage
 from scipy.interpolate import RegularGridInterpolator, interp1d
 from solvax import fast_diagonal, flux_form_operator
 
@@ -216,9 +216,9 @@ def biot_savart(J, d):
     r3 = (S**2).sum(0) ** 1.5
     r3[0, 0, 0] = np.inf
     Kh = np.fft.rfftn(S / r3, axes=(1, 2, 3))
-    Jh = np.fft.rfftn(J, s=[2 * k for k in n], axes=(1, 2, 3))
-    Bh = np.stack([Jh[1] * Kh[2] - Jh[2] * Kh[1], Jh[2] * Kh[0] - Jh[0] * Kh[2], Jh[0] * Kh[1] - Jh[1] * Kh[0]])
-    return 1e-7 * np.prod(d) * np.fft.irfftn(Bh, s=[2 * k for k in n], axes=(1, 2, 3))[:, : n[0], : n[1], : n[2]]
+    Jh = jnp.fft.rfftn(J, s=[2 * k for k in n], axes=(1, 2, 3))
+    Bh = jnp.stack([Jh[1] * Kh[2] - Jh[2] * Kh[1], Jh[2] * Kh[0] - Jh[0] * Kh[2], Jh[0] * Kh[1] - Jh[1] * Kh[0]])
+    return 1e-7 * np.prod(d) * jnp.fft.irfftn(Bh, s=[2 * k for k in n], axes=(1, 2, 3))[:, : n[0], : n[1], : n[2]]
 
 
 def anode_maps(path, g, el):
@@ -249,6 +249,13 @@ def anode_maps(path, g, el):
                 current_total=float((d["anode_jz"] * dA).sum()), heat_total=float((q * dA).sum()))
 
 
+def displaced(w, by):
+    """The map w moved by ``by`` cells (two numbers), linear between cells and zero where it comes from outside the grid."""
+    at = [jnp.arange(n)[tuple(slice(None) if a == k else None for a in (0, 1))] - by[k] for k, n in enumerate(w.shape)]
+    inside = (at[0] >= 0) & (at[0] <= w.shape[0] - 1) & (at[1] >= 0) & (at[1] <= w.shape[1] - 1)
+    return jnp.where(inside, map_coordinates(w, jnp.broadcast_arrays(*at), order=1), 0.0)
+
+
 def em_basis(g, el, sigma_j, sigma_e, ret=0.1, spots=None):
     """Current density and magnetic field in the button per ampere in each electrode.
 
@@ -256,7 +263,7 @@ def em_basis(g, el, sigma_j, sigma_e, ret=0.1, spots=None):
     ``spots`` (A/m^2 on the top, one per electrode, then the fields are for those currents); the base is an equipotential
     (copper is 100 times more conducting). The circuit is closed without sources: above the surface the
     spot continues as a column along the rod axis up to the tip and then as the rod; below the base
-    the current continues straight down through 2R of copper and then as a line on the axis.
+    the current continues straight down through 2R of copper and then as a line on the axis. Differentiable in ``spots``.
     """
     (nx, ny, nz), d, metal = g["n"], (g["d"][0], g["d"][1], float(g["d"][2][0])), g["metal"]
     dx, dy, dz = d
@@ -270,25 +277,27 @@ def em_basis(g, el, sigma_j, sigma_e, ret=0.1, spots=None):
     for k, (tip, foot, top) in enumerate(zip(el["tip"], el["foot"], el["top"])):
         w = np.exp(-((g["X"][..., 0] - foot[0]) ** 2 + (g["Y"][..., 0] - foot[1]) ** 2) / (2 * sigma_j**2)) * metal[..., 0]
         w = w / (max(w.sum(), 1e-300) * dx * dy) if spots is None else spots[k]
-        rhs = np.zeros(g["n"])
-        rhs[..., -1] = w * dx * dy
-        phi = np.asarray(op.solve(jnp.asarray(rhs), rtol=1e-11, max_steps=5000)[0])
-        fx = np.zeros((nx + 1, ny, nz)); fy = np.zeros((nx, ny + 1, nz)); fz = np.zeros((nx, ny, nz + 1))
-        fx[1:-1] = -hm(cond[1:], cond[:-1]) * (phi[1:] - phi[:-1]) / dx
-        fy[:, 1:-1] = -hm(cond[:, 1:], cond[:, :-1]) * (phi[:, 1:] - phi[:, :-1]) / dy
-        fz[..., 1:-1] = -hm(cond[..., 1:], cond[..., :-1]) * (phi[..., 1:] - phi[..., :-1]) / dz
-        fz[..., 0], fz[..., -1] = -cond[..., 0] * phi[..., 0] / (0.5 * dz), -w
-        J = np.stack([0.5 * (fx[1:] + fx[:-1]), 0.5 * (fy[:, 1:] + fy[:, :-1]), 0.5 * (fz[..., 1:] + fz[..., :-1])])
+        phi = op.solve(jnp.zeros(g["n"]).at[..., -1].set(w * dx * dy), rtol=1e-11, max_steps=5000)[0]
+        fx = jnp.pad(-hm(cond[1:], cond[:-1]) * (phi[1:] - phi[:-1]) / dx, ((1, 1), (0, 0), (0, 0)))
+        fy = jnp.pad(-hm(cond[:, 1:], cond[:, :-1]) * (phi[:, 1:] - phi[:, :-1]) / dy, ((0, 0), (1, 1), (0, 0)))
+        fz = -hm(cond[..., 1:], cond[..., :-1]) * (phi[..., 1:] - phi[..., :-1]) / dz
+        fz = jnp.concatenate([(-cond[..., 0] * phi[..., 0] / (0.5 * dz))[..., None], fz, -w[..., None]], -1)
+        J = jnp.stack([0.5 * (fx[1:] + fx[:-1]), 0.5 * (fy[:, 1:] + fy[:, :-1]), 0.5 * (fz[..., 1:] + fz[..., :-1])])
         nt, slope = round((tip[2] - g["H"]) / dz), (tip - foot) / (tip[2] - foot[2])
-        Je = np.zeros((3, nx, ny, nb + nz + nt))
-        Je[:, ..., nb : nb + nz], Je[2, ..., :nb] = J, fz[..., :1]
-        for m in range(nt):  # the column: the surface spot displaced along the rod axis
-            col = -ndimage.shift(w, slope[:2] * (m + 0.5) * dz / dx, order=1)
-            Je[:, ..., nb + nz + m] = slope[:, None, None] * col
+        shift = jnp.asarray(slope[:2] * (np.arange(nt)[:, None] + 0.5) * dz / dx)  # the column: the surface spot displaced along the rod axis
+        column = jax.vmap(partial(displaced, jnp.asarray(w)))(shift)
+        below = jnp.zeros((3, nx, ny, nb)).at[2].set(fz[..., :1])
+        Je = jnp.concatenate([below, J, -slope[:, None, None, None] * jnp.moveaxis(column, 0, -1)], -1)
         end = foot + slope * nt * dz
         B = segment_B(P, top, end) + segment_B(P, np.array([0, 0, -nb * dz]), np.array([0, 0, -nb * dz - ret]))
-        Js.append(J); Bs.append(np.moveaxis(B, -1, 0) + biot_savart(Je, d)[..., nb : nb + nz])
-    return np.stack(Js), np.stack(Bs)
+        Js.append(J), Bs.append(jnp.moveaxis(B, -1, 0) + biot_savart(Je, d)[..., nb : nb + nz])
+    return jnp.stack(Js), jnp.stack(Bs)
+
+
+def em_on(g, gu, *args, **kw):
+    """``em_basis`` on the uniform grid gu, carried linearly in z to the cells of g."""
+    W = interp1d(gu["z"], np.eye(len(gu["z"])), axis=0, fill_value="extrapolate")(g["z"])
+    return [a @ W.T for a in em_basis(gu, *args, **kw)]
 
 
 # ---------------------------------------------------------------- finite-volume kernels
@@ -483,8 +492,7 @@ class Pool:
         Jb, Bb = [], []
         for m in phases:
             if "lorentz" in forces or maps:
-                J, B = (interp1d(gu["z"], a, axis=-1, fill_value="extrapolate")(g["z"])
-                        for a in em_basis(gu, el, v["sigma_j"], v["sigma_e"], spots=m and m["spots"]))
+                J, B = em_on(g, gu, el, v["sigma_j"], v["sigma_e"], spots=m and m["spots"])
             else:  # no Lorentz force: skip the field solve
                 J = B = np.zeros((len(el["foot"]), 3, *g["n"]))
             Jb.append(J), Bb.append(B)
@@ -864,8 +872,8 @@ class Pool:
         speed = _root((s["U"] ** 2).sum(0))
         cm = jnp.sum(s["c"] * liq) / jnp.maximum(jnp.sum(liq), 1)
         leak = jnp.max(jnp.stack([jnp.max(jnp.abs(s["uf"][i]) * (_fmin(f, i) < 1e-6)) for i in range(3)]))
-        P = [x.sum() * self.d[0] * self.d[1] for x in self.fluxes(T, self.conductivity(T, f, s["U"]), s["t"], c=s["c"])]
-        Ts, J = self.evaporated(T, self.conductivity(T, f, s["U"]), s["t"], c=s["c"])
+        P = [x.sum() * self.d[0] * self.d[1] for x in self.fluxes(T, self.conductivity(T, f, s["U"]), s["t"], par=s.get("par"), c=s["c"])]
+        Ts, J = self.evaporated(T, self.conductivity(T, f, s["U"]), s["t"], par=s.get("par"), c=s["c"])
         newton_residual = self._newton_residual  # relative residual of the face balance before the last Newton step
         dV = self.d[0] * self.d[1] * self.d[2]
         P_side = ((self.side * M.radiation(T, self.v) * dV).sum())

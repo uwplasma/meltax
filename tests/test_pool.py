@@ -21,7 +21,7 @@ def test_segment_is_an_infinite_wire_in_the_limit():
 def ampere_error(n, radii=(2e-3, 4e-3, 6e-3)):
     """Largest relative difference between B_theta at mid-height and mu0 I_enclosed/(2 pi r), single axial arc."""
     g = P.grid(8e-3, 8e-3, n)
-    J, B = P.em_basis(g, P.electrodes(8e-3, n=1), 2e-3, 6e5)
+    J, B = map(np.asarray, P.em_basis(g, P.electrodes(8e-3, n=1), 2e-3, 6e5))  # older SciPy interpolates NumPy arrays only
     k, x = g["n"][2] // 2, g["x"]
     jz = RegularGridInterpolator((x, x), J[0, 2, ..., k], bounds_error=False, fill_value=None)
     bx, by = (RegularGridInterpolator((x, x), B[0, i, ..., k]) for i in (0, 1))

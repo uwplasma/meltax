@@ -21,6 +21,19 @@ the column), the gas shear and the pressure (which loads a free surface if the p
 through a conservative remap built from the overlap areas of the two grids' cells, so the integrals of current,
 heat and force, and the area mean of the temperature, are carried exactly where the grids overlap.
 
+## Gradients
+
+`run` is a loop for simulations. `exchange` is one pass of it as a pure function, so that `jax.grad` and `jax.jvp` go
+through the arc, the anode maps, the current and field in the metal, the pool, and the anode temperature that the next
+exchange starts from. Arc inputs enter through `arc.with_par` (see the [arc model](arc.md)), pool inputs through the
+dictionary `par` of its state. The number of pool time steps is fixed beforehand (`steps`), and reverse mode stores
+each of them, so it suits a few exchanges. If they do not reach the end of the exchange, the pool state is NaN.
+
+The derivative is that of the march as it is run: `arc_updates` field updates from the given arc state. It approaches
+that of an arc in equilibrium with the anode only as the updates let the arc settle, so check that it no longer changes
+with `arc_updates`: in the test case the derivative of the melt's heat with respect to the current is 16 % low after 2
+updates and within 0.1 % from 160 on.
+
 ## Limits
 
 - Time-scale separation is assumed: the arc is in equilibrium with the anode at every exchange.
@@ -31,10 +44,13 @@ heat and force, and the area mean of the temperature, are carried exactly where 
 
 `tests/test_coupled.py` checks that the remap carries current, heat, force and mean temperature exactly, that maps
 passed in memory equal those read from a file, that a centred arc gives an axisymmetric load, that the energy of an
-exchange closes in the pool's own balance, and that the anode temperature and voltage settle under fixed conditions.
+exchange closes in the pool's own balance, that the anode temperature and voltage settle under fixed
+conditions, and that the derivatives of the melt and the arc with respect to the arc current and the arc
+efficiency, through two exchanges, agree with finite differences.
 
 ## API
 
 ```{eval-rst}
 .. autofunction:: meltax.coupled.run
+.. autofunction:: meltax.coupled.exchange
 ```

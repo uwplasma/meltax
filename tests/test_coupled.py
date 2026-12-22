@@ -1,9 +1,13 @@
 """Arc and pool coupling: exact conservation across the remap, energy closure, fixed point, symmetry, and the file path."""
+from dataclasses import replace
+
 import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
+from scipy import ndimage
 
+from meltax import arc as A
 from meltax import coupled as C
 from meltax import pool as P
 from meltax.arc import Arc, graded
@@ -83,7 +87,6 @@ def test_energy_of_an_exchange_closes_in_the_pools_own_balance():
     pool = plate(n=12)
     ex = C.Exchange(ARC, pool)
     ld = C.loads(pool, ex.to_pool(gaussian_maps()))
-    ld["Jb"], ld["Bb"] = C.em_fields(pool, ld["spots"])
     s, log = pool.init(), []
     log.append(C._diagnose(pool, s, ld))
     for k in range(1, 51):
@@ -100,3 +103,68 @@ def test_anode_temperature_and_voltage_settle_at_steady_conditions():
     a, geo, s, hist = C.run(ARC, pool, t_end=0.5, exchange_every=0.1, arc_updates=200, samples=2, T0=1200.0, log=None)
     v = [r["volts"] for r in hist]
     assert abs(v[-1] - v[-2]) < 0.01 * abs(v[-2]) and abs(hist[-1]["anode_T_max"] - hist[-2]["anode_T_max"]) < 1.0
+
+
+def test_displaced_map_is_the_scipy_shift():
+    w = np.random.default_rng(1).uniform(size=(7, 9))  # not small at the border
+    for by in ((0.0, 0.0), (0.25, -1.5), (-2.75, 3.0), (6.5, 0.1), (9.0, 0.0)):
+        assert np.allclose(P.displaced(jnp.asarray(w), jnp.asarray(by)), ndimage.shift(w, by, order=1), rtol=0, atol=1e-14)
+
+
+def tilted(n=8):  # the pool's rod leans over, so that the column above the metal moves the spot
+    el = P.electrodes(H, n=1, gap=5e-3)
+    el = dict(el, top=el["tip"] + 0.05 * np.array([[np.sin(0.6), 0.0, np.cos(0.6)]]), tip=el["foot"] + 5e-3 * np.array([[np.tan(0.6), 0.0, 1.0]]))
+    return P.Pool(5e-3, H, el, lambda t: jnp.ones(1), n=n, film=None)  # narrower than the arc's anode: part of it is outside
+
+
+def test_two_exchanges_equal_those_of_run():
+    cfg, pool = replace(ARC, t_anode=700.0, rtol=1e-10), tilted()  # the two agree to the tolerance of the solves
+    par = {"current": 1.0, "arc_efficiency": 0.6, "h_contact": 1.0, "dgamma_dT": 1.0}  # must reach the anode temperature too
+    s0 = dict(pool.init(1500.0), par={k: jnp.asarray(v) for k, v in par.items()})
+    a, geo, s, _ = C.run(cfg, pool, t_end=0.02, exchange_every=0.01, arc_updates=4, samples=2, pool_state=s0, log=None)
+    zero, ex, g = jnp.zeros(pool.metal.shape[:2]), C.Exchange(cfg, pool), A.setup(cfg)
+    none = C.loads(pool, dict(anode_q_arc=zero, anode_jz=zero, anode_shear=jnp.stack([zero, zero]), anode_pressure=zero))
+    b, r = A.initial(g), s0
+    g["anode_T"] = ex.to_arc(C._diagnose(pool, r, none)["Ts"], 700.0)
+    for end in (0.01, 0.02):
+        b, r, anode_T = C.exchange(cfg, g, ex, pool, b, r, end, 100, arc_updates=4, samples=2)
+        g = dict(g, anode_T=anode_T)
+    for x, y in ((a.T, b.T), (s["h"], r["h"]), (s["U"], r["U"]), (geo["anode_T"], anode_T)):
+        assert np.allclose(x, y, rtol=1e-9, atol=1e-12)
+    ld = C.loads(pool, ex.to_pool(gaussian_maps()))  # the face under 0.6 of the heat, by the pool's own balance
+    T, f = pool.thermo(r["h"], r["c"])
+    weak = dict(ld, qb=0.6 * ld["qb"])
+    assert np.allclose(C._diagnose(pool, r, ld)["Ts"], C._diagnose(pool, {k: v for k, v in r.items() if k != "par"}, weak)["Ts"], rtol=1e-10)
+    late = C.exchange(cfg, g, ex, pool, b, r, 1.0, 2, arc_updates=1, samples=1)
+    assert np.isnan(np.asarray(late[1]["h"])).all() and np.isnan(np.asarray(late[2])).any()  # two steps do not reach 1 s
+
+
+@pytest.mark.parametrize("mode", ["forward", pytest.param("reverse", marks=pytest.mark.slow)])
+def test_derivative_through_two_exchanges(mode):
+    """The arc current changes the arc, the anode maps, the current and field in the metal, and the melt; the pool's surface
+    temperature then changes the arc of the second exchange. The pool's arc efficiency reaches the arc only that way.
+    Forward mode against finite differences, and reverse against forward for each result on its own."""
+    cfg, pool = replace(ARC, rtol=1e-9), tilted()  # at rtol 1e-6 the finite differences carry the tolerance of the solves
+    ex = C.Exchange(cfg, pool)
+    geo, lin = A.linearise(cfg, dict(currents=jnp.asarray([150.0])))
+    a0, s0 = A.advance(cfg, geo, A.initial(geo), 40)[0], pool.init(2300.0)
+
+    def results(x):  # relative changes of the current and of the efficiency
+        a, (c, g) = a0, A.with_par(cfg, geo, lin, dict(currents=150.0 * x[:1]))
+        s = dict(s0, par=dict(current=1.0, arc_efficiency=x[1], h_contact=1.0, dgamma_dT=1.0))
+        for k in (1, 2):
+            a, s, anode_T = C.exchange(c, g, ex, pool, a, s, 0.002 * k, 12, arc_updates=2, samples=2)
+            g = dict(g, anode_T=anode_T)
+        return jnp.stack([jnp.sum(s["h"]), jnp.sqrt(jnp.sum(s["U"] ** 2)), jnp.mean(anode_T), jnp.sum(a.T[:, :, 0])])
+    one = jnp.ones(2)
+    tangent = jax.jit(lambda e: jax.jvp(results, (one,), (e,))[1])
+    forward = np.stack([np.asarray(tangent(e)) for e in jnp.eye(2)], -1)
+    assert np.isfinite(forward).all() and np.all(forward != 0)
+    if mode == "forward":
+        f = jax.jit(results)
+        for h in (1e-3, 1e-4):
+            fd = np.stack([np.asarray(f(one + h * e) - f(one - h * e)) / (2 * h) for e in jnp.eye(2)], -1)
+            assert np.allclose(forward / fd, 1.0, atol=2e-4), (h, forward / fd - 1)
+    else:
+        cotangent = jax.jit(lambda e: jax.vjp(results, one)[1](e)[0])
+        assert np.allclose(np.stack([np.asarray(cotangent(e)) for e in jnp.eye(4)]) / forward, 1.0, rtol=0, atol=1e-7)

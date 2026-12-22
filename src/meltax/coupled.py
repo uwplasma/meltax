@@ -89,24 +89,17 @@ def arc_maps(cfg, geo, s):
 _arc_maps = jax.jit(arc_maps, static_argnums=0)
 
 
-def em_fields(pool, spots):
-    """J and B per electrode on the pool grid for the given top current densities (A/m^2), as ``Pool`` builds them."""
-    from scipy.interpolate import interp1d
-    J, B = (interp1d(pool.gu["z"], a, axis=-1, fill_value="extrapolate")(pool.g["z"])
-            for a in P.em_basis(pool.gu, pool.el, pool.v["sigma_j"], pool.v["sigma_e"], spots=[np.asarray(s) for s in spots]))
-    return jnp.asarray(J)[None], jnp.asarray(B)[None]
-
-
 def loads(pool, maps):
     """Pool surface loads from maps on its top cells (the dict of ``Exchange.to_pool``): the arrays ``Pool`` takes from an
-    arc maps file, without the interpolation (same values on the same cells)."""
+    arc maps file, without the interpolation (same values on the same cells), with J and B per electrode."""
     m, el = pool.metal[..., -1], pool.el
     xy = np.stack([pool.g["X"][..., 0], pool.g["Y"][..., 0]], -1)
     near = np.argmax(xy @ el["foot"][:, :2].T, -1) if len(el["foot"]) > 1 else np.zeros(xy.shape[:2], int)
     q = maps["anode_q_arc"] * m
     spots = [maps["anode_jz"] * m * (near == k) for k in range(len(el["foot"]))]
     qb = jnp.stack([q] + [0 * q] * (len(spots) - 1))[None]
-    return dict(qb=qb, spots=spots, tau=maps["anode_shear"] * m, pressure=maps["anode_pressure"] * m)
+    Jb, Bb = (a[None] for a in P.em_on(pool.g, pool.gu, el, pool.v["sigma_j"], pool.v["sigma_e"], spots=spots))
+    return dict(qb=qb, spots=spots, Jb=Jb, Bb=Bb, tau=maps["anode_shear"] * m, pressure=maps["anode_pressure"] * m)
 
 
 @contextmanager
@@ -136,16 +129,37 @@ def _march(pool, s, ld, steps, end):
 def _diagnose(pool, s, ld):
     with _loaded(pool, ld):
         T, f = pool.thermo(s["h"], s["c"])
-        return dict(P.Pool._diagnose.__wrapped__(pool, s), Ts=pool.surface(T, pool.conductivity(T, f, s["U"]), s["t"])[0])
+        return dict(P.Pool._diagnose.__wrapped__(pool, s), Ts=pool.surface(T, pool.conductivity(T, f, s["U"]), s["t"], par=s.get("par"), c=s["c"])[0])
 
 
 def advance_pool(pool, s, ld, end, chunk=200):
-    """March the pool to time ``end`` under the loads ``ld`` (from ``loads`` plus Jb, Bb)."""
+    """March the pool to time ``end`` under the loads ``ld``."""
     while float(s["t"]) < end - 1e-9:
         s = _march(pool, s, ld, chunk, jnp.asarray(end, float))
         if not np.isfinite(float(jnp.sum(s["h"]))):
             raise FloatingPointError(f"pool state non-finite before t = {end} s")
     return s
+
+
+def exchange(cfg, geo, ex, pool, a, s, end, steps, arc_updates=100, samples=4, t_outside=None):
+    """One exchange of ``run`` (with ``relax=1``) as a pure function, for derivatives through the arc, the anode maps, the
+    current and the field in the metal, and the pool: the arc under ``geo["anode_T"]``, then the pool to time ``end`` in at
+    most ``steps`` time steps; if they do not reach ``end``, the pool state is NaN. ``cfg`` and ``geo`` may come from
+    ``arc.with_par``, and ``s`` may carry the pool's ``par``. Returns the arc state, the pool state and the next anode
+    temperature of the arc, for ``dict(geo, anode_T=...)``, with ``t_outside`` (default ``cfg.t_anode``) outside the metal.
+
+    The derivative is that of this many arc updates from this arc state, not of an arc settled under the anode."""
+    t_outside = cfg.t_anode if t_outside is None else t_outside
+    blocks = lambda a, n: jax.lax.scan(lambda a, _: (jax.checkpoint(lambda a: A.block(cfg, geo, a))(a), None), a, None, length=n)[0]
+
+    def sample(a, _):
+        a = blocks(a, max(1, arc_updates // samples))
+        return a, arc_maps(cfg, geo, a)
+    a, m = jax.lax.scan(sample, blocks(a, arc_updates), None, length=samples)
+    ld = loads(pool, ex.to_pool(jax.tree.map(lambda x: jnp.mean(x, 0), m)))
+    s = _march.__wrapped__(pool, s, ld, steps, end)
+    s = jax.tree.map(lambda x: jnp.where(s["t"] >= end - 1e-9, x, jnp.nan), s)
+    return a, s, ex.to_arc(_diagnose.__wrapped__(pool, s, ld)["Ts"], t_outside)
 
 
 def run(arc_cfg, pool, t_end, exchange_every, arc_updates=100, samples=4, relax=1.0, T0=300.0, t_outside=None,
@@ -162,7 +176,6 @@ def run(arc_cfg, pool, t_end, exchange_every, arc_updates=100, samples=4, relax=
     s = pool.init(T0) if pool_state is None else pool_state
     zero = jnp.zeros(ex.metal.shape)
     ld = loads(pool, dict(anode_q_arc=zero, anode_jz=zero, anode_shear=jnp.stack([zero, zero]), anode_pressure=zero))
-    ld["Jb"], ld["Bb"] = em_fields(pool, ld["spots"])
     history, first = [], True
     while True:
         d = _diagnose(pool, s, ld)
@@ -176,9 +189,7 @@ def run(arc_cfg, pool, t_end, exchange_every, arc_updates=100, samples=4, relax=
             a, mon = A.advance(arc_cfg, geo, a, max(1, arc_updates // samples))
             acc.append(_arc_maps(arc_cfg, geo, a))
         m = {k: sum(x[k] for x in acc) / len(acc) for k in acc[0]}
-        on_pool = ex.to_pool(m)
-        ld = loads(pool, on_pool)
-        ld["Jb"], ld["Bb"] = em_fields(pool, ld["spots"])
+        ld = loads(pool, ex.to_pool(m))
         s = advance_pool(pool, s, ld, float(s["t"]) + exchange_every)
         row = dict(t=float(s["t"]), volts=float(m["volts"]), current_arc=float(jnp.sum(m["jz"] * ex.arc_area)),
                    heat_arc=float(jnp.sum(m["q"] * ex.arc_area)), heat_metal=float(jnp.sum(ld["qb"]) * ex.pool_area),
