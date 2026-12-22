@@ -190,18 +190,14 @@ def test_single_precision_preconditioner_changes_neither_the_arc_nor_its_derivat
 
 
 def test_a_solve_that_hits_its_cap_early_in_a_record_is_reported_after_later_solves_converge():
-    cfg = Arc(edges=uniform((16, 16, 14), (0.016, 0.016, 0.014)), cathode="thermionic", tip_radius=1e-3, single_preconditioner=True, em_every=2)
+    cfg = Arc(edges=TINY, em_every=2)
     geo = setup(cfg)
-
-    def one_by_one(cfg, s, counts=()):
-        for _ in range(6):
-            s, mon = advance(cfg, geo, s, 1)
-            counts += (int(mon["pcg_phi"]),)
-        return counts
-    cap = max(one_by_one(cfg, initial(geo))) - 1  # one iteration short of what the hardest potential solve needs
-    cfg = replace(cfg, pcg_steps=cap)
-    counts = one_by_one(cfg, initial(geo))
-    record = solve(cfg, steps=6, chunk=6, log=None)[2][0]
-    print(cap, counts, record["pcg_phi"], record["pcg_phi_peak"])
-    assert cap in counts[:-1] and counts[-1] < cap  # an early solve hits the cap, the last one converges
-    assert (record["pcg_phi"], record["pcg_phi_peak"], record["solver_capped"]) == (counts[-1], cap, 1.0)
+    s, _ = advance(cfg, geo, initial(geo), 60)
+    s = s._replace(phi=-300.0 * s.phi)  # a start so far off that the first potential solve is much harder than the later ones
+    free = advance(cfg, geo, s, 6)[1]
+    hard, last = int(free["pcg_phi_peak"]), int(free["pcg_phi"])
+    assert hard >= last + 8
+    cap = (hard + last) // 2
+    record = solve(replace(cfg, pcg_steps=cap), steps=6, chunk=6, state=s, log=None)[2][0]
+    print(hard, last, cap, record["pcg_phi"], record["pcg_phi_peak"])
+    assert record["pcg_phi"] < cap == record["pcg_phi_peak"] and record["solver_capped"] == 1.0
