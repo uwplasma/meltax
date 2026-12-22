@@ -49,7 +49,8 @@ same arc here, with a 3.2 mm rod, a 60° cone and the thermionic cathode model, 
 | 400 µm | 10.6 V | 10.5 to 10.6 V (425 µm) | 10.2 V |
 
 - **A**: radiation of Menart and Malik, anode at 600 K, 200 µm cells at the cathode tip and across the column.
-- **B**: radiation of Evans and Tankin, anode at 300 K, 100 µm cells at the tip and 300 µm across the column.
+- **B**: radiation of Evans and Tankin, anode at 300 K, 100 µm cells at the tip and 300 µm across the column, up to 500 µm
+  outside, top 10 mm above the tip.
 
 The rise from 400 to 100 µm is 0.8 V in the reference, 0.8 to 0.9 V in A and 0.6 V in B. The voltage itself is uncertain by
 about 1 V: with the 200 µm anode cell it lies between 10.1 and 11.1 V depending on these choices, so the 10.9 V of setup A
@@ -58,7 +59,7 @@ is not evidence for the model. Changes from setup B at that cell (10.4 V):
 | change | voltage |
 |---|---|
 | radiation of Menart and Malik, and anode at 600 K | 11.1 V |
-| 200 µm cells at the tip, and across the column | 10.3 V |
+| 200 µm cells at the tip and across the column, up to 400 µm outside, top 9 mm above the tip | 10.3 V |
 | 300 µm cell at the tip | 10.1 to 10.8 V, not steady |
 | 50 µm cell at the tip | 10.1 V |
 | other heights of the cells along the arc, with the same first cells | 10.1 V |
