@@ -31,8 +31,8 @@ each of them, so it suits a few exchanges. If they do not reach the end of the e
 
 The derivative is that of the march as it is run: `arc_updates` field updates from the given arc state. It approaches
 that of an arc in equilibrium with the anode only as the updates let the arc settle, so check that it no longer changes
-with `arc_updates`. For the tilted arc of the tests and two exchanges of 2 ms, compared with 400 updates, the
-derivatives with respect to the current are low by:
+with `arc_updates`. For the tilted arc of the tests and two exchanges of 2 ms, the derivatives with respect to
+the current have these absolute relative errors, compared with 400 updates:
 
 | arc updates | melt's heat | peak arc temperature |
 |---|---|---|
