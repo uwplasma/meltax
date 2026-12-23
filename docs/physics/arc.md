@@ -129,6 +129,10 @@ Limiters, clips and table ends give subgradients; integer settings and `cathode`
 do not move with the tips, so a tip derivative holds the masks fixed. `tests/test_arc_gradients.py` checks tangents of
 one step, the steady adjoint and the window gradient against finite differences of the solver on coarse grids.
 
+In a time-accurate run one cell sets the common time step. With equal electrodes mirror cells tie, the derivative with
+respect to a single current is not defined, and which electrode receives the time step's part depends on round-off. The
+derivative for all currents moved together is defined.
+
 ## API
 
 ```{eval-rst}
