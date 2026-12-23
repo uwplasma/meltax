@@ -27,14 +27,18 @@ which for one axisymmetric arc gives the exact field above the anode); the rods 
 explicit second-order upwind fluxes, a pressure projection of the face mass fluxes, and a local time step for the
 temperature; a run stops when the monitors are steady and the energy balance closes.
 """
+import inspect
 import json
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from functools import lru_cache, partial
+from queue import SimpleQueue
 from typing import NamedTuple
 
 import jax
 import jax.numpy as jnp
 import numpy as np
+from jax.sharding import Mesh, NamedSharding, PartitionSpec
 from scipy.interpolate import RegularGridInterpolator
 from scipy.optimize import brentq
 from scipy.special import gammainc
@@ -47,6 +51,8 @@ jax.config.update("jax_enable_x64", True)
 
 MU0, KB, QE, STEFAN = 4e-7 * np.pi, 1.380649e-23, 1.602176634e-19, 5.670374419e-8
 BIG = 1e12  # stands for the conductivity or viscosity of a wall
+# for split solves: the default inner product of pcg ravels its vectors, which gathers an uneven split (SOLVAX >= 0.40)
+SPLIT_DOT = {"inner_product": lambda u, v: jnp.sum(u * v)} if "inner_product" in inspect.signature(pcg).parameters else {}
 FACES = ((0, 0), (0, -1), (1, 0), (1, -1), (2, -1))  # outer faces where A takes Biot-Savart values (the anode is z = 0)
 PHI_ENDS = (("neumann", "neumann"), ("neumann", "neumann"), ("dirichlet", "neumann"))  # potential: grounded anode
 P_ENDS = (("dirichlet", "dirichlet"), ("dirichlet", "dirichlet"), ("neumann", "dirichlet"))  # pressure: open faces
@@ -152,6 +158,7 @@ class Arc:
     rtol: float = 1e-6  # of the pressure solve; the potential solve, scaled by its coefficient, stops at a third of it
     pcg_steps: int = 2000  # iteration cap of those solves
     single_preconditioner: bool = False  # apply their preconditioner in single precision (the iteration and all derivatives stay in double): for GPUs with slow double precision, at rtol near 1e-6
+    devices: int = 1  # > 1: the updates of this one case run on that many of jax.devices(), in slabs along x (see sweep for one case per device)
     radiation_scale: float = 1.0  # multiplies the net emission; other than 1 only in sensitivity studies
     electron_enthalpy: float = 1.0  # multiplies the electron enthalpy terms, in the gas and 2.5 k T / e at the anode (0: Lowke and Tanaka 2006)
     sheath: bool = False  # thermionic cathode: a near-cathode layer (meltax.sheath) carries current and heat across every tungsten face
@@ -206,6 +213,57 @@ def _pad(q, ax, lo=None, hi=None, n=1):
 
 def _cut(q, ax, a, b):
     return jax.lax.slice_in_dim(jnp.asarray(q), a, q.shape[ax] + b if b <= 0 else b, axis=ax)
+
+
+def _hold(cfg, a, *axes):
+    """Ask the compiler to keep `a` in slabs over cfg.devices, "x" in `axes` naming the split axis. Only a layout: no
+    value changes, and outside a jitted function (or with one device) `a` is returned as it is."""
+    if cfg.devices == 1 or not isinstance(a, jax.core.Tracer):
+        return a
+    return jax.lax.with_sharding_constraint(a, NamedSharding(Mesh(np.array(jax.devices()[: cfg.devices]), ("x",)), PartitionSpec(*axes)))
+
+
+def _split(cfg, tree):
+    """Every cell and face array of `tree` in slabs along x."""
+    def hold(a):
+        if getattr(a, "ndim", 0) < 3 or any(a.shape[i - 3] - n not in (0, 1) for i, n in enumerate(cfg.shape)):
+            return a
+        return _hold(cfg, a, *(None,) * (a.ndim - 3), "x", None, None)
+    return tree if cfg.devices == 1 else jax.tree.map(hold, tree)
+
+
+@partial(jax.jit, static_argnums=0)  # jitted so that the slabs stay a layout when a caller runs outside jit
+def _split_inverse(cfg, fd, r):
+    """fd.solve(r) for r in x slabs: transforms along y and z on the slabs, an exchange to y slabs (all-to-all), the
+    transforms along x, and back. fd.solve would sum partial transforms of the whole array over the devices instead."""
+    def along(m, q, ax, constant=False):  # the matrix m applied along axis ax
+        q = jnp.moveaxis(q, ax, 0)
+        if constant:  # as solvax: on differences from the first slice, so that a uniform field stays exact
+            q = jnp.concatenate([jnp.tensordot(m[:1], q, 1), jnp.tensordot(2 * m[1:, 1:], 0.5 * q[1:] - 0.5 * q[:1], 1)])
+        else:
+            q = jnp.tensordot(m, q, 1)
+        return jnp.moveaxis(q, 0, ax)
+    flat = getattr(fd, "constant_axes", ())
+    modes = along(fd.inverse[2], along(fd.inverse[1], r, 1, 1 in flat), 2, 2 in flat)
+    modes = along(fd.inverse[0], _hold(cfg, modes, None, "x", None), 0, 0 in flat) / _hold(cfg, fd.symbol(), None, "x", None)
+    q = _hold(cfg, _hold(cfg, along(fd.basis[0], modes, 0), None, "x", None), "x", None, None)  # y slabs, then x: a second all-to-all
+    return along(fd.basis[2], along(fd.basis[1], q, 1), 2)
+
+
+def _inverse(cfg, fd):
+    return fd.solve if cfg.devices == 1 else partial(_split_inverse, cfg, fd)
+
+
+def _pick(q, flat):
+    """q.ravel()[flat] without forming q.ravel(), which would gather a split array on every device."""
+    return q[jnp.unravel_index(flat, q.shape)]
+
+
+def _argmax(q):
+    """jnp.argmax(q) of a cell array, again without flattening all of it."""
+    rows = q.reshape(q.shape[0], -1)
+    i = jnp.argmax(rows.max(1))
+    return i * rows.shape[1] + jnp.argmax(rows, 1)[i]
 
 
 def _diffusion(q, k, w, z_wall, gas=None, potential=None, insulated=False, wall=None):
@@ -330,17 +388,17 @@ def _elliptic(op, laplacian, coefficient, rhs, x0, cfg, volume, scaled, faces=No
     coefficient; across the steep edge of an arc and at tungsten, -0.45 needs fewer iterations (empirical)."""
     op, s = op.with_coefficients(conductivity=coefficient), coefficient**-0.45 if scaled else 1.0
     c = op.conductances() if faces is None else faces(op.conductances())
-    inverse = laplacian.solve
+    inverse = _inverse(cfg, laplacian)
     if cfg.single_preconditioner:
         single = jax.tree.map(lambda a: a.astype(jnp.float32), laplacian)
         def inverse(r):  # of r / max|r|: the right-hand side of a derivative may be outside the range of single precision
             size = jnp.maximum(jnp.max(jnp.abs(r)), jnp.finfo(r.dtype).tiny)
-            return size * single.solve((r / size).astype(jnp.float32)).astype(r.dtype)
+            return size * _inverse(cfg, single)((r / size).astype(jnp.float32)).astype(r.dtype)
     def solve(matvec, b, inverse=inverse):  # wrapped below so that derivatives solve the same system instead of differentiating the iterations
         # x0 is the start of the solve itself: next to the b of a derivative, of any size, it would leave an error of eps |x0|
         start = jnp.where(jnp.sum((b - matvec(x0)) ** 2) < 1e6 * jnp.sum(b**2), x0, 0.0)
         rtol = cfg.rtol / 3 if scaled else cfg.rtol  # the exponent -0.45 leaves a larger error than -1/2 at the same residual
-        sol = pcg(matvec, b, x0=start, precond=lambda r: s * inverse(s * r / volume), rtol=rtol, max_steps=cfg.pcg_steps)
+        sol = pcg(matvec, b, x0=start, precond=lambda r: s * inverse(s * r / volume), rtol=rtol, max_steps=cfg.pcg_steps, **(SPLIT_DOT if cfg.devices > 1 else {}))
         return sol.x, sol.iterations
     matvec = op.apply if faces is None else lambda v: op._apply(v, c)
     linear = partial(jax.lax.custom_linear_solve, symmetric=True, has_aux=True)
@@ -353,7 +411,7 @@ def _elliptic(op, laplacian, coefficient, rhs, x0, cfg, volume, scaled, faces=No
     s, x0 = held((s, x0))
     y, iterations = linear(lambda v: op._apply(v, held(c)), held(rhs), solve)
     def correction(matvec, b):
-        return jax.lax.while_loop(lambda q: q[1], lambda q: (solve(matvec, b, laplacian.solve)[0], False), (jnp.zeros_like(b), jnp.any(b != 0)))[0]
+        return jax.lax.while_loop(lambda q: q[1], lambda q: (solve(matvec, b, _inverse(cfg, laplacian))[0], False), (jnp.zeros_like(b), jnp.any(b != 0)))[0]
     r = rhs - matvec(y)
     x = y + jax.lax.custom_linear_solve(matvec, r - held(r), correction, symmetric=True)
     return c, x, iterations
@@ -402,6 +460,8 @@ def setup(cfg: Arc):
     """Grid, cathode geometry, current sinks, rod fields and elliptic operators for `cfg`."""
     if cfg.sheath and (cfg.cathode != "thermionic" or not 0.0 < cfg.sheath_floor < 60.0 or cfg.emit_width <= 0.0):
         raise ValueError("sheath needs cathode = 'thermionic', 0 < sheath_floor < 60 V and emit_width > 0")
+    if not 1 <= cfg.devices <= len(jax.devices()):
+        raise ValueError(f"devices = {cfg.devices}: {len(jax.devices())} available")
     if any(a[2] <= 0 for a in cfg.axes):
         raise ValueError("every rod axis needs a positive z component (pointing up, away from the anode)")
     n, w = cfg.shape, widths(cfg)
@@ -585,7 +645,8 @@ def magnetic_field(cfg, geo, J):
     J = J + geo["j_rod"]
     w = widths(cfg)
     g, fg = _boundary_rhs(cfg, geo["boundary"], J * _volume(w))
-    A = [geo["fd_axy"].solve(MU0 * J[0] + g[0]), geo["fd_axy"].solve(MU0 * J[1] + g[1]), geo["fd_az"].solve(MU0 * J[2] + g[2])]
+    axy, az = _inverse(cfg, geo["fd_axy"]), _inverse(cfg, geo["fd_az"])
+    A = [axy(MU0 * J[0] + g[0]), axy(MU0 * J[1] + g[1]), az(MU0 * J[2] + g[2])]
 
     def dA(i, ax):  # A_x and A_y are odd in z about the anode, A_z is even; A = fg on the five outer Dirichlet faces
         lo = ("odd" if i < 2 else None) if ax == 2 else 2.0 * jnp.expand_dims(fg[(ax, 0)][..., i], ax) - _cut(A[i], ax, 0, 1)
@@ -758,6 +819,7 @@ def _held(cfg, geo, T):
 
 def fields(cfg, geo, T, phi0):
     """Potential, face and cell current density, Joule heating, magnetic field and Lorentz force for T."""
+    geo, T, phi0 = _split(cfg, (geo, T, phi0))
     w, sigma = widths(cfg), _sigma(cfg, geo, geo["gas"](T), T)
     layer = _layer(cfg, geo, T, phi0) if cfg.sheath else None
     faces = None if layer is None else lambda c: tuple(ci.at[_interior(ax)].set(jnp.where(la["face"], la["conductance"], ci[_interior(ax)])) for ax, (ci, la) in enumerate(zip(c, layer)))
@@ -795,7 +857,7 @@ def fields(cfg, geo, T, phi0):
     volts = jnp.sum(amps * (drop - phi)) / jnp.sum(amps)  # current-weighted cathode potential below the anode
     B = magnetic_field(cfg, geo, J)
     return dict(phi=phi, Jf=Jf, J=J, joule=joule + geo["sink"] * drop, sigma=sigma, volts=volts, B=B, force=jnp.cross(J, B, axis=0), pcg=iterations, layer=layer, **extra,
-                volts_axis=-phi.ravel()[geo["sink_peak"]], t_held=held[0], rod_residual=held[1])
+                volts_axis=-_pick(phi, geo["sink_peak"]), t_held=held[0], rod_residual=held[1])
 
 
 def energy_terms(cfg, geo, T, F, em, pr):
@@ -824,6 +886,7 @@ def energy_terms(cfg, geo, T, F, em, pr):
 
 def step(cfg: Arc, geo, s: State, em):
     """One pseudo-time step at fixed electromagnetic fields `em`; returns the new state and monitoring scalars."""
+    geo, s, em = _split(cfg, (geo, s, em))
     w, g, gas = widths(cfg), geo["gasmask"], geo["gas"]
     pr = gas(s.T)
     rho0, speed = pr["rho"], sum(jnp.abs(s.u[ax]) / _r(w[ax], ax) for ax in range(3))
@@ -883,12 +946,12 @@ def step(cfg: Arc, geo, s: State, em):
     rad_stiff = -4 * jnp.pi * cfg.radiation_scale * (gas(s.T + 50.0)["nec"] - pr["nec"]) / 50.0 / (rho * pr["cp"])  # d(rate)/dT
     mon = dict(energy=jnp.sum(g * sum(terms.values()) * vol) / jnp.sum(g * terms["joule"] * vol), dt=dt, t_max=jnp.max(g * T), t_rod=jnp.max((1 - g) * T), u_max=jnp.max(jnp.abs(u)), volts=em["volts_axis"] if cfg.cathode == "plane" else em["volts"],
                change=jnp.max(jnp.abs(T - s.T)), pcg_phi=em["pcg"], pcg_p=iterations,
-               t_min=jnp.min(jnp.where(g > 0, T, jnp.inf)), rho_min=jnp.min(jnp.where(g > 0, pr1["rho"], jnp.inf)), mach=jnp.max(g * mach), where=jnp.argmax(g * mach) * 1.0, where_dT=jnp.argmax(g * jnp.abs(T - s.T)) * 1.0,
+               t_min=jnp.min(jnp.where(g > 0, T, jnp.inf)), rho_min=jnp.min(jnp.where(g > 0, pr1["rho"], jnp.inf)), mach=jnp.max(g * mach), where=_argmax(g * mach) * 1.0, where_dT=_argmax(g * jnp.abs(T - s.T)) * 1.0,
                cfl_u=dt * jnp.max(g * speed), cfl_visc=dt * jnp.max(g * inv_d2 * pr["mu"] / rho), dtT_ratio=jnp.max(g * dt_T) / dt, dt_ratio=dt / dt_flow, mass=mass, drho_dt=jnp.max(jnp.abs(drho_dt)),
                capped=jnp.sum(g * (jnp.abs(T - s.T) > 0.999 * cfg.dT_max)) * 1.0, src_rad=jnp.max(g * dt_T * jnp.maximum(-rad_stiff, 0.0)),
                src_joule=jnp.max(g * dt_T * jnp.maximum(stiff, 0.0)))
     for k, cells in enumerate(geo["axis_cells"]):  # per electrode: axis voltage and pressure under the tip, largest downward speed on its axis
-        mon.update({f"volts_{k}": -em["phi"].ravel()[cells[0]], f"p_tip_{k}": p.ravel()[cells[0]], f"jet_{k}": jnp.max(-u[2].ravel()[cells])})
+        mon.update({f"volts_{k}": -_pick(em["phi"], cells[0]), f"p_tip_{k}": _pick(p, cells[0]), f"jet_{k}": jnp.max(-_pick(u[2], cells))})
     if cfg.cathode == "thermionic":
         mon.update({f"attach_{k}": v for k, v in enumerate(attachment(cfg, geo, em["Jf"]))}, rod_residual=em["rod_residual"])
     if cfg.sheath:
@@ -1076,6 +1139,27 @@ def solve(cfg: Arc, steps=20000, chunk=50, tol=5e6, drift=20.0, min_time=5e-4, s
         if h["stop"]:
             break
     return s, geo, history, None if cfg.local_time else statistics(history, samples, cfg, chunk)
+
+
+def sweep(run, cases, devices=None):
+    """[run(case) for case in cases], side by side: one case at a time on each of `devices` (default: jax.devices()).
+
+    Each case is an ordinary call, e.g. run = lambda cfg: solve(cfg, log=None)[2], with its own mesh, stop test and
+    solver iterations (in a jax.vmap batch every case would wait for the slowest one)."""
+    devices = list(devices or jax.devices())
+    free = SimpleQueue()
+    for d in devices:
+        free.put(d)
+
+    def one(case):
+        d = free.get()
+        try:
+            with jax.default_device(d):
+                return run(case)
+        finally:
+            free.put(d)
+    with ThreadPoolExecutor(len(devices)) as pool:
+        return list(pool.map(one, cases))
 
 
 def _window(history):
