@@ -6,7 +6,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from meltax.arc import Arc, advance, fields, initial, linearise, ring, sensitivity, setup, solve, step, uniform, window_gradient, with_par
+from meltax.arc import Arc, advance, arc_grid, fields, initial, linearise, ring, sensitivity, setup, solve, step, uniform, window_gradient, with_par
 
 TINY = uniform((16, 16, 14), (0.016, 0.016, 0.014))
 
@@ -187,6 +187,26 @@ def test_single_precision_preconditioner_changes_neither_the_arc_nor_its_derivat
     assert abs(m1["volts"] - m0["volts"]) <= 10 * cfg.rtol * m0["volts"] and abs(m1["energy"] - m0["energy"]) <= 10 * cfg.rtol
     assert all(m1[k] <= 1.4 * m0[k] + 2 for k in ("pcg_phi", "pcg_p"))
     assert d0 + d1 == pytest.approx([d0[0]] * 6, rel=1e-4)
+
+
+def test_single_precision_preconditioner_leaves_the_derivatives_as_in_double():
+    """A thermionic arc five updates from the start, coarse: with derivative solves in single its gradient was off by up to 1e-3."""
+    cfg = Arc(edges=arc_grid(6e-4, 0.012, 3e-3, 3e-3, 5e-3, 7e-4), currents=(200.0,), tips=((0.0, 0.0, 5e-3),), t_anode=1000.0,
+              cathode="thermionic", tip_radius=7e-4, single_preconditioner=False)
+    geo = setup(cfg)
+    s, _ = advance(cfg, geo, initial(geo), 5)
+    one = replace(cfg, single_preconditioner=True)
+
+    def sum_B2(c):
+        return lambda T: jnp.sum(fields(c, geo, T, s.phi)["B"] ** 2)
+
+    def along_T(c):  # compiled: eager, the error is far smaller
+        return float(jnp.vdot(jax.jit(jax.grad(sum_B2(c)))(s.T) * geo["gasmask"], s.T))
+    assert along_T(one) == pytest.approx(along_T(cfg), rel=1e-6)
+    assert "f32" in str(jax.make_jaxpr(sum_B2(one))(s.T))  # the solve itself is in single and shows: the next check is not empty
+    forward, reverse = jax.linearize(sum_B2(one), s.T)[1], jax.vjp(sum_B2(one), s.T)[1]
+    for jaxpr in (jax.make_jaxpr(forward)(s.T), jax.make_jaxpr(reverse)(jnp.ones(()))):
+        assert "f32" not in str(jaxpr)  # nor does forward mode solve in single
 
 
 def test_a_solve_that_hits_its_cap_early_in_a_record_is_reported_after_later_solves_converge():

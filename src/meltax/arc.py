@@ -29,7 +29,7 @@ temperature; a run stops when the monitors are steady and the energy balance clo
 """
 import json
 from dataclasses import dataclass, replace
-from functools import lru_cache
+from functools import lru_cache, partial
 from typing import NamedTuple
 
 import jax
@@ -151,7 +151,7 @@ class Arc:
     em_every: int = 25  # flow steps between updates of the potential and the magnetic field
     rtol: float = 1e-6  # of the pressure solve; the potential solve, scaled by its coefficient, stops at a third of it
     pcg_steps: int = 2000  # iteration cap of those solves
-    single_preconditioner: bool = False  # apply their preconditioner in single precision (the iteration stays in double): for GPUs with slow double precision, at rtol near 1e-6
+    single_preconditioner: bool = False  # apply their preconditioner in single precision (the iteration and all derivatives stay in double): for GPUs with slow double precision, at rtol near 1e-6
     radiation_scale: float = 1.0  # multiplies the net emission; other than 1 only in sensitivity studies
     electron_enthalpy: float = 1.0  # multiplies the electron enthalpy terms, in the gas and 2.5 k T / e at the anode (0: Lowke and Tanaka 2006)
     sheath: bool = False  # thermionic cathode: a near-cathode layer (meltax.sheath) carries current and heat across every tungsten face
@@ -336,13 +336,26 @@ def _elliptic(op, laplacian, coefficient, rhs, x0, cfg, volume, scaled, faces=No
         def inverse(r):  # of r / max|r|: the right-hand side of a derivative may be outside the range of single precision
             size = jnp.maximum(jnp.max(jnp.abs(r)), jnp.finfo(r.dtype).tiny)
             return size * single.solve((r / size).astype(jnp.float32)).astype(r.dtype)
-    def solve(matvec, b):  # wrapped below so that derivatives solve the same system instead of differentiating the iterations
+    def solve(matvec, b, inverse=inverse):  # wrapped below so that derivatives solve the same system instead of differentiating the iterations
         # x0 is the start of the solve itself: next to the b of a derivative, of any size, it would leave an error of eps |x0|
         start = jnp.where(jnp.sum((b - matvec(x0)) ** 2) < 1e6 * jnp.sum(b**2), x0, 0.0)
         rtol = cfg.rtol / 3 if scaled else cfg.rtol  # the exponent -0.45 leaves a larger error than -1/2 at the same residual
         sol = pcg(matvec, b, x0=start, precond=lambda r: s * inverse(s * r / volume), rtol=rtol, max_steps=cfg.pcg_steps)
         return sol.x, sol.iterations
-    x, iterations = jax.lax.custom_linear_solve(op.apply if faces is None else lambda v: op._apply(v, c), rhs, solve, symmetric=True, has_aux=True)
+    matvec = op.apply if faces is None else lambda v: op._apply(v, c)
+    linear = partial(jax.lax.custom_linear_solve, symmetric=True, has_aux=True)
+    if not cfg.single_preconditioner:
+        x, iterations = linear(matvec, rhs, solve)
+        return c, x, iterations
+    # single is for the solve alone. Its result y is held and x = y + A^-1 (rhs - A y), the same x for any y: every
+    # derivative of it solves in double. In the solve itself that right-hand side is zero and the loop does not run.
+    held = jax.lax.stop_gradient
+    s, x0 = held((s, x0))
+    y, iterations = linear(lambda v: op._apply(v, held(c)), held(rhs), solve)
+    def correction(matvec, b):
+        return jax.lax.while_loop(lambda q: q[1], lambda q: (solve(matvec, b, laplacian.solve)[0], False), (jnp.zeros_like(b), jnp.any(b != 0)))[0]
+    r = rhs - matvec(y)
+    x = y + jax.lax.custom_linear_solve(matvec, r - held(r), correction, symmetric=True)
     return c, x, iterations
 
 
