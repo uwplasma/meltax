@@ -215,12 +215,41 @@ def _cut(q, ax, a, b):
     return jax.lax.slice_in_dim(jnp.asarray(q), a, q.shape[ax] + b if b <= 0 else b, axis=ax)
 
 
+def _sharding(cfg, *axes):
+    return NamedSharding(Mesh(np.array(jax.devices()[: cfg.devices]), ("x",)), PartitionSpec(*axes))
+
+
 def _hold(cfg, a, *axes):
     """Ask the compiler to keep `a` in slabs over cfg.devices, "x" in `axes` naming the split axis. Only a layout: no
     value changes, and outside a jitted function (or with one device) `a` is returned as it is."""
     if cfg.devices == 1 or not isinstance(a, jax.core.Tracer):
         return a
-    return jax.lax.with_sharding_constraint(a, NamedSharding(Mesh(np.array(jax.devices()[: cfg.devices]), ("x",)), PartitionSpec(*axes)))
+    return jax.lax.with_sharding_constraint(a, _sharding(cfg, *axes))
+
+
+def _whole(cfg, tree):
+    """Hand a split result back as whole arrays. What the compiler leaves on a mesh that cfg.devices does not divide
+    cannot always be given to the next call (seen with 4 devices and 26 cells)."""
+    return jax.tree.map(partial(_hold, cfg), tree)
+
+
+def _place(cfg, tree):
+    """Every concrete array of `tree` whole on each of cfg.devices. All inputs of a compiled split function must be so: with
+    some placed and some not, XLA lays the others out itself, at times in a way that JAX cannot express."""
+    if cfg.devices == 1:
+        return tree
+    put = lambda a: jax.device_put(a, _sharding(cfg)) if isinstance(a, (jax.Array, np.ndarray)) and not isinstance(a, jax.core.Tracer) else a
+    return jax.tree.map(put, tree)
+
+
+def _jit(f, static_argnums):
+    """jax.jit of f(cfg, ...) with the inputs placed for cfg.devices."""
+    compiled = jax.jit(f, static_argnums=static_argnums)
+
+    def call(cfg, *args):
+        return compiled(cfg, *_place(cfg, args))
+    call.lower = lambda cfg, *args: compiled.lower(cfg, *_place(cfg, args))
+    return call
 
 
 def _split(cfg, tree):
@@ -819,7 +848,7 @@ def _held(cfg, geo, T):
 
 def fields(cfg, geo, T, phi0):
     """Potential, face and cell current density, Joule heating, magnetic field and Lorentz force for T."""
-    geo, T, phi0 = _split(cfg, (geo, T, phi0))
+    geo, T, phi0 = _split(cfg, _place(cfg, (geo, T, phi0)))  # placed: fields() also runs outside jit
     w, sigma = widths(cfg), _sigma(cfg, geo, geo["gas"](T), T)
     layer = _layer(cfg, geo, T, phi0) if cfg.sheath else None
     faces = None if layer is None else lambda c: tuple(ci.at[_interior(ax)].set(jnp.where(la["face"], la["conductance"], ci[_interior(ax)])) for ax, (ci, la) in enumerate(zip(c, layer)))
@@ -974,11 +1003,11 @@ def advance(cfg: Arc, geo, s: State, n: int):
         s, mon = jax.lax.scan(lambda s, _: step(cfg, geo, s, em), s, None, length=cfg.em_every)
         return s, {**{k: v[-1] for k, v in mon.items()}, "time": jnp.sum(mon["dt"]), **{f"{k}_peak": jnp.max(mon[k]) for k in ("pcg_phi", "pcg_p")}}
     s, mon = jax.lax.scan(block, s, None, length=n)
-    return s, {**{k: jnp.max(v) if k.endswith("_peak") else v[-1] for k, v in mon.items()}, "time": jnp.sum(mon["time"])}  # time: (pseudo-)time of all n updates, s
+    return _whole(cfg, s), {**{k: jnp.max(v) if k.endswith("_peak") else v[-1] for k, v in mon.items()}, "time": jnp.sum(mon["time"])}  # time: (pseudo-)time of all n updates, s
 
 
-advance = jax.jit(advance, static_argnums=(0, 3))
-_step = jax.jit(step, static_argnums=0)
+advance = _jit(advance, static_argnums=(0, 3))
+_step = _jit(step, static_argnums=0)
 
 
 def anode_maps(cfg: Arc, geo, s: State, em, pr):
@@ -1326,7 +1355,7 @@ def block(cfg, geo, s: State):
     """One field update and its cfg.em_every steps: the map whose fixed point is a steady state."""
     em = fields(cfg, geo, s.T, s.phi)
     flow = jax.checkpoint(lambda s: step(cfg, geo, s, em)[0])  # reverse mode keeps the em_every states, not each step's internals
-    return jax.lax.scan(lambda s, _: (flow(s), None), s, None, length=cfg.em_every)[0]
+    return _whole(cfg, jax.lax.scan(lambda s, _: (flow(s), None), s, None, length=cfg.em_every)[0])
 
 
 def sensitivity(cfg: Arc, geo, lin, s: State, objective, par, rtol=1e-6, max_iter=2000, method="gmres", restart=200):
@@ -1336,6 +1365,9 @@ def sensitivity(cfg: Arc, geo, lin, s: State, objective, par, rtol=1e-6, max_ite
     adjoint iterations = block vjps). The gradient is as accurate as the steady state is tight."""
     import scipy.sparse.linalg as sla
     from jax.flatten_util import ravel_pytree
+    if cfg.devices > 1:  # this adjoint runs on one device: split, the XLA of JAX 0.4.38 cannot compile its vjp
+        cfg = replace(cfg, devices=1)
+        geo, lin, s, par = jax.tree.map(lambda a: jnp.asarray(np.asarray(a)) if isinstance(a, jax.Array) else a, (geo, lin, s, par))
     J = lambda s, par: objective(*with_par(cfg, geo, lin, par), s)
     j_s, j_p = jax.grad(J, argnums=(0, 1))(s, par)
     _, vjp = jax.vjp(lambda s, par: block(*with_par(cfg, geo, lin, par), s), s, par)
@@ -1366,6 +1398,8 @@ def window_gradient(cfg: Arc, geo, lin, s: State, objective, par, n):
     recomputed (jax.checkpoint), so memory is n states and one block. For the oscillating time-accurate furnace this is the
     sensitivity of a finite window: meaningful only averaged over whole periods of an established cycle; chaotic records
     would need shadowing methods (not implemented)."""
+    geo, lin, s, par = _place(cfg, (geo, lin, s, par))
+
     def run(par):
         c, g = with_par(cfg, geo, lin, par)
         return objective(c, g, jax.lax.scan(lambda s, _: (jax.checkpoint(lambda s: block(c, g, s))(s), None), s, None, length=n)[0])

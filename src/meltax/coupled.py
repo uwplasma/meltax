@@ -86,7 +86,7 @@ def arc_maps(cfg, geo, s):
     return dict(jz=jz, q=q, shear=shear, pressure=s.p[:, :, 0], volts=em["volts"])
 
 
-_arc_maps = jax.jit(arc_maps, static_argnums=0)
+_arc_maps = A._jit(arc_maps, static_argnums=0)
 
 
 def loads(pool, maps):

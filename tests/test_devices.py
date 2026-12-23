@@ -1,4 +1,5 @@
-"""One case split over devices (Arc.devices) and several cases side by side (sweep), on 2 emulated CPU devices."""
+"""One case split over devices (Arc.devices) and several cases side by side (sweep), on emulated CPU devices: 2, and 4 for
+what only shows when the mesh is split more ways than it divides."""
 import os
 import subprocess
 import sys
@@ -6,13 +7,16 @@ from pathlib import Path
 
 import meltax
 
+EXAMPLE = str(Path(__file__).parents[1] / "examples" / "free_arc.toml")
 CODE = """
 import time
 from dataclasses import replace
 import jax, jax.numpy as jnp, numpy as np
-from meltax.arc import Arc, advance, initial, linearise, setup, sweep, uniform, window_gradient
+from meltax.arc import Arc, advance, fields, initial, linearise, setup, sweep, uniform, window_gradient
 
-assert len(jax.devices()) == 2
+from meltax import config
+
+assert len(jax.devices()) == 4
 one = Arc(edges=uniform((15, 14, 12), (0.024, 0.024, 0.018)), rtol=1e-10, em_every=5)
 two = replace(one, devices=2)  # an uneven split: 15 cells along x
 par = {"currents": jnp.asarray(one.currents)}
@@ -39,14 +43,27 @@ def device(_):
     time.sleep(0.5)
     return str(jnp.ones(3).sum().devices())
 
-assert len(set(sweep(device, range(4)))) == 2  # side by side on both devices
+assert len(set(sweep(device, range(2), jax.devices()[:2]))) == 2  # side by side on two devices
 cases = [replace(one, currents=(i,)) for i in (150.0, 200.0, 250.0)]
-assert np.allclose(sweep(run, cases), [run(c) for c in cases], rtol=1e-9)
+assert np.allclose(sweep(run, cases, jax.devices()[:2]), [run(c) for c in cases], rtol=1e-9)
+
+# 4 devices, 26 cells: the march is handed its own output again, then differentiated outside and inside jit
+free = config.load(EXAMPLE, ["grid.fine=8e-4", "grid.coarse=1.4e-3"]).system
+one, four = replace(free, rtol=1e-10), replace(free, rtol=1e-10, devices=4)
+par = {"currents": jnp.asarray(one.currents)}
+geo, lin = linearise(one, par)
+out = []
+for c in (one, four):
+    s = advance(c, geo, advance(c, geo, initial(geo), 1)[0], 1)[0]
+    g = window_gradient(c, geo, lin, s, lambda c, g, s: jnp.mean(s.T), par, 1)[1]["currents"]
+    out.append((s.T, s.u, g, fields(c, geo, s.T, s.phi)["phi"]))
+for x, y in zip(*out):
+    assert close(x, y)
 """
 
 
 def test_split_case_and_sweep_match_one_device():
-    env = dict(os.environ, JAX_PLATFORMS="cpu", XLA_FLAGS="--xla_force_host_platform_device_count=2",
+    env = dict(os.environ, JAX_PLATFORMS="cpu", XLA_FLAGS="--xla_force_host_platform_device_count=4",
                PYTHONPATH=str(Path(meltax.__file__).parents[1]))
-    r = subprocess.run([sys.executable, "-c", CODE], env=env, capture_output=True, text=True, timeout=600)
+    r = subprocess.run([sys.executable, "-c", f"EXAMPLE = {EXAMPLE!r}\n" + CODE], env=env, capture_output=True, text=True, timeout=600)
     assert r.returncode == 0, r.stderr[-3000:]
