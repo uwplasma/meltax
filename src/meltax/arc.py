@@ -149,7 +149,7 @@ class Arc:
     upwind: int = 2  # convective fluxes: 2 van Leer, 3 minmod (second order), 1 first-order upwind (numerical-diffusion checks)
     dT_max: float = 200.0  # K, largest temperature change per pseudo-time step
     em_every: int = 25  # flow steps between updates of the potential and the magnetic field
-    rtol: float = 1e-6  # of the pressure and potential solves
+    rtol: float = 1e-6  # of the pressure solve; the potential solve, scaled by its coefficient, stops at a third of it
     pcg_steps: int = 2000  # iteration cap of those solves
     single_preconditioner: bool = False  # apply their preconditioner in single precision (the iteration stays in double): for GPUs with slow double precision, at rtol near 1e-6
     radiation_scale: float = 1.0  # multiplies the net emission; other than 1 only in sensitivity studies
@@ -325,9 +325,10 @@ def _elliptic(op, laplacian, coefficient, rhs, x0, cfg, volume, scaled, faces=No
 
     Returns the face conductances, x and the iteration count; `faces` maps the harmonic conductances to the ones used.
 
-    The preconditioner is the constant-coefficient inverse `laplacian`, for a smooth coefficient (`scaled`) between
-    two scalings by coefficient^(-1/2) (Concus and Golub, SIAM J. Numer. Anal. 10, 1103, 1973)."""
-    op, s = op.with_coefficients(conductivity=coefficient), coefficient**-0.5 if scaled else 1.0
+    The preconditioner is the constant-coefficient inverse `laplacian`, for a varying coefficient (`scaled`) between
+    two scalings by coefficient^(-0.45). Concus and Golub (SIAM J. Numer. Anal. 10, 1103, 1973) take -1/2 for a smooth
+    coefficient; across the steep edge of an arc and at tungsten, -0.45 needs fewer iterations (empirical)."""
+    op, s = op.with_coefficients(conductivity=coefficient), coefficient**-0.45 if scaled else 1.0
     c = op.conductances() if faces is None else faces(op.conductances())
     inverse = laplacian.solve
     if cfg.single_preconditioner:
@@ -338,7 +339,8 @@ def _elliptic(op, laplacian, coefficient, rhs, x0, cfg, volume, scaled, faces=No
     def solve(matvec, b):  # wrapped below so that derivatives solve the same system instead of differentiating the iterations
         # x0 is the start of the solve itself: next to the b of a derivative, of any size, it would leave an error of eps |x0|
         start = jnp.where(jnp.sum((b - matvec(x0)) ** 2) < 1e6 * jnp.sum(b**2), x0, 0.0)
-        sol = pcg(matvec, b, x0=start, precond=lambda r: s * inverse(s * r / volume), rtol=cfg.rtol, max_steps=cfg.pcg_steps)
+        rtol = cfg.rtol / 3 if scaled else cfg.rtol  # the exponent -0.45 leaves a larger error than -1/2 at the same residual
+        sol = pcg(matvec, b, x0=start, precond=lambda r: s * inverse(s * r / volume), rtol=rtol, max_steps=cfg.pcg_steps)
         return sol.x, sol.iterations
     x, iterations = jax.lax.custom_linear_solve(op.apply if faces is None else lambda v: op._apply(v, c), rhs, solve, symmetric=True, has_aux=True)
     return c, x, iterations

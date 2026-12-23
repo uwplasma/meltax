@@ -269,6 +269,20 @@ def test_thermionic_surface_splits_the_current_and_balances_its_energy():
     assert float(jnp.sum(source * _volume(w) * solid)) == pytest.approx(float(tot["ion_heating"] - tot["emission_cooling"] - tot["radiation"]), rel=1e-9)
 
 
+def test_the_potential_solve_across_a_steep_edge_takes_few_iterations_and_stays_accurate():
+    cfg = Arc(edges=uniform((32, 32, 24), (0.016, 0.016, 0.012)), cathode="thermionic", tip_radius=1e-3)
+    geo = setup(cfg)
+    gas, (x, y) = jnp.asarray(geo["gasmask"]) > 0, (0.5 * (np.asarray(e)[1:] + np.asarray(e)[:-1]) for e in cfg.edges[:2])
+    T = jnp.where(gas, 300.0 + 17000.0 * jnp.exp(-(x[:, None, None] ** 2 + y[None, :, None] ** 2) / 1.5e-3**2), 3000.0)  # a hot column in cold gas
+    em, tight = (fields(c, geo, T, jnp.zeros(cfg.shape)) for c in (cfg, replace(cfg, rtol=1e-12)))
+    b = -_volume(widths(cfg)) * geo["sink"]
+    left = b - geo["op_phi"].with_coefficients(conductivity=em["sigma"]).apply(em["phi"])
+    assert int(em["pcg"]) <= 42  # about 38; 45 or more with the exponent -1/2
+    assert jnp.linalg.norm(left) <= cfg.rtol / 3 * jnp.linalg.norm(b)
+    for key, bound in (("phi", 1e-7), ("J", 1e-8)):
+        assert jnp.max(jnp.abs(em[key] - tight[key]) * gas) <= bound * jnp.max(jnp.abs(tight[key]) * gas), key
+
+
 def test_attachment_height_is_the_current_weighted_height_of_the_cathode_surface():
     from meltax.arc import attachment
     cfg = Arc(edges=uniform((24, 24, 18), (0.024, 0.024, 0.018)), cathode="thermionic", tip_radius=1e-3)
