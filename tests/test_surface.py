@@ -1,6 +1,7 @@
 import jax
 import jax.numpy as jnp
 import numpy as np
+import pytest
 from scipy.special import i0, i1, k0, k1
 
 from meltax import surface as S
@@ -112,3 +113,13 @@ def test_relaxes_to_the_static_shape_under_a_steady_load():
     err = float(jnp.max(jnp.abs(s["eta"] - ref)) / jnp.max(jnp.abs(ref)))
     print("relax rel err", err, "volume", float(jnp.sum(s["eta"]) / jnp.max(jnp.abs(ref))))
     assert err < 1e-3 and abs(float(jnp.sum(s["eta"]))) < 1e-10 * float(jnp.max(jnp.abs(ref)))
+
+
+def test_free_top_solve_has_forward_and_reverse_derivatives():
+    n, dt, h = (4, 4, 5), 1e-3, 1e-7
+    solve = S.free_top_projector(n, 1e-3, np.full(5, 1e-3), np.full(4, 1e-3), RHO, SIG)
+    b, B = jnp.asarray(np.random.default_rng(0).normal(size=n)), jnp.ones(n[:2]).at[0].set(3.0)
+    norm = lambda dt: jnp.sum(solve(b, B, dt)[0] ** 2)  # dt is in the matrix and in the right-hand side
+    fd = float(norm(dt + h) - norm(dt - h)) / (2 * h)
+    forward, back = float(jax.jvp(norm, (dt,), (1.0,))[1]), float(jax.grad(norm)(dt))
+    assert abs(fd) > 0 and (forward, back) == pytest.approx((fd, fd), rel=1e-6), (forward, back, fd)

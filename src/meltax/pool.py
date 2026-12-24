@@ -12,7 +12,6 @@ from os import PathLike
 
 import jax
 import jax.numpy as jnp
-from jax.lax.linalg import tridiagonal_solve
 from jax.scipy.ndimage import map_coordinates
 import numpy as np
 from scipy.interpolate import RegularGridInterpolator, interp1d
@@ -20,6 +19,7 @@ from solvax import fast_diagonal, flux_form_operator
 
 from . import metal as M
 from . import surface as FS
+from .surface import zsolve
 
 jax.config.update("jax_enable_x64", True)
 
@@ -372,13 +372,6 @@ def laplacian(q, bc, d, df, axes=(0, 1, 2)):
         F = jnp.concatenate([(1 - bc[ax][0]) * lo / w[0], jnp.diff(q, axis=ax) / df[ax], (bc[ax][1] - 1) * hi / w[1]], ax)
         out = out + jnp.diff(F, axis=ax) / d[ax]
     return out
-
-
-def zsolve(rhs, lo, dg, hi):
-    """Solve, in every column, lo_k x_(k-1) + dg_k x_k + hi_k x_(k+1) = rhs_k along the last axis (Thomas algorithm)."""
-    lo, dg, hi = jnp.broadcast_arrays(lo, dg, hi, rhs)[:3]
-    m = jnp.arange(rhs.shape[-1])
-    return tridiagonal_solve(jnp.where(m > 0, lo, 0.0), dg, jnp.where(m < rhs.shape[-1] - 1, hi, 0.0), rhs[..., None])[..., 0]
 
 
 def _up(a):  # value of the cell above (zero above the top)

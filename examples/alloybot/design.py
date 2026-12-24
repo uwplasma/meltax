@@ -23,11 +23,11 @@ from pathlib import Path
 import jax
 import jax.numpy as jnp
 import numpy as np
-from jax.lax.linalg import tridiagonal_solve
 from jax.scipy.special import i0e, ndtr
 
 from meltax import metal as M
 from meltax import theory
+from meltax.surface import zsolve
 
 jax.config.update("jax_enable_x64", True)
 RES = Path(__file__).resolve().parents[2] / "results"  # outputs of the studies, not tracked
@@ -327,7 +327,7 @@ def column(R, H, power, q_peak, n_spots, a_spot, t_on, p, t_end=150.0, n=32, T0=
         def newton(_, T):  # one Newton sweep with a three-point backtracking on the largest residual
             cols = jnp.stack([jax.jvp(res, (T,), ((idx % 3 == c).astype(float),))[1] for c in range(3)])
             pick = lambda off: cols[(idx + off) % 3, idx]  # J[i, i+off] sits in the column coloured (i+off) % 3
-            dT = tridiagonal_solve(jnp.where(idx > 0, pick(-1), 0.0), pick(0), jnp.where(idx < n - 1, pick(1), 0.0), res(T)[:, None])[:, 0]
+            dT = zsolve(res(T), pick(-1), pick(0), pick(1))
             trial = T[None] - jnp.array([1.0, 0.5, 0.25])[:, None] * jnp.clip(dT, -500.0, 500.0)[None]
             return trial[jnp.argmin(jax.vmap(lambda x: jnp.max(jnp.abs(res(x))))(trial))]
 

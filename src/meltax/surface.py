@@ -9,6 +9,7 @@ pinned too (``wall="pinned"``) or free with a 90 degree contact angle (``wall="f
 """
 import jax
 import jax.numpy as jnp
+from jax.lax.linalg import tridiagonal_solve
 from jax.scipy.sparse.linalg import cg, gmres
 
 jax.config.update("jax_enable_x64", True)
@@ -81,6 +82,17 @@ def static_shape(p, mask, dx, rho, sigma, g=9.81, volume=0.0, wall="pinned", tol
     return eta, dict(p0=p0, slope=jnp.max(jnp.hypot(gx, gy)), residual=jnp.max(jnp.abs(new - eta)))
 
 
+def zsolve(rhs, lo, dg, hi):
+    """Solve, in every column, lo_k x_(k-1) + dg_k x_k + hi_k x_(k+1) = rhs_k along the last axis (Thomas algorithm)."""
+    lo, dg, hi = jnp.broadcast_arrays(lo, dg, hi, rhs)[:3]
+    m = jnp.arange(rhs.shape[-1])
+    lo, hi = jnp.where(m > 0, lo, 0.0), jnp.where(m < rhs.shape[-1] - 1, hi, 0.0)
+    solve = lambda lower, upper, b: tridiagonal_solve(lower, dg, upper, b[..., None])[..., 0]
+    return jax.lax.custom_linear_solve(  # JAX 0.4.38 has no derivative rule for tridiagonal_solve
+        lambda x: dg * x + lo * jnp.roll(x, 1, -1) + hi * jnp.roll(x, -1, -1), rhs, lambda _, b: solve(lo, hi, b),
+        transpose_solve=lambda _, b: solve(jnp.roll(hi, 1, -1), jnp.roll(lo, -1, -1), b))
+
+
 def free_top_projector(n, dx, dz, dzf, rho, sigma, g=9.81):
     """Pressure-correction solve of the pool projection with a free top: -lap dp = b in the box (no flux through the
     walls and the base), and at the top face the linearised kinetic and dynamic conditions taken implicitly,
@@ -103,7 +115,6 @@ def free_top_projector(n, dx, dz, dzf, rho, sigma, g=9.81):
         Bh = tr(B)
         dg = K[..., None] + lo + hi + top * (c / dz[-1])[..., None]
         rhs = tr(b) + top * (c * Bh / dz[-1])[..., None]
-        x = jax.lax.linalg.tridiagonal_solve(jnp.broadcast_to(jnp.where(jnp.arange(n[2]) > 0, -lo, 0.0), dg.shape), dg,
-                                             jnp.broadcast_to(jnp.where(~top, -hi, 0.0), dg.shape), rhs[..., None])[..., 0]
+        x = zsolve(rhs, -lo, dg, -hi)
         return itr(x), itr(c * (Bh - x[..., -1]))
     return solve
