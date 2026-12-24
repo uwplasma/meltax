@@ -47,17 +47,23 @@ def test_one_case_per_device_slot_in_order():
             busy[0] -= 1
         return k
 
+    # one device listed twice: two slots that share it
     assert sweep(run, range(6), devices=jax.local_devices()[:1] * 2) == list(range(6))
     assert peak[0] == 2
     assert sweep(run, []) == []
+    with pytest.raises(ValueError, match="at least one device"):
+        sweep(run, range(2), devices=[])
 
 
-def test_an_error_in_a_case_is_raised():
+def test_the_first_error_is_raised_and_the_devices_are_freed():
     def run(k):
-        raise ValueError(f"case {k}")
+        if k:
+            raise ValueError(f"case {k}")
+        return k
 
-    with pytest.raises(ValueError, match="case 0"):
+    with pytest.raises(ValueError, match="case 1"):
         sweep(run, range(3))
+    assert sweep(abs, [-1, -2]) == [1, 2]
 
 
 def test_advance_takes_keyword_arguments():

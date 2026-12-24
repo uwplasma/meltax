@@ -174,9 +174,12 @@ for amps, (v, stopped) in zip(anode, sweep(volts, anode)):
 ```
 
 - For derivatives, call `jax.value_and_grad` inside `run`. `jax.grad` and `jax.jit` cannot go around `sweep`.
+- A function under `jax.jit` runs on the device of its case. One compiled beforehand with `.lower().compile()`, or an
+  array already committed to a device, stays where it is.
+- If a case fails, its error is raised, although other cases may already have run.
 - Cases that differ in a setting of `Arc`, such as the current, are compiled one by one.
 - If several cases of one shape fit on a device, give `sweep` batches and use `jax.vmap` inside `run`, as in
-  `sweep(jax.jit(jax.vmap(f)), jnp.split(x, len(jax.devices())))`.
+  `sweep(jax.jit(jax.vmap(f)), jnp.split(x, len(jax.local_devices())))`.
 
 ## API
 
