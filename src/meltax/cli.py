@@ -196,8 +196,9 @@ def main(argv=None):
     print("meltax", c["version"], c["commit"] or c["source"], "from", path, flush=True)
     frames = None if a.no_plots else plots.Frames()
     dict(arc=run_arc, pool=run_pool, coupled=run_case)[case.model](case.system, out, frames=frames, **case.run)
-    summary = json.loads((out / "summary.json").read_text()) | dict(case=Path(a.case).stem)  # the title of the figures
-    (out / "summary.json").write_text(json.dumps(summary, indent=1))
+    record = out / "summary.json"
+    if record.exists():  # the case name, for the title of the figures
+        record.write_text(json.dumps(json.loads(record.read_text()) | dict(case=Path(a.case).stem), indent=1))
     print("results in", out, flush=True)
     if not a.no_plots:
         try:

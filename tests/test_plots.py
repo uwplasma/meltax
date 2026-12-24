@@ -144,6 +144,20 @@ def test_melt_depth_and_width_in_the_section():
     assert depth == pytest.approx([0.0, 2.0], abs=0.01) and width == pytest.approx([0.0, 2.0], abs=0.01)
 
 
+def test_a_molten_button_is_drawn_with_its_flow(tmp_path, capsys, short_movies):
+    cli.main([str(case(tmp_path, POOL)), "run.T0=2500.0", "run.chunk=5", "--out", str(tmp_path / "out")])
+    assert "no figures" not in capsys.readouterr().out and (tmp_path / "out" / "section.png").stat().st_size > 1000
+
+
+def test_the_view_narrows_to_a_small_melt():
+    x, z = np.linspace(-9.5e-3, 9.5e-3, 20), np.linspace(0.5e-3, 9.5e-3, 10)
+    f, top = np.zeros((20, 10)), np.zeros((20, 20))
+    f[9:11, -1], top[9:11, 9:11] = 1.0, 1.0
+    v = plots._pool_view(dict(R=1e-2, H=1e-2), dict(x=x, z=z), f, top)
+    assert v["half"] < 4 and v["z0"] > 5
+    assert plots._pool_view(dict(R=1e-2, H=1e-2), dict(x=x, z=z), 0 * f, 0 * top)["z0"] == 0
+
+
 def test_radial_mean_of_an_axisymmetric_field():
     x = np.linspace(-1, 1, 201)
     r = np.array([0.0, 0.3, 0.7])

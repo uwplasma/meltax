@@ -366,7 +366,10 @@ def pool_figures(out, s, d, title):
                 ax.quiverkey(q, (left + pw - 1.3) / fig.get_figwidth(), 1 - 0.72 / fig.get_figheight(), ref, f"{1e3 * ref:.3g} mm/s", labelpos="E",
                              coordinates="figure", fontproperties=dict(size=11))
         ax.set(title=name, xlabel="x (mm)", ylabel=ylabel, xlim=r.lim[:2], ylim=r.lim[2:])
-    _bar(fig, (0.8 + w + 0.1, 1.0, 0.13, h), _ramp(LIQUID), "liquid (K)", *rng)
+    if liquid.size:
+        _bar(fig, (0.8 + w + 0.1, 1.0, 0.13, h), _ramp(LIQUID), "liquid (K)", *rng)
+    else:  # nothing melted: the colours are those of the solid
+        _bar(fig, (0.8 + w + 0.1, 1.0, 0.13, h), _ramp(SOLID), "solid (K)", 300.0, rng[0])
     if solid:
         _bar(fig, (0.8 + w + 2.0 + h + 0.1, 1.0, 0.13, h), _ramp(SOLID), "solid (K)", 300.0, rng[0])
     fig.suptitle(f"{title}, t = {s['history'][-1]['t']:.3g} s: temperature, melt front and flow", x=0.01, ha="left")
@@ -651,7 +654,8 @@ def pool_movie(out, s, d, frames, title):
             return img
         panels.append(((left, 105, pw, ph), image))
     for k, (stops, lo, hi, label) in enumerate(((LIQUID, *rng, "liquid (K)"), (SOLID, 300.0, rng[0], "solid (K)"))):
-        _bar(fig, (11.85, 0.9 + 2.2 * k, 0.14, 1.8), _ramp(stops), label, lo, hi, size=13)
+        if k or (frames["f"] > 0.5).any():
+            _bar(fig, (11.85, 0.9 + 2.2 * k, 0.14, 1.8), _ramp(stops), label, lo, hi, size=13)
     h = s["history"]
     curves = {"melted (%)": _series(h, "melt_fraction", 100), "surface, hottest (K)": _series(h, "T_surf_max")}
     if _series(h, "P_hearth").max() > 0.01 * _series(h, "P_arc").max():
