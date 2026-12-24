@@ -143,7 +143,7 @@ temperatures. Neither fit of the anode heat against current, older or newer, is 
 python examples/alloybot/schedule.py
 ```
 
-```{image} _static/alloybot_schedule.png
+```{image} _static/alloybot_schedule.webp
 :alt: Arc time and electrical energy to melt a 3.4 cm3 button against current, for both heat fits
 ```
 
