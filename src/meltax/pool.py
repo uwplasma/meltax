@@ -803,9 +803,10 @@ class Pool:
     def _dt_compiled(self, s, cfl):
         return self._dt(s, cfl)
 
-    def run(self, s, time, chunk=200, log=None):
+    def run(self, s, time, chunk=200, log=None, watch=None):
         """Advance by ``time`` seconds in chunks of ``chunk`` steps, each step sized for the current state.
 
+        ``watch(s)`` is called with the state after every chunk.
         A chunk that ends non-finite is repeated with half the step (up to three times); ``retries`` counts them."""
         end, scale0 = float(s["t"]) + time, self.dt_scale
         import time as clock
@@ -835,6 +836,8 @@ class Pool:
                       f"T_surf_max {d['T_surf_max']:.0f} K (no evaporation to limit the surface temperature?)", flush=True)
             if log is not None:
                 log.append(d)
+            if watch:
+                watch(s)
         return s
 
     def report_bad(self, s, new):

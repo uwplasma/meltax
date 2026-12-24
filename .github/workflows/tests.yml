@@ -26,6 +26,8 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
           cache: pip
+      - if: matrix.python-version == '3.12'  # the movies are tested here; 3.10 runs without ffmpeg
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ffmpeg
       - run: pip install -e '.[dev]'
       - run: ruff check src tests examples
       - run: pytest -q -m "not slow" -n 2 --durations=25 --cov --cov-report=term-missing --cov-report=xml
