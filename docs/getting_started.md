@@ -16,9 +16,9 @@ A case is a TOML file. It names the model (`"arc"`, `"pool"` or `"coupled"`) and
 [input reference](inputs.md) lists every key.
 
 ```bash
-meltax run examples/spot_weld.toml                               # 304 steel spot weld, a few minutes on a CPU
-meltax run examples/free_arc.toml                                # the 200 A free-burning arc; a GPU is advised
-meltax run examples/free_arc.toml "arc.currents=[300.0]" --out hsu300
+meltax examples/spot_weld.toml                               # 304 steel spot weld, a few minutes on a CPU
+meltax examples/free_arc.toml                                # the 200 A free-burning arc; a GPU is advised
+meltax examples/free_arc.toml "arc.currents=[300.0]" --out hsu300
 ```
 
 Overrides take TOML values (`[1.0, 2.0]`, `true`, and `"none"` for None). Unknown keys and wrong types stop the run

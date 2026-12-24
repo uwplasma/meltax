@@ -5,7 +5,7 @@ Research Square (2026), [doi:10.21203/rs.3.rs-9761885/v1](https://doi.org/10.212
 cathodes tilted over a titanium-alloy button on a water-cooled copper hearth. Geometry not given in the paper (tilt,
 tip ring, gap) is estimated from its photographs.
 
-Run the cases from the repository root with `meltax run examples/alloybot/CASE.toml`:
+Run the cases from the repository root with `meltax examples/alloybot/CASE.toml`:
 
 | file | case |
 |---|---|

@@ -90,12 +90,34 @@ def test_stepped_currents_turn_round_the_electrodes(tmp_path, monkeypatch):
 
 
 def test_pool_run_writes_summary_and_fields(tmp_path, capsys):
-    cli.main(["run", str(case(tmp_path, POOL)), "pool.h_contact=1e4", "--out", str(tmp_path / "out")])
+    cli.main([str(case(tmp_path, POOL)), "pool.h_contact=1e4", "--out", str(tmp_path / "out")])
     s = json.loads((tmp_path / "out" / "summary.json").read_text())
     f = np.load(tmp_path / "out" / "fields.npz")
     assert s["final"]["t"] == pytest.approx(0.03) and s["grid"][0] == 8 and len(s["history"]) >= 1 and "mixing_time_s" in s
     assert f["T"].shape == (8, 8, s["grid"][2]) and np.isfinite(f["T"]).all() and f["T"].max() > 300.0
     assert "results in" in capsys.readouterr().out
+
+
+def test_case_file_is_the_command(tmp_path, monkeypatch):
+    seen = []
+    monkeypatch.setattr(cli, "run_pool", lambda system, out, **run: seen.append((str(out), run["t_end"], run["chunk"])))
+    monkeypatch.setattr(config, "pool", lambda c: config.Case("pool", None, c["run"]))
+    path = str(case(tmp_path, POOL))
+    for argv in ([path, "run.t_end=0.5"], ["run", path, "run.t_end=0.5"]):  # the second: older job scripts
+        cli.main(argv + ["--out", "d"])
+    cli.main([path, "--out", "d", "run.t_end=0.5"])  # overrides may follow the option
+    assert seen == [("d", 0.5, 20)] * 3
+    cli.main([path, "run.chunk=5"])
+    assert seen[-1] == (str(Path("results") / "case_chunk=5"), 0.02, 5)
+    monkeypatch.setattr(cli.sys, "argv", ["meltax", path, "--out", "e"])
+    cli.main()
+    assert seen[-1][0] == "e"
+
+
+@pytest.mark.parametrize("argv", [["missing.toml"], ["run", "missing.toml"]])
+def test_missing_case_file_exits_with_its_name(argv):
+    with pytest.raises(SystemExit, match="meltax: .*missing.toml"):
+        cli.main(argv)
 
 
 def test_summary_records_the_code_that_ran(tmp_path, capsys, monkeypatch):
@@ -104,7 +126,7 @@ def test_summary_records_the_code_that_ran(tmp_path, capsys, monkeypatch):
 
     import meltax
 
-    cli.main(["run", str(case(tmp_path, POOL)), "run.t_end=0.01", "--out", str(tmp_path / "out")])
+    cli.main([str(case(tmp_path, POOL)), "run.t_end=0.01", "--out", str(tmp_path / "out")])
     text = (tmp_path / "out" / "summary.json").read_text()
     c = json.loads(text)["code"]
     path = Path(meltax.__file__).resolve().parent
@@ -125,7 +147,7 @@ def test_button_volume_uses_the_pool_properties(tmp_path, monkeypatch):
 
 
 def test_mixing_time_without_liquid_is_none(tmp_path):
-    cli.main(["run", str(case(tmp_path, POOL)), "electrodes.currents=[0.0]", "run.t_end=0.01", "--out", str(tmp_path / "out")])
+    cli.main([str(case(tmp_path, POOL)), "electrodes.currents=[0.0]", "run.t_end=0.01", "--out", str(tmp_path / "out")])
     s = json.loads((tmp_path / "out" / "summary.json").read_text())
     assert s["final"]["melt_fraction"] == 0.0 and s["mixing_time_s"] is None
 
@@ -133,7 +155,7 @@ def test_mixing_time_without_liquid_is_none(tmp_path):
 def test_arc_run_restarts_and_resumes(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     path = case(tmp_path, ARC)
-    cli.main(["run", str(path), "run.restart_every=0"])  # default results/<case>_<overrides>
+    cli.main([str(path), "run.restart_every=0"])  # default results/<case>_<overrides>
     out = tmp_path / "results" / "case_restart_every=0"
     s = json.loads((out / "summary.json").read_text())
     assert len(s["history"]) == 5 and s["scalars"]["cells"] == [10, 10, 6] and "statistics" in s["scalars"] and (out / "restart.npz").exists()
@@ -161,9 +183,9 @@ def test_diverged_arc_keeps_its_record(tmp_path, monkeypatch):
 def test_help_and_bad_case_exit(tmp_path, capsys):
     with pytest.raises(SystemExit) as e:
         cli.main(["--help"])
-    assert e.value.code == 0 and "run" in capsys.readouterr().out
+    assert e.value.code == 0 and "meltax" in capsys.readouterr().out
     with pytest.raises(SystemExit, match="unknown key"):
-        cli.main(["run", str(case(tmp_path, ARC)), "arc.nope=1"])
+        cli.main([str(case(tmp_path, ARC)), "arc.nope=1"])
 
 
 COARSE = {"arc": ["grid.fine=1e-3", "grid.coarse=2e-3", "run.steps=50"], "pool": ["pool.n=8", "run.t_end=1e-3", "run.t_mix=0.0", "run.chunk=5"]}

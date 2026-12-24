@@ -3,7 +3,7 @@
 # that model: the arc and the pool are exchanged quasi-steadily (meltax.coupled) rather than solved as one domain; the
 # anode sheath is the arc model's work-function term, not their anode-region treatment; no shielding-gas inflow (open
 # faces); the plate is a disc of 25 mm radius and 10 mm thickness on a cooled base; the 304 data and the sulphur
-# d(gamma)/dT are those of spot_weld.toml, not theirs. Smoke run: meltax run coupled_spot.toml run.t_end=0.2 grid.fine=5e-4
+# d(gamma)/dT are those of spot_weld.toml, not theirs. Smoke run: meltax coupled_spot.toml run.t_end=0.2 grid.fine=5e-4
 model = "coupled"
 
 [arc]
