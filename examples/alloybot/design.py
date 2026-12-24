@@ -276,7 +276,7 @@ def time_grid(t_end, dt0=2e-3, growth=1.06, dt_max=0.25):
 
 
 @partial(jax.jit, static_argnames=("t_end", "n"))
-def column(R, H, power, q_peak, n_spots, a_spot, t_on, p, t_end=150.0, n=32, T0=300.0, nu=None):
+def column(R, H, power, q_peak, n_spots, a_spot, t_on, p, t_end=150.0, n=32, T0=300.0, nu=None, scale=1.0):
     """Transient 1-D balance of a cylinder button (radius R, height H) under ``power`` W landed while t < t_on.
 
     Cells in height, temperature as the unknown with the enthalpy of ``enthalpy``; implicit Euler, conductivity taken at
@@ -284,14 +284,18 @@ def column(R, H, power, q_peak, n_spots, a_spot, t_on, p, t_end=150.0, n=32, T0=
     (convection); the top radiates and evaporates at the cell temperature, and the ``n_spots`` spots of radius a_spot at
     the Marangoni superheat, pinned at the boiling point where the excess would exceed it (the boiling-limited
     evaporation of metal.evaporation takes the rest); radiation by metal.radiation with the liquid emittance p["emissivity"]; the side radiates per
-    cell; the base sees h, rising to p["h_liquid"] (default h) where the bottom is molten, plus the seat resistance. Returns one row per step (KEYS)."""
+    cell; the base sees h, rising to p["h_liquid"] (default h) where the bottom is molten, plus the seat resistance. ``scale`` (one number or
+    one per step of time_grid(t_end)) multiplies power and q_peak, for a current that changes in time; steps with ``scale == 0`` have zero spot
+    superheat (dTs = 0). Returns one row per step (KEYS)."""
     nu = NU if nu is None else nu
     dz, A, rho, Tw = H / n, jnp.pi * R**2, V["rho"], V["T_water"]
     alpha, nu_k = V["k_liq"] / (rho * V["cp_liq"]), V["mu"] / rho
-    qpk = jnp.max(q_peak) + 1.0
-    uM = TH.marangoni_speed(V["dgamma_dT"], qpk, V["mu"], V["k_liq"], nu_k, alpha)
-    dTs = p["spot"] * TH.marangoni_superheat(qpk, a_spot, uM, V["k_liq"], alpha)
-    a_spot = jnp.minimum(n_spots * jnp.pi * a_spot**2 / A, 1.0)
+
+    def superheat(qpk):  # of the spots over the top cell, under a peak flux qpk
+        uM = TH.marangoni_speed(V["dgamma_dT"], qpk, V["mu"], V["k_liq"], nu_k, alpha)
+        return p["spot"] * TH.marangoni_superheat(qpk, a_spot, uM, V["k_liq"], alpha)
+
+    cover = jnp.minimum(n_spots * jnp.pi * a_spot**2 / A, 1.0)
 
     def kcell(T):
         ks = V["k_300"] + (V["k_sol"] - V["k_300"]) * jnp.clip((T - 300.0) / (V["T_sol"] - 300.0), 0, 1)
@@ -301,34 +305,36 @@ def column(R, H, power, q_peak, n_spots, a_spot, t_on, p, t_end=150.0, n=32, T0=
     vr = dict(V, emissivity=p.get("emissivity_solid", V["emissivity"]), emissivity_liquid=p["emissivity"])
     rad = lambda T: M.radiation(T, vr)  # phase-dependent emittance (and lid, if metal.V has one)
 
-    def spots(Tref):  # radiation, evaporation heat, Al and total mass flux, temperature of the spots, from the top cell
+    def spots(Tref, dTs):  # radiation, evaporation heat, Al and total mass flux, temperature of the spots, from the top cell
         Tp = -_sp(-(Tref[-1] + jnp.clip(melt_fraction(Tref[-1]), 0, 1) * dTs - Tb), 10.0) + Tb  # pinned at boiling (soft min)
         al, m, e = evap(Tp, p)
         return rad(Tp), e, al, m, Tp
 
     def losses(T, sp):  # per unit top area; the spot part ``sp`` is taken at the start of the step (it is stiff near boiling)
         al0, m0, e0 = evap(T[-1], p)
-        mix = lambda x0, x1: (1 - a_spot) * x0 + a_spot * x1
+        mix = lambda x0, x1: (1 - cover) * x0 + cover * x1
         return mix(rad(T[-1]), sp[0]), mix(e0, sp[1]), mix(al0, sp[2]), mix(m0, sp[3]), sp[4]
 
     hcon = lambda T: p["h"] + jnp.clip(melt_fraction(T[0]), 0, 1) * (p.get("h_liquid", p["h"]) - p["h"])  # two-state contact (pool.Pool)
 
-    def rhs(T, k, on, sp):  # net heat into each cell per unit top area, W/m2; k lagged one step, contact state hcon(T) implicit
+    def rhs(T, k, on, sp, s=1.0):  # net heat into each cell per unit top area, W/m2; k lagged one step, contact state hcon(T) implicit
         kf = 2 * k[1:] * k[:-1] / (k[1:] + k[:-1])
         F = -kf * (T[1:] - T[:-1]) / dz  # upward flux through internal faces
         top, ev, *_ = losses(T, sp)
         base = (T[0] - Tw) / (1 / hcon(T) + p.get("R_seat", V.get("R_seat", 0.0)) + 0.5 * dz / k[0])
         side = rad(T) * 2 * dz / R
         net = jnp.concatenate([-F, jnp.zeros(1)]) + jnp.concatenate([jnp.zeros(1), F]) - side
-        return net.at[-1].add(on * power / A - top - ev).at[0].add(-base), base, side
+        return net.at[-1].add(on * s * power / A - top - ev).at[0].add(-base), base, side
 
     idx = jnp.arange(n)
 
-    def step(carry, dt):
+    def step(carry, inputs):
         T0_, t = carry
+        dt, s = inputs
+        dTs = jnp.where(s > 0.0, superheat(jnp.max(q_peak) * jnp.where(s > 0.0, s, 1.0) + 1.0), 0.0)
         on = jnp.clip((t_on - t) / dt, 0.0, 1.0)  # share of the step with the arc on (differentiable in t_on)
-        k, h0, sp = kcell(T0_), enthalpy(T0_), spots(T0_)
-        res = lambda T: rho * dz * (enthalpy(T) - h0) / dt - rhs(T, k, on, sp)[0]
+        k, h0, sp = kcell(T0_), enthalpy(T0_), spots(T0_, dTs)
+        res = lambda T: rho * dz * (enthalpy(T) - h0) / dt - rhs(T, k, on, sp, s)[0]
         def newton(_, T):  # one Newton sweep with a three-point backtracking on the largest residual
             cols = jnp.stack([jax.jvp(res, (T,), ((idx % 3 == c).astype(float),))[1] for c in range(3)])
             pick = lambda off: cols[(idx + off) % 3, idx]  # J[i, i+off] sits in the column coloured (i+off) % 3
@@ -339,14 +345,15 @@ def column(R, H, power, q_peak, n_spots, a_spot, t_on, p, t_end=150.0, n=32, T0=
         T = jax.lax.fori_loop(0, NEWTON, newton, T0_)
         err = jnp.max(jnp.abs(res(T))) * dt / (rho * dz * V["cp_liq"])  # left-over residual in kelvin
         f = jnp.clip(melt_fraction(T), 0, 1)
-        _, base, side = rhs(T, k, on, sp)
+        _, base, side = rhs(T, k, on, sp, s)
         rad, ev, al, mt, _ = losses(T, sp)
-        Tp = spots(T)[4]
+        Tp = spots(T, dTs)[4]
         out = jnp.stack([t + dt, jnp.mean(f), jnp.sum(1 - f) * dz, T[-1], Tp, rad * A, ev * A, base * A, jnp.sum(side) * A, al * A, mt * A,
                          jnp.sum(f * T) / jnp.maximum(jnp.sum(f), 1e-9), on, err, rho * dz * A * jnp.sum(enthalpy(T))])
         return (T, t + dt), out
 
-    _, hist = jax.lax.scan(step, (jnp.full(n, T0), jnp.zeros(())), jnp.asarray(time_grid(t_end)))
+    steps = jnp.asarray(time_grid(t_end))
+    _, hist = jax.lax.scan(step, (jnp.full(n, T0), jnp.zeros(())), (steps, jnp.broadcast_to(scale, steps.shape)))
     return hist
 
 
