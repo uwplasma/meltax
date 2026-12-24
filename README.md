@@ -44,7 +44,7 @@ meltax examples/spot_weld.toml
 - A case is one TOML file. The run writes `results/<case>/`: `summary.json` (scalars and history),
   `fields.npz` (fields) and, for arcs, `maps.npz` (heat flux, current and pressure on the anode).
 - It also draws figures and a movie there: temperature, melt front and flow, and how they change in time.
-  `--no-plots` turns this off and `meltax results/<case>` draws them again. Steady arc runs have figures only.
+  `meltax results/<case>` draws them again and `--no-plots` turns them off. Steady arc runs have figures only.
 - Any input can be overridden on the command line:
 
 ```bash

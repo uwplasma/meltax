@@ -256,9 +256,10 @@ def test_the_view_narrows_to_a_small_melt():
     x, z = np.linspace(-9.5e-3, 9.5e-3, 20), np.linspace(0.5e-3, 9.5e-3, 10)
     f, top = np.zeros((20, 10)), np.zeros((20, 20))
     f[9:11, -1], top[9:11, 9:11] = 1.0, 1.0
-    v = plots._pool_view(dict(R=1e-2, H=1e-2), dict(x=x, z=z), f, top)
+    d = dict(x=x, y=x, z=z, metal=np.hypot(x[:, None], x[None, :]) <= 1e-2)
+    v = plots._pool_view(dict(R=1e-2, H=1e-2), d, f, top)
     assert v["half"] < 4 and v["z0"] > 5
-    assert plots._pool_view(dict(R=1e-2, H=1e-2), dict(x=x, z=z), 0 * f, 0 * top)["z0"] == 0
+    assert plots._pool_view(dict(R=1e-2, H=1e-2), d, 0 * f, 0 * top)["z0"] == 0
 
 
 def test_radial_mean_of_an_axisymmetric_field():

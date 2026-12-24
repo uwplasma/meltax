@@ -35,10 +35,10 @@ with the name of the key. Results go to `results/<case>[_<overrides>]/`:
 
 ## Figures and movie
 
-A run draws its own results. `--no-plots` turns this off, and giving a result folder draws it again:
+A run draws its own results, and giving its result folder draws them again:
 
 ```bash
-meltax examples/spot_weld.toml --no-plots
+meltax examples/spot_weld.toml
 meltax results/spot_weld
 ```
 
@@ -50,7 +50,9 @@ meltax results/spot_weld
 
 The movie is an MP4 and needs `ffmpeg`; without it the run makes the figures only.
 The moving streaks show the direction of the flow: they step a fixed number of pixels per frame, not by the movie's clock.
-A run made with `--no-plots` (or from Python without `frames`) does not keep the grid, so drawing it later gives no section figure or movie.
+`--no-plots` turns the drawing off, and less is stored. Of such a run, a pool or coupled case can later be drawn as
+`history.png` only (without depth and width), and an arc as its figures without the movie. The same holds for runs from
+Python without `frames`.
 
 ## From Python
 
