@@ -1,4 +1,6 @@
 """Verification of meltax.pool against closed-form answers."""
+import gc
+
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -11,6 +13,14 @@ from meltax import metal as M
 from meltax import pool as P
 
 ZERO = lambda n: (lambda t: jnp.zeros(n))
+
+
+@pytest.fixture(autouse=True)
+def _release_each_pool():
+    """Each pool compiles its own march, up to 4 GB with JAX 0.4.38: release it after every test, not after the module."""
+    yield
+    jax.clear_caches()
+    gc.collect()
 
 
 def test_segment_is_an_infinite_wire_in_the_limit():
