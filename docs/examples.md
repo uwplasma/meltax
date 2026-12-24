@@ -127,6 +127,6 @@ The same run coloured by flow speed, as the pool deepens and the flow organises 
 
 ## The furnace application
 
-`examples/alloybot/` holds the arc and pool cases of the furnace, a reduced model of the button for design studies
-(milliseconds per evaluation, differentiable, with priors on inputs the paper does not give), and a web page that
-serves it. Its README describes each file.
+`examples/alloybot/` holds the arc and pool cases of the furnace and a reduced model of the button for design studies
+(milliseconds per evaluation, differentiable, with priors on inputs the paper does not give). Its README describes
+each file; the interactive AlloyBot calculator and web site live in `alloybot-arc-confinement`.
