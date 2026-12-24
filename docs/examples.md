@@ -20,7 +20,7 @@ The figures and movies on this page come from such runs.
 | `free_arc.toml`, `thermionic_arc.toml`, `cathode_pair.toml` | `fields.png`, `anode.png`, `history.png` (with `arc.local_time=false` also `movie.mp4`) |
 | `spot_weld.toml`, `pool_free_surface.toml`, `alloybot/pool_*.toml` | `section.png`, `history.png`, `movie.mp4` |
 | `tin_melting.toml` | `section.png`, `history.png`, `movie.mp4` (section only) |
-| `coupled_spot.toml` | `section.png`, `history.png`, `exchange.png`, `arc.png`, `anode.png`, `movie.mp4` |
+| `coupled_spot.toml` | `section.png`, `history.png`, `arc.png`, `anode.png`, `movie.mp4` |
 | `alloybot/arc_*.toml` | `fields.png`, `anode.png`, `history.png`, `movie.mp4` |
 
 ## Free-burning arc

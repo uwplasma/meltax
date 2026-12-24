@@ -553,19 +553,6 @@ def arc_history(out, s, title):
     fig.savefig(out / "history.png")
 
 
-def exchange_figure(out, s, title):
-    """What the arc and the pool exchange: heat, voltage and the temperature of the anode."""
-    h = s["history"]
-    t = _series(h, "t")
-    fig = _figure(12, 3.8, layout="constrained")
-    ax = fig.subplots(1, 3)
-    _curves(ax[0], t, {"arc to anode plane": _series(h, "heat_arc", 1e-3), "onto the metal": _series(h, "heat_metal", 1e-3)}, "heat passed to the pool", "kW", "t (s)")
-    _curves(ax[1], t, {"voltage": _series(h, "volts")}, "arc voltage", "V", "t (s)")
-    _curves(ax[2], t, {"metal, peak": _series(h, "T_max"), "anode plane of the arc, peak": _series(h, "anode_T_max")}, "temperature passed back", "K", "t (s)")
-    fig.suptitle(title, x=0.01, ha="left")
-    fig.savefig(out / "exchange.png")
-
-
 # ------------------------------------------------------------------------------------------------ movie
 def _times(t, n):
     """Index pairs and weights that play the snapshot times t uniformly over n video frames."""
@@ -737,8 +724,6 @@ def draw(out):
             pool_figures(out, s, d, title), pool_history(out, s, d, frames, title)
             names += ["section.png", "history.png"]
             if kind == "coupled":
-                exchange_figure(out, s, title)
-                names.append("exchange.png")
                 if m:
                     arc_figures(out, s, m, title, "arc.png"), anode_figure(out, s, m, title)
                     names += ["arc.png", "anode.png"]

@@ -46,7 +46,7 @@ meltax results/spot_weld
 |---|---|---|
 | arc | `fields.png`: temperature, flow, current density and potential; `anode.png`: heat flux and current into the anode; `history.png` | time-accurate runs (`arc.local_time=false`): temperature and flow on the electrode plane and above the anode |
 | pool | `section.png`: temperature, melt front and flow; `history.png`: melted fraction, surface temperature, power balance, depth and width | the melt front and the flow, section and top surface |
-| coupled | the pool figures, `arc.png`, `anode.png` and `exchange.png`: what the arc and the pool pass to each other | as for a pool |
+| coupled | the pool figures, `arc.png` and `anode.png` | as for a pool |
 
 The movie is an MP4 and needs `ffmpeg`; without it the run makes the figures only.
 

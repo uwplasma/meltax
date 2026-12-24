@@ -34,7 +34,7 @@ samples = 1
 """
 FOUR = ["ring.n=4", "ring.radius=3e-3", "ring.gap=3e-3", "ring.tilt=35", "ring.phase=45", "arc.currents=[50.0, 50.0, 50.0, 50.0]"]
 FIGURES = {"arc": {"fields.png", "anode.png", "history.png"}, "pool": {"section.png", "history.png"},
-           "coupled": {"section.png", "history.png", "exchange.png", "arc.png", "anode.png"}}
+           "coupled": {"section.png", "history.png", "arc.png", "anode.png"}}
 
 
 @pytest.fixture
