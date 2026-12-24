@@ -30,6 +30,8 @@ import numpy as np
 from meltax import metal as M
 from meltax import theory as T
 
+from . import design as Dm
+
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]  # the repository: results/ and site/ are read from there
 RESULTS = ROOT / "results"
@@ -47,19 +49,17 @@ PARAMS.update({
     "rod": ("Rod diameter", "mm", 3.2, (1.0, 6.4), (2.4, 4.0), "assumed", "common welding rod, 60 deg cone, drawn in the scene, with no effect on the estimates because it enters only the arc model", 1e-3),
     "pressure": ("Argon pressure", "kPa", 101.325, (50.0, 200.0), (50.0, 105.0), "assumed", "1 atm, which sets the boiling point and the evaporation, and the arc closed forms use 1 atm gas tables", 1e3),
     "volume": ("Button volume", "cm3", 3.4, (0.3, 60.0), (1.0, 25.0), "published", "1-5 cm3 basic crucible (3.4 shown), 25 cm3 large crucible", 1e-6),
-    "h_contact": ("Solid contact conductance (skull on copper)", "W/m2K", 1.6e3, (100.0, 1e5), (3e2, 1e4), "inferred", "posterior median from AlloyBot's published observations (results/design/posterior.json), with literature values of 1e3-1e4 after solid contact (Wang & Matthys, OSTI 462604) and 300 for a VAR ingot bottom", 1.0),
-    "h_liquid": ("Liquid contact conductance (molten bottom on copper)", "W/m2K", 3.1e4, (100.0, 1e5), (1e4, 1e5), "inferred", "posterior median from AlloyBot's published observations (results/design/posterior.json), with literature values of 1e4-1e5 for liquid metal on copper (Wang & Matthys)", 1.0),
+    "h_contact": ("Solid contact conductance (skull on copper)", "W/m2K", float(f"{Dm.NOMINAL['h']:.3g}"), (100.0, 1e5), (3e2, 1e4), "inferred", "design.NOMINAL: posterior median from the published observations, one with an assumed current and time, with literature values of 1e3-1e4 after solid contact (Wang & Matthys, OSTI 462604) and 300 for a VAR ingot bottom", 1.0),
+    "h_liquid": ("Liquid contact conductance (molten bottom on copper)", "W/m2K", float(f"{Dm.NOMINAL['h_liquid']:.3g}"), (100.0, 1e5), (1e4, 1e5), "inferred", "design.NOMINAL: posterior median from the published observations, one with an assumed current and time, with literature values of 1e4-1e5 for liquid metal on copper (Wang & Matthys)", 1.0),
     "emissivity": ("Emissivity of the solid", "1", M.V["emissivity"], (0.05, 1.0), (M.P["emissivity"][1], M.P["emissivity"][2]), "literature", M.P["emissivity"][3], 1.0),
     "emissivity_liquid": ("Emissivity of the liquid", "1", M.V["emissivity_liquid"], (0.05, 1.0), (M.P["emissivity_liquid"][1], M.P["emissivity_liquid"][2]), "literature", M.P["emissivity_liquid"][3], 1.0),
-    "t_melt": ("Arc time per melt", "s", 120.0, (0.5, 600.0), (10.0, 150.0), "published", "2 min cycles (vapour test), and 20 s is the shortest arc time that melts most cases of a 3.4 cm3 button (results/design/optimise.md)", 1.0),
+    "t_melt": ("Arc time per melt", "s", 120.0, (0.5, 600.0), (10.0, 150.0), "published", "2 min cycles (vapour test)", 1.0),
     "n": ("Grid cells across (local 3-D run)", "cells", 16.0, (8.0, 48.0), (24.0, 48.0), "numerical", "used only by the 3-D run on the local server, where results use 24-48 cells and coarser runs are qualitative", 1.0),
 })
 ALLOYS = {"Ti-6Al-4V": {}}  # name: overrides of alloybot.metal.V; add an alloy as a full property set here
 PRESETS = {"4 x 115 A": [115.0] * 4, "50/20/30/40 A stepped": [50.0, 20.0, 30.0, 40.0], "single electrode": [460.0, 0.0, 0.0, 0.0]}
 # unknown inputs behind the interval: nominal, low, high, label, unit, source (design.PRIOR for the design model)
 def _prior(k, label, unit):
-    from . import design as Dm
-
     lo, hi, _, src = Dm.PRIOR[k]
     f = RESULTS / "design" / "posterior.json"  # nominal = posterior median, as in design.NOMINAL for the constrained inputs
     q = json.loads(f.read_text())["params"].get(k) if f.exists() else None
@@ -94,7 +94,7 @@ OUTPUTS = {
                    "in the simulations the four-arc flow does not reach a steady state. The dominant period is 1.67 ms at 0.2 mm, 1.64 ms at 0.14 mm and 1.63 ms at 0.1 mm, converged in the grid to about 3 %, and its mechanism is not identified. Per-electrode voltages are 22.6 +- 8.6 V on three electrodes and 10.5 +- 1.3 V on the fourth, the period is 2.34 ms at 4 x 80 A and about 1.19 ms at 4 x 150 A, and the flow is steady at a 3 mm gap (results/arc/README.md). At other currents the value shown is the 115 A period scaled by 1/I, which the 80 A and 150 A runs follow within 7 %. A line near 0.5 kHz overlaps mains-rectifier harmonics. It is tested by f proportional to I over three or more currents, its absence with one or two arcs, and phase offsets between electrodes",
                    r"\tau\approx\tau_{115}\,(115\,{\rm A}/\bar I)", G_ARC, "scale"),
     "volts": ("Arc voltage, current-weighted", "V", 1.0, "reduced model", "fitted to the 3-D arc runs", "anode heat per ampere over the anode share eta (design.arc)", r"V=\frac{Q(I)}{\eta I}", G_ARC, "scale"),
-    "P_anode": ("Arc heat at the anode, all electrodes", "W", 1.0, "reduced model", "fitted to the 3-D arc runs (9 % rms)", "fit to the arc-model anode heat, q115 (I/115 A)^b (gap/5 mm)^g x qa (design.arc_fit)", r"Q=\sum_k I_k\,q_{115}(I_k/115)^{b}(g/5\,{\rm mm})^{\gamma}q_a", G_HEAT, "scale"),
+    "P_anode": ("Arc heat at the anode, all electrodes", "W", 1.0, "reduced model", "fitted exactly to two 3-D arc runs, no independent check", "fit to the arc-model anode heat, q115 (I/115 A)^b (gap/5 mm)^g x qa (design.arc_fit)", r"Q=\sum_k I_k\,q_{115}(I_k/115)^{b}(g/5\,{\rm mm})^{\gamma}q_a", G_HEAT, "scale"),
     "landed": ("Arc heat landing on the button", "W", 1.0, "reduced model", "", "two-Gaussian spread of the anode map at the arc feet, the part over the button (design.arc)", r"P=Q\,[w f(R,r_f,s_1)+(1-w)f(R,r_f,s_2)]", G_HEAT, "volume"),
     "q_peak": ("Peak heat flux of one spot", "MW/m2", 1e-6, "reduced model", "3-D arc flux width is 10-55 % narrower than measured", "narrow Gaussian of the fitted spread (design.arc)", r"q=Q_k w/(2\pi s_1^2)", G_HEAT, "scale"),
     "P_hearth": ("Into the water-cooled hearth at arc-off", "W", 1.0, "reduced model", "", "through the skull and the two-state contact (design.column)", r"P_h=A\,(T_0-T_w)/(1/h+\Delta z/2k)", G_HEAT, "h_contact"),
@@ -211,8 +211,6 @@ def design_params(s, u):
 
 def reduced(s, u):
     """All outputs in SI: design.predict for the button and the arc heat, theory's closed forms for the arc and the flow."""
-    from . import design as Dm
-
     I = np.array([s[f"I{k}"] for k in range(1, 5)])
     Itot, Imax, nact = I.sum(), I.max(), int((I > 0.5).sum())
     d = {k: float(v) for k, v in Dm.predict(design_params(s, u), tuple(float(x) for x in I), float(s["t_melt"]), float(s["volume"])).items()}
