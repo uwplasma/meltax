@@ -1,4 +1,4 @@
-"""Does a time-varying current I(t) save energy over constant current? python examples/alloybot/waveform.py
+"""Gradient search over a time-varying current I(t), next to two constant-current searches. python examples/alloybot/waveform.py
 
 Four equal electrodes, piecewise-constant current I(t) in [80, 115] A (the fitted current range of design.FIT_RUNS,
 80 and 115 A per electrode; no extrapolation below 80 A or above 115 A) over K = 10 equal-duration segments of an arc
@@ -14,6 +14,12 @@ Three arms are compared under both arc-heat fits (schedule.LAWS: newer bq = -0.2
 
 All candidate selection uses training hard feasibility ONLY (TRAIN_SEED = 0). Frozen winners are evaluated ONCE on a
 fresh untouched evaluation seed (EVAL_SEED = 2).
+
+What the table does not show: whether a varying current can save energy. The arms stop on different criteria. The ladder
+stops at the shortest feasible time found by bisection on the hard training share. The two gradient searches minimise a
+smooth penalty, and the hard share they attain can lie above TARGET, at a higher energy. Where the ladder has the lowest
+energy, a lower-energy feasible constant was available under the hard training criterion. That says nothing about the
+best waveform.
 """
 import sys
 from pathlib import Path
@@ -328,6 +334,7 @@ def main(volume=S.VOLUME):
         )
         sel_label = var_res["start"] if var_res.get("selection_valid", False) else "NONE"
         print(f"  {law} fit: {cmp['verdict']}; {cmp_vs_ladder['verdict']}; selected={sel_label}; starts=[{starts_summary}]; attained I range = [{iv.min():.1f}, {iv.max():.1f}] A; I(t) = {[round(float(x), 1) for x in iv]}")
+    print("The arms stop on different criteria, so these differences do not show whether a varying current can save energy (see the top of this file).")
 
 
 if __name__ == "__main__":
