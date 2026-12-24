@@ -890,7 +890,7 @@ def step(cfg: Arc, geo, s: State, em):
     mach = jnp.where(mach2 > 0, jnp.sqrt(jnp.where(mach2 > 0, mach2, 1.0)), 0.0)  # cells at rest (the rods) keep reverse derivatives finite
     rad_stiff = -4 * jnp.pi * cfg.radiation_scale * (gas(s.T + 50.0)["nec"] - pr["nec"]) / 50.0 / (rho * pr["cp"])  # d(rate)/dT
     mon = dict(energy=jnp.sum(g * sum(terms.values()) * vol) / jnp.sum(g * terms["joule"] * vol), dt=dt, t_max=jnp.max(g * T), t_rod=jnp.max((1 - g) * T), u_max=jnp.max(jnp.abs(u)), volts=em["volts_axis"] if cfg.cathode == "plane" else em["volts"],
-               change=jnp.max(jnp.abs(T - s.T)), pcg_phi=em["pcg"], pcg_p=iterations, pcg_phi_status=em["pcg_status"], pcg_p_status=status,
+               change=jnp.max(jnp.abs(T - s.T)), pcg_phi=em["pcg"], pcg_p=iterations, pcg_phi_status=em.get("pcg_status", jnp.asarray(CONVERGED, dtype=jnp.int32)), pcg_p_status=status,
                t_min=jnp.min(jnp.where(g > 0, T, jnp.inf)), rho_min=jnp.min(jnp.where(g > 0, pr1["rho"], jnp.inf)), mach=jnp.max(g * mach), where=jnp.argmax(g * mach) * 1.0, where_dT=jnp.argmax(g * jnp.abs(T - s.T)) * 1.0,
                cfl_u=dt * jnp.max(g * speed), cfl_visc=dt * jnp.max(g * inv_d2 * pr["mu"] / rho), dtT_ratio=jnp.max(g * dt_T) / dt, dt_ratio=dt / dt_flow, mass=mass, drho_dt=jnp.max(jnp.abs(drho_dt)),
                capped=jnp.sum(g * (jnp.abs(T - s.T) > 0.999 * cfg.dT_max)) * 1.0, src_rad=jnp.max(g * dt_T * jnp.maximum(-rad_stiff, 0.0)),
