@@ -30,6 +30,8 @@ import numpy as np
 from meltax import metal as M
 from meltax import theory as T
 
+from . import design as Dm
+
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]  # the repository: results/ and site/ are read from there
 RESULTS = ROOT / "results"
@@ -47,8 +49,8 @@ PARAMS.update({
     "rod": ("Rod diameter", "mm", 3.2, (1.0, 6.4), (2.4, 4.0), "assumed", "common welding rod, 60 deg cone, drawn in the scene, with no effect on the estimates because it enters only the arc model", 1e-3),
     "pressure": ("Argon pressure", "kPa", 101.325, (50.0, 200.0), (50.0, 105.0), "assumed", "1 atm, which sets the boiling point and the evaporation, and the arc closed forms use 1 atm gas tables", 1e3),
     "volume": ("Button volume", "cm3", 3.4, (0.3, 60.0), (1.0, 25.0), "published", "1-5 cm3 basic crucible (3.4 shown), 25 cm3 large crucible", 1e-6),
-    "h_contact": ("Solid contact conductance (skull on copper)", "W/m2K", 1.6e3, (100.0, 1e5), (3e2, 1e4), "inferred", "posterior median from AlloyBot's published observations (results/design/posterior.json), with literature values of 1e3-1e4 after solid contact (Wang & Matthys, OSTI 462604) and 300 for a VAR ingot bottom", 1.0),
-    "h_liquid": ("Liquid contact conductance (molten bottom on copper)", "W/m2K", 3.1e4, (100.0, 1e5), (1e4, 1e5), "inferred", "posterior median from AlloyBot's published observations (results/design/posterior.json), with literature values of 1e4-1e5 for liquid metal on copper (Wang & Matthys)", 1.0),
+    "h_contact": ("Solid contact conductance (skull on copper)", "W/m2K", float(f"{Dm.NOMINAL['h']:.3g}"), (100.0, 1e5), (3e2, 1e4), "inferred", "design.NOMINAL: posterior median from the published observations, one with an assumed current and time, with literature values of 1e3-1e4 after solid contact (Wang & Matthys, OSTI 462604) and 300 for a VAR ingot bottom", 1.0),
+    "h_liquid": ("Liquid contact conductance (molten bottom on copper)", "W/m2K", float(f"{Dm.NOMINAL['h_liquid']:.3g}"), (100.0, 1e5), (1e4, 1e5), "inferred", "design.NOMINAL: posterior median from the published observations, one with an assumed current and time, with literature values of 1e4-1e5 for liquid metal on copper (Wang & Matthys)", 1.0),
     "emissivity": ("Emissivity of the solid", "1", M.V["emissivity"], (0.05, 1.0), (M.P["emissivity"][1], M.P["emissivity"][2]), "literature", M.P["emissivity"][3], 1.0),
     "emissivity_liquid": ("Emissivity of the liquid", "1", M.V["emissivity_liquid"], (0.05, 1.0), (M.P["emissivity_liquid"][1], M.P["emissivity_liquid"][2]), "literature", M.P["emissivity_liquid"][3], 1.0),
     "t_melt": ("Arc time per melt", "s", 120.0, (0.5, 600.0), (10.0, 150.0), "published", "2 min cycles (vapour test), and 20 s is the shortest arc time that melts most cases of a 3.4 cm3 button (results/design/optimise.md)", 1.0),
@@ -58,8 +60,6 @@ ALLOYS = {"Ti-6Al-4V": {}}  # name: overrides of alloybot.metal.V; add an alloy 
 PRESETS = {"4 x 115 A": [115.0] * 4, "50/20/30/40 A stepped": [50.0, 20.0, 30.0, 40.0], "single electrode": [460.0, 0.0, 0.0, 0.0]}
 # unknown inputs behind the interval: nominal, low, high, label, unit, source (design.PRIOR for the design model)
 def _prior(k, label, unit):
-    from . import design as Dm
-
     lo, hi, _, src = Dm.PRIOR[k]
     f = RESULTS / "design" / "posterior.json"  # nominal = posterior median, as in design.NOMINAL for the constrained inputs
     q = json.loads(f.read_text())["params"].get(k) if f.exists() else None
@@ -211,8 +211,6 @@ def design_params(s, u):
 
 def reduced(s, u):
     """All outputs in SI: design.predict for the button and the arc heat, theory's closed forms for the arc and the flow."""
-    from . import design as Dm
-
     I = np.array([s[f"I{k}"] for k in range(1, 5)])
     Itot, Imax, nact = I.sum(), I.max(), int((I > 0.5).sum())
     d = {k: float(v) for k, v in Dm.predict(design_params(s, u), tuple(float(x) for x in I), float(s["t_melt"]), float(s["volume"])).items()}
