@@ -20,8 +20,8 @@ ARGON = ("#0d0a14", "#170c33", "#2c1469", "#4b27b8", "#6846ec", "#8067ff", "#a6a
 LIQUID = ("#4a0f0c", "#7c1a0c", "#ad2c0b", "#d8470f", "#f26f1d", "#ff9f3a", "#ffd08a", "#fff4da")
 SOLID = ("#20222e", "#3a3f52", "#5a6178", "#868da3")
 STYLE = {"figure.facecolor": NIGHT, "axes.facecolor": NIGHT, "savefig.facecolor": NIGHT, "text.color": INK,
-         "axes.labelcolor": SOFT, "axes.edgecolor": "#4a4458", "xtick.color": SOFT, "ytick.color": SOFT, "font.size": 10,
-         "axes.titlesize": 11, "axes.titlelocation": "left", "axes.spines.top": False, "axes.spines.right": False,
+         "axes.labelcolor": SOFT, "axes.edgecolor": "#4a4458", "xtick.color": SOFT, "ytick.color": SOFT, "font.size": 12,
+         "axes.titlesize": 13, "axes.titlelocation": "left", "axes.spines.top": False, "axes.spines.right": False,
          "grid.color": "#2a2536", "lines.linewidth": 2.0, "legend.frameon": False}
 
 
@@ -227,19 +227,41 @@ def _pool_view(s, d):
     row = metal[:, j - 1] | metal[:, j]
     half = x[row].max() + 0.5 * (x[1] - x[0])  # the wall of the section (the staircase of the cells)
     round_top = not metal.all() and len(y) >= 8
-    return dict(x=x, y=y, z=z, R=R, H=H, metal=metal, row=row, half=half, top=len(y) >= 8, round=round_top)
+    return dict(x=x, y=y, z=z, R=R, H=H, metal=metal, row=row, half=half, z0=0.0, r=R if round_top else half, top=len(y) >= 8, round=round_top)
+
+
+def _zoom(v, f, f_top):
+    """Narrow the view `v` to the melt when it is small against the metal: f[..., x, z] and f_top[..., x, y] are the
+    liquid fractions of the section and the top over the run."""
+    liquid = (np.asarray(f) > 0.5).reshape(-1, len(v["x"]), len(v["z"])).any(0) & v["row"][:, None]
+    top = (np.asarray(f_top) > 0.5).reshape(-1, len(v["x"]), len(v["y"])).any(0) & v["metal"]
+    if not liquid.any():
+        return v
+    reach = np.hypot(*np.meshgrid(v["x"], v["y"], indexing="ij"))[top].max() if top.any() else np.abs(v["x"])[liquid.any(1)].max()
+    half = 1.7 * (reach + v["x"][1] - v["x"][0])
+    if half > 0.7 * v["half"]:
+        return v
+    depth = v["H"] - v["z"][liquid.any(0)].min()
+    return dict(v, half=half, r=half, z0=max(0.0, v["H"] - float(np.clip(2.2 * depth, 2 * half / 3, 2 * half / 1.6))))
+
+
+def _disc(v, top):
+    """Cover (0 to 1) of the round button on the pixels of the top view."""
+    if not v["round"]:
+        return np.ones((len(top.pb), len(top.pa)), np.float32)
+    px = (top.lim[1] - top.lim[0]) / len(top.pa)
+    return np.clip((v["R"] - np.hypot(*np.meshgrid(top.pa, top.pb))) / px + 0.5, 0, 1).astype(np.float32)
 
 
 def _section(v, width, height=None):
     """Rasters of the section (`width` x `height` pixels, by default with square pixels) and of the top surface."""
-    h = height or max(int(round(width * v["H"] / (2 * v["half"]))), 24)
-    sec = Raster(v["x"], v["z"], width, h, (-v["half"], v["half"], 0.0, v["H"]), np.repeat(v["row"][:, None], len(v["z"]), 1))
+    h = height or max(int(round(width * (v["H"] - v["z0"]) / (2 * v["half"]))), 24)
+    sec = Raster(v["x"], v["z"], width, h, (-v["half"], v["half"], v["z0"], v["H"]), np.repeat(v["row"][:, None], len(v["z"]), 1))
     if not v["top"]:
         return sec, None, None
-    r = v["R"] if v["round"] else v["half"]
-    top = Raster(v["x"], v["y"], h, h, (-r, r, -r, r), v["metal"])
-    disc = np.clip((r - np.hypot(*np.meshgrid(top.pa, top.pb))) / (2 * r / h) + 0.5, 0, 1) if v["round"] else np.ones((h, h))
-    return sec, top, disc.astype(np.float32)
+    top = Raster(v["x"], v["y"], h, h, (-v["r"], v["r"], -v["r"], v["r"]), v["metal"])
+    disc = _disc(v, top)
+    return sec, top, disc
 
 
 def _T_range(s, T, f):
@@ -250,12 +272,17 @@ def _T_range(s, T, f):
 
 
 def melt_size(v, f):
-    """Depth and width (mm) of the liquid in the section y = 0 of liquid fraction f[..., x, z]."""
-    z = np.asarray(v["z"])
-    bottom = np.concatenate([[0.0], 0.5 * (z[1:] + z[:-1])])
-    liq = (np.asarray(f) > 0.5) & v["row"][:, None]
-    depth = np.where(liq.any(-2).any(-1), v["H"] - bottom[np.argmax(liq.any(-2), -1)], 0.0)
-    return depth, liq[..., -1].sum(-1) * (v["x"][1] - v["x"][0])
+    """Depth and width (mm) of the liquid in the section y = 0 of liquid fraction f[..., x, z], read where the fraction,
+    linear between cell centres, crosses one half."""
+    x, z = np.asarray(v["x"]), np.asarray(v["z"])
+    zz = np.linspace(0.0, v["H"], 1001)
+    xx = np.linspace(x[0] - 0.5 * (x[1] - x[0]), x[-1] + 0.5 * (x[1] - x[0]), 1001)
+    depth, width = [], []
+    for g in np.where(v["row"][:, None], np.asarray(f), 0.0).reshape(-1, len(x), len(z)):
+        deep = np.interp(zz, z, g.max(0)) > 0.5
+        depth.append(v["H"] - zz[np.argmax(deep)] if deep.any() else 0.0)
+        width.append((np.interp(xx[:-1] + 0.5 * (xx[1] - xx[0]), x, g[:, -1]) > 0.5).sum() * (xx[1] - xx[0]))
+    return np.array(depth), np.array(width)
 
 
 def _series(history, key, scale=1.0):
@@ -278,7 +305,7 @@ def _bar(fig, ax, cmap, lo, hi, label, norm=None):
 
     cax = ax.inset_axes([1.02, 0.0, 0.035, 1.0])
     fig.colorbar(ScalarMappable(norm or Normalize(lo, hi), cmap), cax=cax, label=label)
-    cax.tick_params(labelsize=8)
+    cax.tick_params(labelsize=10)
 
 
 def _lines(ax, t, curves, title, ylabel, xlabel, log=False):
@@ -289,31 +316,33 @@ def _lines(ax, t, curves, title, ylabel, xlabel, log=False):
     if len(curves) > 1:
         lo, hi = ax.get_ylim()
         ax.set_ylim(lo, hi * (hi / lo) ** 0.3 if log else hi + 0.4 * (hi - lo))  # room for the legend above the curves
-        ax.legend(fontsize=8, ncols=2, loc="upper left")
+        ax.legend(fontsize=10, ncols=2, loc="upper left")
 
 
 def _melt_axes(fig, ax, rgb, r, T_range, U, live, title, xlabel, ylabel):
     """A temperature image with the melt front, flow arrows and a key."""
     ax.imshow(rgb.astype(np.uint8), extent=r.lim, interpolation="bilinear")
-    n = max(1, len(r.a) // 20), max(1, len(r.b) // 12)
-    u = np.where(live, U, np.nan)[:, n[0] // 2:: n[0], n[1] // 2:: n[1]]
+    shown = [np.nonzero((c >= lo) & (c <= hi))[0] for c, lo, hi in ((r.a, *r.lim[:2]), (r.b, *r.lim[2:]))]
+    pick = [i[max(1, len(i) // k) // 2:: max(1, len(i) // k)] for i, k in zip(shown, (20, 10))]
+    u = np.where(live, U, np.nan)[:, pick[0]][:, :, pick[1]]
     speed = np.hypot(*u)
     if np.isfinite(speed).any() and np.nanmax(speed) > 0:
         ref = float(np.nanpercentile(speed, 95))
-        q = ax.quiver(r.a[n[0] // 2:: n[0]], r.b[n[1] // 2:: n[1]], u[0].T, u[1].T, color="w", scale=ref * 14, width=0.003, edgecolor="#201018", linewidth=0.4)
-        ax.quiverkey(q, 0.72, 1.04, ref, f"{1e3 * ref:.3g} mm/s", labelpos="E", coordinates="axes", fontproperties=dict(size=8))
+        q = ax.quiver(r.a[pick[0]], r.b[pick[1]], u[0].T, u[1].T, color="w", scale=ref * 14, units="inches", scale_units="width", width=0.016, edgecolor="#201018", linewidth=0.3)
+        ax.quiverkey(q, 0.72, 1.04, ref, f"{1e3 * ref:.3g} mm/s", labelpos="E", coordinates="axes", fontproperties=dict(size=10))
     ax.set(title=title, xlabel=xlabel, ylabel=ylabel)
 
 
 def pool_figures(out, s, d):
     v = _pool_view(s, d)
-    sec, top, disc = _section(v, 900)
     j = len(v["y"]) // 2
     mid = lambda a: 0.5 * (a[..., j - 1, :] + a[..., j, :])
     T, f, U = d["T"], d["f"], d["U"]
     rng = _T_range(s, T[v["metal"]], f[v["metal"]])
-    aspect = v["H"] / (2 * v["half"])
-    fig = _figure(12.5 if v["top"] else 8.0, min(max(5.6 * aspect, 2.6), 7.0) + 1.2, layout="constrained")
+    v = _zoom(v, mid(f), f[..., -1])
+    sec, top, disc = _section(v, 900)
+    aspect = (v["H"] - v["z0"]) / (2 * v["half"])
+    fig = _figure(11.5 if v["top"] else 8.0, min(max(5.6 * aspect, 2.6), 7.0) + 1.2, layout="constrained")
     ax = fig.subplots(1, 2 if v["top"] else 1, squeeze=False, width_ratios=[1.0, min(max(aspect, 0.4), 1.0)] if v["top"] else None)[0]
     img = melt_image(sec(mid(T)), sec(mid(f), 0.8), rng)
     _melt_axes(fig, ax[0], img, sec, rng, mid(U[np.array([0, 2])]), mid(f) > 0.5, "section y = 0", "x (mm)", "height above hearth (mm)")
@@ -335,7 +364,7 @@ def pool_history(out, s, d, frames):
     fig = _figure(11, 9 if mixing else 6.4, layout="constrained")
     ax = fig.subplots(3 if mixing else 2, 2)
     _lines(ax[0, 0], t, [("melt", _series(h, "melt_fraction", 100))], "melted fraction of the metal", "%", "t (s)")
-    _lines(ax[0, 1], t, [("peak", _series(h, "T_max")), ("surface, hottest", _series(h, "T_surf_max")), ("surface, mean", _series(h, "T_surf_mean"))],
+    _lines(ax[0, 1], t, [("hottest cell", _series(h, "T_max")), ("surface, hottest", _series(h, "T_surf_max")), ("surface, mean", _series(h, "T_surf_mean"))],
            "temperature", "K", "t (s)")
     p = {k: _series(h, k, 1e-3) for k in ("P_arc", "P_hearth", "P_side", "P_rad")}
     _lines(ax[1, 0], t, [("arc, into the top", p["P_arc"]), ("hearth", p["P_hearth"]), ("top: radiation, evaporation", p["P_rad"]), ("side radiation", p["P_side"]),
@@ -385,13 +414,13 @@ def arc_figures(out, s, m, name="fields.png"):
     lim = (-v["reach"], v["reach"], 0.0, v["top"])
     aspect = v["top"] / (2 * v["reach"])
     r = Raster(v["a"], v["z"], 700, max(int(700 * aspect), 50), lim, ~v["solid"])
-    fig = _figure(15, max(4.0 * aspect, 1.8) + 1.0, layout="constrained")
+    fig = _figure(14, max(3.8 * aspect, 1.8) + 1.1, layout="constrained")
     ax = fig.subplots(1, 3, sharey=True)
     T = r(v["T"])
     ax[0].imshow(gas_image(T, (300.0, max(float(T.max()), 1e4))).astype(np.uint8), extent=lim, interpolation="bilinear")
     X, Z, rod = _rods(ax[0], r, v["solid"])
     cs = ax[0].contour(X, Z, np.where(rod > 0.3, np.nan, T) / 1e3, [10, 15], colors="w", linewidths=0.8)
-    ax[0].clabel(cs, fmt="%g kK", fontsize=7)
+    ax[0].clabel(cs, fmt="%g kK", fontsize=10)
     _bar(fig, ax[0], _ramp(ARGON), 0.3, max(float(T.max()), 1e4) / 1e3, "temperature (kK)")
     u = [r(c) for c in v["U"]]
     speed = np.where(rod > 0.3, np.nan, np.hypot(*u))
@@ -411,7 +440,7 @@ def arc_figures(out, s, m, name="fields.png"):
     ax[2].imshow(10**j, extent=lim, cmap="magma", norm=norm, interpolation="bilinear")
     phi = np.where(rod > 0.3, np.nan, r(m[f"phi_plane_{v['name']}"]))
     cs = ax[2].contour(X, Z, phi, 8, colors="w", linewidths=0.7, alpha=0.8)
-    ax[2].clabel(cs, fmt="%.0f V", fontsize=7)
+    ax[2].clabel(cs, fmt="%.0f V", fontsize=10)
     _rods(ax[2], r, v["solid"])
     _bar(fig, ax[2], "magma", 0, 0, "current density (A/m²)", norm=norm)
     for a, title in zip(ax, ("temperature", "flow speed and streamlines", "current density and potential")):
@@ -488,7 +517,7 @@ def _video(path, frames, fps=24):
         first = next(frames)
         h, w = first.shape[:2]
         p = subprocess.Popen(["ffmpeg", "-loglevel", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{w}x{h}", "-r", str(fps), "-i", "-",
-                              "-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(path)], stdin=subprocess.PIPE)
+                              "-c:v", "libx264", "-preset", "veryfast", "-crf", "25", "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(path)], stdin=subprocess.PIPE)
         p.stdin.write(first.tobytes())
         for f in frames:
             p.stdin.write(f.tobytes())
@@ -524,11 +553,11 @@ class Strip:
     def __init__(self, fig, t, curves, unit):
         self.t, self.axes, self.lines = t, [], []
         for k, (title, y) in enumerate(curves):
-            ax = fig.add_axes((0.055 + k * 0.32, 0.075, 0.27, 0.14))
+            ax = fig.add_axes((0.055 + k * 0.32, 0.085, 0.27, 0.14))
             line, = ax.plot(t, y, color=SERIES[k], lw=2)
-            ax.set_title(title, fontsize=10)
-            ax.tick_params(labelsize=8)
-            ax.set_xlabel(unit, fontsize=8, labelpad=1)
+            ax.set_title(title, fontsize=12)
+            ax.tick_params(labelsize=10)
+            ax.set_xlabel(unit, fontsize=10, labelpad=1)
             ax.grid(True, lw=0.5)
             self.axes.append(ax), self.lines.append(line)
 
@@ -572,20 +601,21 @@ def _times(t, n):
 
 def pool_movie(out, s, d, frames, n=192):
     v = _pool_view(s, d)
+    v = _zoom(v, frames["f"], frames["f_top"])
     fig = _figure(12.8, 7.2, dpi=100)
-    aspect = 2 * v["half"] / v["H"]
+    aspect = 2 * v["half"] / (v["H"] - v["z0"])
     ax, box = _place(fig, (60, 70, 650 if v["top"] else 1100, 420), aspect)
     sec, _, _ = _section(v, box[2], box[3])
     panels = [(ax, box, sec)]
-    ax.set(xlim=sec.lim[:2], ylim=(-0.06 * v["H"], v["H"]), title="section y = 0", xlabel="x (mm)", ylabel="height (mm)")
-    ax.axhspan(-0.06 * v["H"], 0, color=COPPER)
+    ax.set(xlim=sec.lim[:2], ylim=(v["z0"] or -0.06 * v["H"], v["H"]), title="section y = 0", xlabel="x (mm)", ylabel="height (mm)")
+    if not v["z0"]:  # the hearth
+        ax.axhspan(-0.06 * v["H"], 0, color=COPPER)
     rng = _T_range(s, frames["T"], frames["f"])
     disc = None
     if v["top"]:
         ax2, box2 = _place(fig, (790, 70, 360, 420), 1.0)
-        r = v["R"] if v["round"] else v["half"]
-        top = Raster(v["x"], v["y"], box2[2], box2[3], (-r, r, -r, r), v["metal"])
-        disc = np.clip((r - np.hypot(*np.meshgrid(top.pa, top.pb))) / (2 * r / box2[2]) + 0.5, 0, 1)[..., None] if v["round"] else 1.0
+        top = Raster(v["x"], v["y"], box2[2], box2[3], (-v["r"], v["r"], -v["r"], v["r"]), v["metal"])
+        disc = _disc(v, top)[..., None]
         panels.append((ax2, box2, top))
         ax2.set(xlim=top.lim[:2], ylim=top.lim[2:], title="top surface", xlabel="x (mm)", ylabel="y (mm)")
     for k, (stops, lo, hi, label) in enumerate(((LIQUID, *rng, "liquid (K)"), (SOLID, 300.0, rng[0], "solid (K)"))):
@@ -594,7 +624,7 @@ def pool_movie(out, s, d, frames, n=192):
 
         cax = fig.add_axes((0.915, 0.62 - 0.30 * k, 0.012, 0.25))
         fig.colorbar(ScalarMappable(Normalize(lo, hi), _ramp(stops)), cax=cax, label=label)
-        cax.tick_params(labelsize=8)
+        cax.tick_params(labelsize=10)
     h = s["history"]
     strip = Strip(fig, _series(h, "t"), [("melted (%)", _series(h, "melt_fraction", 100)), ("peak temperature (K)", _series(h, "T_max")),
                                          ("arc power (kW)", _series(h, "P_arc", 1e-3))], "t (s)")

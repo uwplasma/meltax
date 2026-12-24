@@ -140,7 +140,7 @@ def test_melt_depth_and_width_in_the_section():
     f = np.zeros((2, 3, 4))
     f[1, :2, 2:] = 1.0
     depth, width = plots.melt_size(v, f)
-    assert depth.tolist() == [0.0, 2.0] and width.tolist() == [0.0, 2.0]
+    assert depth == pytest.approx([0.0, 2.0], abs=0.01) and width == pytest.approx([0.0, 2.0], abs=0.01)
 
 
 def test_radial_mean_of_an_axisymmetric_field():
