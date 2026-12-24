@@ -218,8 +218,11 @@ def foot_radius(p):
 
 def arc(currents, p, R):
     """Per-electrode anode heat (W), voltage (V), landed heat on a button of radius R (W), peak flux per spot (W/m2),
-    and the electrode-water power (W). Zero current gives zero heat; the per-ampere laws are evaluated at >= 1 A."""
-    a, s = arc_fit(), spread_fit()
+    and the electrode-water power (W). Zero current gives zero heat; the per-ampere laws are evaluated at >= 1 A.
+    ``p`` may carry another heat law than arc_fit's and spread_fit's: q115, bq and w_spot."""
+    fit, spread = arc_fit(), spread_fit()
+    a = dict(fit, **{k: p[k] for k in ("q115", "bq") if k in p})
+    s = dict(spread, w=p.get("w_spot", spread["w"]))
     I = jnp.asarray(currents, float)
     Ic = jnp.maximum(I, 1.0)
     gq = (p["gap"] / 5e-3) ** a["gap_q"]
