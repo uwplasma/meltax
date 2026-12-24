@@ -31,7 +31,7 @@ import inspect
 import json
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
-from functools import lru_cache, partial
+from functools import lru_cache, partial, wraps
 from queue import SimpleQueue
 from typing import NamedTuple
 
@@ -251,9 +251,19 @@ def _jit(f, static_argnums):
     """jax.jit of f(cfg, ...) with the inputs placed for cfg.devices."""
     compiled = jax.jit(f, static_argnums=static_argnums)
 
-    def call(cfg, *args):
-        return compiled(cfg, *_place(cfg, args))
-    call.lower = lambda cfg, *args: compiled.lower(cfg, *_place(cfg, args))
+    def placed(cfg, args, kwargs):  # arguments given by name stay given by name
+        args, kwargs = _place(cfg, (args, kwargs))
+        return (cfg, *args), kwargs
+
+    @wraps(f)
+    def call(cfg, *args, **kwargs):
+        a, k = placed(cfg, args, kwargs)
+        return compiled(*a, **k)
+
+    def lower(cfg, *args, **kwargs):
+        a, k = placed(cfg, args, kwargs)
+        return compiled.lower(*a, **k)
+    call.lower = lower
     return call
 
 

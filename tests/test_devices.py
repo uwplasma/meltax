@@ -5,7 +5,11 @@ import subprocess
 import sys
 from pathlib import Path
 
+import jax
+import numpy as np
+
 import meltax
+from meltax.arc import Arc, advance, initial, setup, uniform
 
 EXAMPLE = str(Path(__file__).parents[1] / "examples" / "free_arc.toml")
 CODE = """
@@ -60,6 +64,16 @@ for c in (one, four):
 for x, y in zip(*out):
     assert close(x, y)
 """
+
+
+def test_the_march_takes_its_arguments_by_name():
+    cfg = Arc(edges=uniform((16, 16, 14), (0.016, 0.016, 0.014)), em_every=2)
+    geo = setup(cfg)
+    s = initial(geo)
+    ref = jax.tree.leaves(advance(cfg, geo, s, 1)[0])
+    for x, y in zip(ref, jax.tree.leaves(advance(cfg=cfg, geo=geo, s=s, n=1)[0])):
+        assert np.array_equal(x, y)
+    assert advance.lower(cfg, geo=geo, s=s, n=1) is not None
 
 
 def test_split_case_and_sweep_match_one_device():
