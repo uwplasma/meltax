@@ -1,4 +1,4 @@
-"""Command line: ``meltax run CASE.toml [table.key=value ...] [--out DIR]``.
+"""Command line: ``meltax CASE.toml [table.key=value ...] [--out DIR]``.
 
 Results go to ``results/<case>[_<overrides>]/`` under the working directory unless ``--out`` is given:
 ``summary.json`` (scalars and history) and ``fields.npz`` for both models, ``maps.npz`` (anode maps and planes) and
@@ -127,12 +127,13 @@ def main(argv=None):
     from . import config
 
     ap = argparse.ArgumentParser(prog="meltax", description="Arc and melt-pool simulation in JAX.")
-    sub = ap.add_subparsers(dest="command", required=True)
-    r = sub.add_parser("run", help="run a TOML case", description="Run a TOML case; overrides set table.key=value.")
-    r.add_argument("case", help="the case file")
-    r.add_argument("overrides", nargs="*", metavar="table.key=value")
-    r.add_argument("--out", help="results directory (default results/<case>[_<overrides>])")
-    a = ap.parse_args(argv)
+    ap.add_argument("case", help="the case file (TOML)")
+    ap.add_argument("overrides", nargs="*", metavar="table.key=value", help="replace values of the case file")
+    ap.add_argument("--out", help="results directory (default results/<case>[_<overrides>])")
+    argv = sys.argv[1:] if argv is None else list(argv)
+    if argv[:1] == ["run"]:  # job scripts written for ``meltax run CASE.toml`` keep working
+        argv = argv[1:]
+    a = ap.parse_intermixed_args(argv)
     jax.config.update("jax_enable_x64", True)
     try:
         case = config.load(a.case, a.overrides)

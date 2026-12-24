@@ -1,6 +1,6 @@
 # Examples
 
-Every case is a TOML file in `examples/`, run with `meltax run CASE.toml`. The figures and movies on this page come
+Every case is a TOML file in `examples/`, run with `meltax CASE.toml`. The figures and movies on this page come
 from such runs and are drawn by `docs/make_media.py` (its docstring gives the commands).
 
 | file | case | reference |

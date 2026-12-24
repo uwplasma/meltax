@@ -7,7 +7,7 @@
     python docs/make_media.py validation
     python docs/make_media.py movie SERIES.npz NAME [T|speed|c]
 
-``arc`` and ``furnace`` take the ``maps.npz`` of ``meltax run`` (the furnace from a time-accurate run, which carries
+``arc`` and ``furnace`` take the ``maps.npz`` of a ``meltax`` run (the furnace from a time-accurate run, which carries
 time-mean anode maps), ``pool`` a pool ``fields.npz`` or a ``series`` file (its last snapshot), and ``movie`` the snapshots written by ``series``. Output goes
 to docs/_static/ as WebP (figures) and H.264 MP4 (movies); ``ffmpeg`` and ``cwebp`` must be on the path.
 """

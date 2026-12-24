@@ -38,7 +38,7 @@ Python 3.10 or later. This installs JAX for the CPU; for a GPU, install JAX for 
 ## Quick start
 
 ```bash
-meltax run examples/spot_weld.toml
+meltax examples/spot_weld.toml
 ```
 
 - A case is one TOML file. The run writes `results/<case>/`: `summary.json` (scalars and history),
@@ -46,8 +46,8 @@ meltax run examples/spot_weld.toml
 - Any input can be overridden on the command line:
 
 ```bash
-meltax run examples/free_arc.toml "arc.currents=[300.0]" --out hsu300
-meltax run examples/alloybot/pool_4x115.toml pool.n=24 run.t_end=5.0
+meltax examples/free_arc.toml "arc.currents=[300.0]" --out hsu300
+meltax examples/alloybot/pool_4x115.toml pool.n=24 run.t_end=5.0
 ```
 
 - Every input key is listed in the input reference of the documentation, which is generated from the code when the
