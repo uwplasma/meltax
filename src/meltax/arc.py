@@ -28,8 +28,10 @@ explicit second-order upwind fluxes, a pressure projection of the face mass flux
 temperature; a run stops when the monitors are steady and the energy balance closes.
 """
 import json
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from functools import lru_cache, partial
+from queue import SimpleQueue
 from typing import NamedTuple
 
 import jax
@@ -1076,6 +1078,34 @@ def solve(cfg: Arc, steps=20000, chunk=50, tol=5e6, drift=20.0, min_time=5e-4, s
         if h["stop"]:
             break
     return s, geo, history, None if cfg.local_time else statistics(history, samples, cfg, chunk)
+
+
+def sweep(run, cases, devices=None):
+    """[run(case) for case in cases], side by side: one case at a time on each of `devices` (default: this process's).
+
+    The cases are independent. Each is an ordinary call of `run`, with its own mesh, stop test and solver iterations, and
+    a device takes its next case when the arrays returned by the last one are ready. The first error in the order of the
+    cases is raised; other cases may have run by then.
+
+    They run in threads, so take derivatives inside `run` (jax.value_and_grad there) and call sweep() outside jax.jit and
+    jax.grad; contexts such as jax.disable_jit do not reach them. A function under jax.jit follows the device of its case.
+    One compiled beforehand (.lower().compile()), one placed explicitly, or an array committed to a device does not."""
+    devices = jax.local_devices() if devices is None else list(devices)
+    if not devices:
+        raise ValueError("sweep needs at least one device")
+    free = SimpleQueue()
+    for d in devices:
+        free.put(d)
+
+    def one(case):
+        d = free.get()
+        try:
+            with jax.default_device(d):
+                return jax.block_until_ready(run(case))
+        finally:
+            free.put(d)
+    with ThreadPoolExecutor(len(devices)) as pool:
+        return list(pool.map(one, cases))
 
 
 def _window(history):
