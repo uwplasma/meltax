@@ -45,10 +45,12 @@ meltax results/spot_weld
 | run | figures | movie |
 |---|---|---|
 | arc | `fields.png`: temperature, flow, current density and potential; `anode.png`: heat flux and current into the anode; `history.png` | time-accurate runs (`arc.local_time=false`): temperature and flow on the electrode plane and above the anode |
-| pool | `section.png`: temperature, melt front and flow; `history.png`: melted fraction, surface temperature, power balance, depth and width | the melt front and the flow, section and top surface |
+| pool | `section.png`: temperature, melt front and flow; `history.png`: melted fraction, surface temperature, power balance, depth and width | the melt front and the flow, section and top cells |
 | coupled | the pool figures, `arc.png` and `anode.png` | as for a pool |
 
 The movie is an MP4 and needs `ffmpeg`; without it the run makes the figures only.
+The moving streaks show the direction of the flow: they step a fixed number of pixels per frame, not by the movie's clock.
+A run made with `--no-plots` (or from Python without `frames`) does not keep the grid, so drawing it later gives no section figure or movie.
 
 ## From Python
 

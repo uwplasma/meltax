@@ -130,7 +130,7 @@ def arc(case):
     run = case.get("run", {})
     from .cli import run_arc
 
-    _check(run, _args(run_arc, ("cfg", "out", "frames")), "[run]")
+    _check(run, _args(run_arc, ("cfg", "out", "frames", "case")), "[run]")
     return Case("arc", A.Arc(**kw), dict(run))
 
 
@@ -164,7 +164,7 @@ def pool(case):
     run = case.get("run", {})
     from .cli import run_pool
 
-    _check(run, _args(run_pool, ("pool", "out", "frames")), "[run]")
+    _check(run, _args(run_pool, ("pool", "out", "frames", "case")), "[run]")
     return Case("pool", P.Pool(R, H, P.electrodes(H, **el), currents, **kw), dict(run))
 
 

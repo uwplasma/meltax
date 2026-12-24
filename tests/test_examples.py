@@ -28,7 +28,7 @@ def test_input_reference_lists_every_key():
     spec.loader.exec_module(conf)
     text = conf._inputs()
     keys = {f.name for f in dataclasses.fields(A.Arc)} | config.POOL_KEYS | config._args(A.ring) | config._args(A.arc_grid, ("tip",))
-    keys |= config._args(cli.run_arc, ("cfg", "out", "frames")) | config._args(cli.run_pool, ("pool", "out", "frames")) | {"currents", "period", "scale"}
+    keys |= config._args(cli.run_arc, ("cfg", "out", "frames", "case")) | config._args(cli.run_pool, ("pool", "out", "frames", "case")) | {"currents", "period", "scale"}
     from meltax.coupled import run
     keys |= config._args(run, ("arc_cfg", "pool", "log", "watch"))
     missing = sorted(k for k in keys if f"`{k}`" not in text)

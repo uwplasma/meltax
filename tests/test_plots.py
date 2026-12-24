@@ -1,7 +1,9 @@
 """Figures and movie of a run, on grids small enough to run in seconds."""
 import json
+import os
 import subprocess
 import sys
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -57,18 +59,119 @@ def test_a_run_draws_and_the_folder_draws_again(tmp_path, capsys, short_movies, 
     assert wanted <= {p.name for p in out.iterdir()}
 
 
-def test_no_plots(tmp_path):
-    cli.main([str(case(tmp_path, POOL)), "--out", str(tmp_path / "out"), "--no-plots"])
-    assert sorted(p.name for p in (tmp_path / "out").iterdir()) == ["fields.npz", "summary.json"]
+@pytest.fixture
+def figures(monkeypatch):
+    """The figures saved during a test, by file name."""
+    from matplotlib.figure import Figure
+
+    seen, save = {}, Figure.savefig
+
+    def keep(fig, path, **kw):
+        seen[Path(path).name] = fig
+        save(fig, path, **kw)
+    monkeypatch.setattr(Figure, "savefig", keep)
+    return seen
 
 
-def test_folder_without_movie_frames_or_fields(tmp_path, short_movies):
-    cli.main([str(case(tmp_path, POOL)), "--out", str(tmp_path / "out"), "--no-plots"])
-    assert [p.name for p in plots.draw(tmp_path / "out")] == ["section.png", "history.png"]
+def names(path):
+    return sorted(p.name for p in path.iterdir())
+
+
+def axes(fig, title):
+    return next(a for a in fig.axes if a.get_title("left").startswith(title))
+
+
+def test_no_plots_writes_the_results_only_and_the_folder_says_what_it_cannot_draw(tmp_path, capsys):
+    out = tmp_path / "out"
+    cli.main([str(case(tmp_path, POOL)), "--out", str(out), "--no-plots"])
+    assert names(out) == ["fields.npz", "summary.json"] and json.loads((out / "summary.json").read_text())["case"] == "case"
+    assert sorted(np.load(out / "fields.npz").files) == ["T", "U", "c", "f", "x", "z"]
+    assert [p.name for p in plots.draw(out)] == ["history.png"] and "no section figures" in capsys.readouterr().out
+
+
+def test_diverged_arc_has_its_history_only(tmp_path):
     row = dict(time=1e-5, volts=12.0, t_max=1e4, u_max=10.0, energy=0.1)
-    (tmp_path / "bad").mkdir()  # a diverged arc leaves its history only
-    (tmp_path / "bad" / "summary.json").write_text(json.dumps(dict(scalars=dict(error="x"), history=[row, row])))
-    assert [p.name for p in plots.draw(tmp_path / "bad")] == ["history.png"]
+    (tmp_path / "summary.json").write_text(json.dumps(dict(scalars=dict(error="x"), history=[row, row])))
+    assert [p.name for p in plots.draw(tmp_path)] == ["history.png"]
+
+
+def test_a_new_result_removes_the_generated_files_and_nothing_else(tmp_path, short_movies):
+    out, path = tmp_path / "out", str(case(tmp_path, POOL))
+    cli.main([path, "--out", str(out)])
+    assert {"section.png", "history.png"} <= set(names(out))
+    (out / "notes.txt").write_text("mine")
+    cli.main([path, "--out", str(out), "--no-plots"])
+    assert names(out) == ["fields.npz", "notes.txt", "summary.json"]
+
+
+@pytest.mark.skipif(os.name != "posix", reason="the stand-in ffmpeg is a shell script")
+def test_an_ffmpeg_that_stops_halfway_loses_the_movie_only(tmp_path, capsys, short_movies, monkeypatch):
+    fake = tmp_path / "bin" / "ffmpeg"
+    fake.parent.mkdir()
+    fake.write_text('#!/bin/sh\nfor last; do :; done\nhead -c 4000000 >/dev/null\necho half > "$last"\nexit 1\n')
+    fake.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{fake.parent}{os.pathsep}{os.environ['PATH']}")
+    out = tmp_path / "out"
+    cli.main([str(case(tmp_path, POOL)), "run.chunk=5", "--out", str(out)])
+    said = capsys.readouterr().out
+    assert "no movie: ffmpeg failed" in said and "no figures" not in said
+    assert {"section.png", "history.png"} <= set(names(out)) and not list(out.glob("movie*"))
+
+
+@pytest.mark.parametrize("top, bottom, bars", [(0, 0, ["solid (K)"]), (1, 1, ["liquid (K)"]), (1, 0, ["liquid (K)", "solid (K)"])],
+                         ids=["nothing melted", "all melted", "molten top, solid bottom"])
+def test_colour_bars_follow_what_the_panels_show(tmp_path, figures, top, bottom, bars):
+    out = tmp_path / "out"
+    cli.main([str(case(tmp_path, POOL)), "--out", str(out)])
+    (out / "frames.npz").unlink(missing_ok=True)
+    d = dict(np.load(out / "fields.npz"))
+    d["f"] = np.where(np.arange(d["f"].shape[2]) >= d["f"].shape[2] // 2, float(top), float(bottom)) * np.ones_like(d["f"])
+    np.savez(out / "fields.npz", **d)
+    plots.draw(out)
+    assert sorted(a.get_ylabel() for a in figures["section.png"].axes if a.get_ylabel().endswith("(K)")) == bars
+
+
+def test_fields_after_mixing_carry_their_own_time(tmp_path, short_movies, figures):
+    out = tmp_path / "out"
+    cli.main([str(case(tmp_path, POOL)), "--out", str(out)])
+    (out / "frames.npz").unlink(missing_ok=True)
+    plots.draw(out)
+    s = json.loads((out / "summary.json").read_text())
+    end = s["final"]["t"]
+    assert end > 1.2 * s["history"][-1]["t"]  # the mixing stage came after the history
+    assert f"t = {end:.3g} s" in figures["section.png"]._suptitle.get_text()
+    assert axes(figures["section.png"], "top cells")
+    assert axes(figures["history.png"], "melt pool").lines[0].get_xdata() == pytest.approx([end])
+
+
+def test_anode_maps_are_drawn_at_one_instant(tmp_path, short_movies, figures):
+    out = tmp_path / "out"
+    cli.main([str(case(tmp_path, ARC)), "--out", str(out)])
+    m = dict(np.load(out / "maps.npz"))
+    m.update({f"anode_{k}_mean": np.full_like(m["anode_jz"], 1e15) for k in ("q_electron", "q_conduction", "jz")})
+    np.savez(out / "maps.npz", **m)
+    plots.draw(out)
+    total, *parts = [line.get_ydata() for line in axes(figures["anode.png"], "heat flux, mean").lines]
+    assert total.max() < 1e6 and total == pytest.approx(sum(parts))
+    assert axes(figures["anode.png"], "heat flux, final") and axes(figures["anode.png"], "normal current, final")
+
+
+def test_an_unconverged_arc_and_its_speeds_are_named(tmp_path, short_movies, figures):
+    cli.main([str(case(tmp_path, ARC)), "arc.local_time=true", "--out", str(tmp_path / "out")])
+    assert "last iterate, not converged" in figures["fields.png"]._suptitle.get_text()
+    assert axes(figures["fields.png"], "in-plane flow speed")
+    assert axes(figures["history.png"], "largest velocity component")
+
+
+@pytest.mark.parametrize("n", [8, 9])
+def test_the_section_is_taken_at_y_zero(tmp_path, n):
+    pool = config.load(case(tmp_path, POOL), [f"pool.n={n}"]).system
+    s = pool.init(300.0)
+    shape = s["U"].shape[1:]
+    assert shape[1] % 2 == n % 2  # an odd and an even number of cells across y
+    y = np.broadcast_to(pool.g["Y"], shape)
+    s["U"] = s["U"].at[:].set(np.stack([y, y, y]))
+    assert np.asarray(plots.pool_frame(pool, s)["U"]) == pytest.approx(0.0, abs=1e-9)
 
 
 def test_quasi_two_dimensional_pool_has_a_section_only(tmp_path, short_movies):

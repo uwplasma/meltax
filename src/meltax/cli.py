@@ -43,11 +43,11 @@ def code():
     return dict(version=__version__, source=source, commit=commit), path
 
 
-def _save(out, summary, **arrays):
-    summary = dict(summary, code=code()[0])
+def _save(out, summary, case=None, **arrays):
+    summary = dict(summary, code=code()[0], **({} if case is None else dict(case=case)))  # the case names the figures
     out.mkdir(parents=True, exist_ok=True)
-    for name in ("frames", "maps"):  # not every run writes these: none may be left from an earlier one
-        (out / f"{name}.npz").unlink(missing_ok=True)
+    for name in plots.GENERATED:  # figures, movie and arrays of an earlier result must not stand beside this one
+        (out / name).unlink(missing_ok=True)
     for name, a in arrays.items():
         np.savez_compressed(out / f"{name}.npz", **{k: np.asarray(v, np.float32) for k, v in a.items()})
     (out / "summary.json").write_text(json.dumps(summary, indent=1, default=float))
@@ -67,7 +67,7 @@ def anode_planes(cfg, fields):
     return maps
 
 
-def run_arc(cfg, out, steps=3000, min_time=4e-3, restart=False, restart_every=1800.0, start="", frames=None):
+def run_arc(cfg, out, steps=3000, min_time=4e-3, restart=False, restart_every=1800.0, start="", frames=None, case=None):
     """Solve `cfg` for at most `steps` field updates and write the results to the directory `out`.
 
     Every `restart_every` seconds of wall time the state goes to out/restart.npz; with `restart` a run continues
@@ -96,7 +96,7 @@ def run_arc(cfg, out, steps=3000, min_time=4e-3, restart=False, restart_every=18
             s0, h0, sm0 = (A.resume(cfg, start) if start else None), None, None
         state, geo, history, stats = A.solve(cfg, steps=steps, state=s0, history=h0, samples=sm0, checkpoint=checkpoint, **rule)
     except A.Diverged as e:  # keep the record of the failed run
-        _save(out, dict(scalars=dict(meta, error=str(e), convergence=A.summary(e.history, cfg, steps, rule["chunk"])), history=e.history))
+        _save(out, dict(scalars=dict(meta, error=str(e), convergence=A.summary(e.history, cfg, steps, rule["chunk"])), history=e.history), case)
         raise
     fields, scalars = A.diagnostics(cfg, geo, state)
     scalars.update(meta, wall_seconds=time.perf_counter() - t0, flow_steps=len(history) * rule["chunk"] * cfg.em_every,
@@ -105,7 +105,7 @@ def run_arc(cfg, out, steps=3000, min_time=4e-3, restart=False, restart_every=18
     if stats:  # time-accurate run: mean and rms of the anode maps over the second half of the record
         maps.update({f"anode_{k}_{m}": v[m] for k, v in stats["maps"].items() for m in ("mean", "rms")})
         scalars["statistics"] = dict(monitors=stats["monitors"], updates=stats["updates"])
-    _save(out, dict(scalars=scalars, history=history), fields=fields, maps=maps)
+    _save(out, dict(scalars=scalars, history=history), case, fields=fields, maps=maps)
     if frames is not None:
         frames.save(out)
     if not scalars["convergence"]["converged"]:
@@ -114,11 +114,11 @@ def run_arc(cfg, out, steps=3000, min_time=4e-3, restart=False, restart_every=18
 
 
 def grid_arrays(pool):
-    """Cell centres of a pool and which columns are metal."""
-    return dict(x=pool.g["x"], y=pool.g["Y"][0, :, 0], z=pool.g["z"], metal=pool.g["metal"][..., 0])
+    """Cell centres across a pool and which columns are metal: what drawing needs beyond the fields."""
+    return dict(y=pool.g["Y"][0, :, 0], metal=pool.g["metal"][..., 0])
 
 
-def run_pool(pool, out, t_end=20.0, t_mix=0.0, T0=300.0, chunk=200, dt_scale=1.0, frames=None):
+def run_pool(pool, out, t_end=20.0, t_mix=0.0, T0=300.0, chunk=200, dt_scale=1.0, frames=None, case=None):
     """March `pool` from a uniform `T0` for `t_end` seconds and write the results to the directory `out`.
 
     With `t_mix` > 0 a tracer is then put in the lower half of the liquid and followed for `t_mix` seconds; the mixing
@@ -149,7 +149,8 @@ def run_pool(pool, out, t_end=20.0, t_mix=0.0, T0=300.0, chunk=200, dt_scale=1.0
     summary.update(final=pool.diagnose(s), wall_s=time.time() - t0, history=log)
     if pool.film is not None and not pool.alloy:
         summary["T_boil"] = boiling_point(species=pool.v.get("vapour"))
-    _save(out, summary, fields=dict(T=T, f=f, U=s["U"], c=s["c"], **grid_arrays(pool), **({"eta": s["eta"]} if "eta" in s else {})))
+    fields = dict(T=T, f=f, U=s["U"], c=s["c"], x=pool.g["x"], z=pool.g["z"], **({"eta": s["eta"]} if "eta" in s else {}))
+    _save(out, summary, case, fields=fields if frames is None else dict(fields, **grid_arrays(pool)))
     if frames is not None:
         frames.save(out)
     print(json.dumps(summary["final"], indent=1), flush=True)
@@ -195,10 +196,7 @@ def main(argv=None):
     c, path = code()
     print("meltax", c["version"], c["commit"] or c["source"], "from", path, flush=True)
     frames = None if a.no_plots else plots.Frames()
-    dict(arc=run_arc, pool=run_pool, coupled=run_case)[case.model](case.system, out, frames=frames, **case.run)
-    record = out / "summary.json"
-    if record.exists():  # the case name, for the title of the figures
-        record.write_text(json.dumps(json.loads(record.read_text()) | dict(case=Path(a.case).stem), indent=1))
+    dict(arc=run_arc, pool=run_pool, coupled=run_case)[case.model](case.system, out, frames=frames, case=Path(a.case).stem, **case.run)
     print("results in", out, flush=True)
     if not a.no_plots:
         try:

@@ -7,6 +7,7 @@ imported when something is drawn, not with meltax.
 import json
 import shutil
 import subprocess
+from contextlib import suppress
 from functools import lru_cache, partial
 from pathlib import Path
 
@@ -20,6 +21,8 @@ SERIES = ("#338ced", "#e76624", "#00a888", "#d28e05", "#e24d8b")  # categorical,
 ARGON = ("#0d0a14", "#170c33", "#2c1469", "#4b27b8", "#6846ec", "#8067ff", "#a6a2ff", "#cfe0ff", "#ffffff")
 LIQUID = ("#4a0f0c", "#7c1a0c", "#ad2c0b", "#d8470f", "#f26f1d", "#ff9f3a", "#ffd08a", "#fff4da")
 SOLID = ("#20222e", "#3a3f52", "#5a6178", "#868da3")
+# every file a run or its drawing writes beside summary.json and fields.npz: a new result removes these, and only these
+GENERATED = ("fields.png", "anode.png", "arc.png", "section.png", "history.png", "movie.mp4", "movie.part.mp4", "frames.npz", "maps.npz")
 STYLE = {"figure.facecolor": NIGHT, "axes.facecolor": NIGHT, "savefig.facecolor": NIGHT, "text.color": INK,
          "axes.labelcolor": SOFT, "axes.edgecolor": "#4a4458", "xtick.color": SOFT, "ytick.color": SOFT, "font.size": 12,
          "axes.titlesize": 13, "axes.titlelocation": "left", "axes.spines.top": False, "axes.spines.right": False,
@@ -54,13 +57,17 @@ class Frames:
             np.savez_compressed(Path(out) / "frames.npz", **{k: np.stack([m[k] for m in self.items]) for k in self.items[0]})
 
 
+def midplane(a, axis=-2):
+    """`a` at y = 0, its axis `axis` running across y: the middle cells for an odd number, else the mean of two."""
+    n = a.shape[axis]
+    return 0.5 * (a.take((n - 1) // 2, axis) + a.take(n // 2, axis))
+
+
 @partial(jax.jit, static_argnums=0)
 def pool_frame(pool, s):
-    """Section y = 0 (mean of the two middle rows) and top cells of a pool state."""
+    """Section y = 0 and top cells of a pool state."""
     T, f = pool.thermo(s["h"], s["c"])
-    j = T.shape[1] // 2
-    mid = lambda a: 0.5 * (a[..., j - 1, :] + a[..., j, :])
-    return dict(t=s["t"], T=mid(T), f=mid(f), U=mid(s["U"][np.array([0, 2])]), T_top=T[..., -1], f_top=f[..., -1], U_top=s["U"][:2, ..., -1])
+    return dict(t=s["t"], T=midplane(T), f=midplane(f), U=midplane(s["U"][np.array([0, 2])]), T_top=T[..., -1], f_top=f[..., -1], U_top=s["U"][:2, ..., -1])
 
 
 def diagonal(tips, shape):
@@ -261,12 +268,10 @@ def _series(history, key, scale=1.0):
 def _pool_view(s, d, f, f_top):
     """Coordinates (mm), masks and shown region of a pool result. The view narrows to the melt when it is small against
     the metal; f[..., x, z] and f_top[..., x, y] are the liquid fractions of the section and the top over the run."""
-    x, z = 1e3 * d["x"], 1e3 * d["z"]
-    y = 1e3 * d["y"] if "y" in d else x
+    x, y, z = 1e3 * d["x"], 1e3 * d["y"], 1e3 * d["z"]
     R, H = 1e3 * s["R"], 1e3 * s["H"]
-    metal = d["metal"] > 0.5 if "metal" in d else np.hypot(*np.meshgrid(x, y, indexing="ij")) <= R
-    j = len(y) // 2
-    row = metal[:, j - 1] | metal[:, j]
+    metal = d["metal"] > 0.5
+    row = midplane(metal, -1) > 0
     half = x[row].max() + 0.5 * (x[1] - x[0])  # the wall of the section (the staircase of the cells)
     round_top = not metal.all() and len(y) >= 8
     v = dict(x=x, y=y, z=z, R=R, H=H, metal=metal, row=row, half=half, z0=0.0, r=R if round_top else half, top=len(y) >= 8, round=round_top)
@@ -331,31 +336,41 @@ def _arrows(ax, r, U, live, ref, inches):
 
     def inside(k):
         i = [np.clip(np.searchsorted(0.5 * (c[1:] + c[:-1]), p + k * q * per_speed), 0, len(c) - 1) for p, q, c in ((a, u[0], r.a), (b, u[1], r.b))]
-        return live[i[0], i[1]] & (a + k * u[0] * per_speed >= r.lim[0]) & (a + k * u[0] * per_speed <= r.lim[1]) & (b + k * u[1] * per_speed <= r.lim[3])
+        return live[i[0], i[1]] & (a + k * u[0] * per_speed >= r.lim[0]) & (a + k * u[0] * per_speed <= r.lim[1]) & (b + k * u[1] * per_speed >= r.lim[2]) & (b + k * u[1] * per_speed <= r.lim[3])
     k = np.where(inside(1.0), 1.0, np.where(inside(0.5), 0.5, np.nan))
     u = np.where(np.hypot(*u) > 0.05 * ref, u * k, np.nan)
     return ax.quiver(a, b, u[0], u[1], color="w", units="inches", scale_units="inches", scale=ref / 0.3, width=0.014, edgecolor="#201018", linewidth=0.3)
 
 
+def _end(s):
+    """The time of the fields of a pool or coupled run: a pool's are those after its mixing stage."""
+    return s["final"]["t"] if "final" in s else s["history"][-1]["t"]
+
+
+def _bars(v, f, f_top, rng):
+    """The colour bars (ramp, label, limits) of what either panel shows: liquid, solid or both."""
+    shown = np.concatenate([np.asarray(f)[..., v["row"], :].ravel(), np.asarray(f_top)[..., v["metal"]].ravel() if v["top"] else []])
+    bars = [(LIQUID, "liquid (K)", *rng)] if (shown > 0.5).any() else []
+    return bars + ([(SOLID, "solid (K)", 300.0, rng[0])] if (shown <= 0.5).any() else [])
+
+
 def pool_figures(out, s, d, title):
-    j = d["T"].shape[1] // 2
-    mid = lambda a: 0.5 * (a[..., j - 1, :] + a[..., j, :])
     T, f, U = d["T"], d["f"], d["U"]
-    v = _pool_view(s, d, mid(f), f[..., -1])
+    v = _pool_view(s, d, midplane(f), f[..., -1])
     aspect = 2 * v["half"] / (v["H"] - v["z0"])
     h = min(7.6 / (aspect + v["top"]), 4.5)  # height of the panels in inches: the section and a square top view
     w = h * aspect
     liquid = T[v["metal"]][f[v["metal"]] > 0.5]
     rng = _T_range(T[v["metal"]], f[v["metal"]])
-    U2, live = [mid(U[np.array([0, 2])]), U[:2, ..., -1]], [mid(f) > 0.5, (f[..., -1] > 0.5) & v["metal"]]
+    U2, live = [midplane(U[np.array([0, 2])]), U[:2, ..., -1]], [midplane(f) > 0.5, (f[..., -1] > 0.5) & v["metal"]]
     speeds = np.concatenate([np.hypot(*u)[m] for u, m in zip(U2[:1 + v["top"]], live)])
     ref = float(np.percentile(speeds, 95)) if speeds.size and speeds.max() > 0 else 1.0
-    solid = v["top"] and bool((f[..., -1] < 0.5)[v["metal"]].any())
-    width = 0.8 + w + 1.1 + ((0.9 + h + (1.1 if solid else 0.2)) if v["top"] else 0)
-    fig = _figure(max(width, 7.0), h + 1.7)
-    panels = [(0.8, w, False, (mid(T), mid(f)), "section y = 0", "height above hearth (mm)")]
+    bars = _bars(v, midplane(f), f[..., -1], rng)
+    right = 0.8 + w + (0.9 + h if v["top"] else 0)  # the right edge of the last panel
+    fig = _figure(max(right + 1.1 * len(bars) + 0.1, 7.0), h + 1.7)
+    panels = [(0.8, w, False, (midplane(T), midplane(f)), "section y = 0", "height above hearth (mm)")]
     if v["top"]:
-        panels.append((0.8 + w + 2.0, h, True, (T[..., -1], f[..., -1]), "top surface", "y (mm)"))
+        panels.append((0.8 + w + 0.9, h, True, (T[..., -1], f[..., -1]), "top cells", "y (mm)"))
     for i, (left, pw, surface, fields, name, ylabel) in enumerate(panels):
         ax = _box(fig, left, 1.0, pw, h)
         r, disc = _panel(v, surface, int(pw * 150), int(h * 150))
@@ -366,22 +381,15 @@ def pool_figures(out, s, d, title):
                 ax.quiverkey(q, (left + pw - 1.3) / fig.get_figwidth(), 1 - 0.72 / fig.get_figheight(), ref, f"{1e3 * ref:.3g} mm/s", labelpos="E",
                              coordinates="figure", fontproperties=dict(size=11))
         ax.set(title=name, xlabel="x (mm)", ylabel=ylabel, xlim=r.lim[:2], ylim=r.lim[2:])
-    if liquid.size:
-        _bar(fig, (0.8 + w + 0.1, 1.0, 0.13, h), _ramp(LIQUID), "liquid (K)", *rng)
-    else:  # nothing melted: the colours are those of the solid
-        _bar(fig, (0.8 + w + 0.1, 1.0, 0.13, h), _ramp(SOLID), "solid (K)", 300.0, rng[0])
-    if solid:
-        _bar(fig, (0.8 + w + 2.0 + h + 0.1, 1.0, 0.13, h), _ramp(SOLID), "solid (K)", 300.0, rng[0])
-    fig.suptitle(f"{title}, t = {s['history'][-1]['t']:.3g} s: temperature, melt front and flow", x=0.01, ha="left")
+    for k, (stops, label, lo, hi) in enumerate(bars):
+        _bar(fig, (right + 0.12 + 1.1 * k, 1.0, 0.13, h), _ramp(stops), label, lo, hi)
+    fig.suptitle(f"{title}, t = {_end(s):.3g} s: temperature, melt front and flow", x=0.01, ha="left")
     fig.savefig(out / "section.png")
 
 
 def pool_history(out, s, d, frames, title):
     h = s["history"]
     t = _series(h, "t")
-    j = d["f"].shape[1] // 2
-    tf, f = (frames["t"], frames["f"]) if frames else (t[-1:], 0.5 * (d["f"][:, j - 1] + d["f"][:, j])[None])
-    v = _pool_view(s, d, f, d["f"][..., -1])
     fig = _figure(11, 6.6, layout="constrained")
     ax = fig.subplots(2, 2)
     _curves(ax[0, 0], t, {"melt": _series(h, "melt_fraction", 100)}, "melted fraction of the metal", "%", "t (s)")
@@ -392,8 +400,12 @@ def pool_history(out, s, d, frames, title):
     p = {k: _series(h, k, 1e-3) for k in ("P_arc", "P_hearth", "P_side", "P_rad")}
     _curves(ax[1, 0], t, {"arc, into the top": p["P_arc"], "hearth": p["P_hearth"], "top: radiation, evaporation": p["P_rad"],
                           "side radiation": p["P_side"], "stored": p["P_arc"] - p["P_hearth"] - p["P_rad"] - p["P_side"]}, "power balance", "kW", "t (s)")
-    depth, width = melt_size(v, f)
-    _curves(ax[1, 1], tf, {"depth": depth, "width at the top": width}, "melt pool in the section y = 0", "mm", "t (s)")
+    if "metal" in d:  # the melt size needs the grid, which a run without figures does not keep
+        tf, f = (frames["t"], frames["f"]) if frames else (np.array([_end(s)]), midplane(d["f"])[None])
+        depth, width = melt_size(_pool_view(s, d, f, d["f"][..., -1]), f)
+        _curves(ax[1, 1], tf, {"depth": depth, "width at the top": width}, "melt pool in the section y = 0", "mm", "t (s)")
+    else:
+        ax[1, 1].remove()
     fig.suptitle(title, x=0.01, ha="left")
     fig.savefig(out / "history.png")
 
@@ -450,15 +462,26 @@ def _cover(polygons, r, n=3):
     return inside.reshape(h, n, w, n).mean((1, 3)).astype(np.float32)
 
 
+def _plane(v, na, nb):
+    """The raster of the electrode plane on na x nb pixels."""
+    return Raster(v["a"], v["z"], na, nb, (-v["reach"], v["reach"], 0.0, v["top"]), ~v["solid"])
+
+
+def _floor(v, n):
+    """The raster of the anode, or of the cells above it, on n x n pixels."""
+    reach = min(v["reach"], v["x"].max(), v["y"].max())
+    return Raster(v["x"], v["y"], n, n, (-reach, reach, -reach, reach))
+
+
 def arc_figures(out, s, m, title, name="fields.png"):
     from matplotlib.colors import LogNorm
     from matplotlib.patches import Polygon
 
     v = _arc_view(s, m)
-    lim = (-v["reach"], v["reach"], 0.0, v["top"])
     w = 7.4
     h = w * v["top"] / (2 * v["reach"])
-    r = Raster(v["a"], v["z"], 1100, int(1100 * h / w), lim, ~v["solid"])
+    r = _plane(v, 1100, int(1100 * h / w))
+    lim = r.lim
     fig = _figure(w + 2.1, 3 * (h + 0.5) + 1.0)
     ax = [_box(fig, 0.8, 0.85 + k * (h + 0.5), w, h) for k in range(3)]
     bars = [(0.8 + w + 0.12, 0.85 + k * (h + 0.5), 0.14, h) for k in range(3)]
@@ -478,13 +501,13 @@ def arc_figures(out, s, m, title, name="fields.png"):
     speed = np.hypot(*[r(c) for c in v["U"]])
     top = float(speed[~blocked].max()) or 1.0
     ax[1].imshow(speed, extent=lim, cmap="viridis", vmin=0, vmax=top, interpolation="bilinear")
-    coarse = Raster(v["a"], v["z"], 150, 90, lim, ~v["solid"])
+    coarse = _plane(v, 150, 90)
     mask = _cover(v["rods"], coarse, 1)[::-1] > 0.5 if v["rods"] else False
     us = [np.ma.masked_where(mask, coarse(c)[::-1]) for c in v["U"]]
     fast = np.ma.filled(np.hypot(*us), 0.0)
     ax[1].streamplot(np.linspace(*lim[:2], 150), np.linspace(*lim[2:], 90), *us, color="w",
                      linewidth=0.15 + 1.1 * np.sqrt(fast / max(fast.max(), 1e-30)), density=(1.8, 0.8), arrowsize=0.7)
-    _bar(fig, bars[1], "viridis", "speed (m/s)", 0, top)
+    _bar(fig, bars[1], "viridis", "in-plane speed (m/s)", 0, top)
     J = np.sqrt((m[f"J_plane_{v['name']}"] ** 2).sum(0))
     j = np.maximum(r(np.log10(np.maximum(J, 1.0))), 0.0)
     peak = float(np.percentile(j[~blocked], 99.8))
@@ -493,16 +516,20 @@ def arc_figures(out, s, m, title, name="fields.png"):
     phi = np.where(blocked | (T < 5000), np.nan, r(m[f"phi_plane_{v['name']}"]))  # where the gas conducts
     labels(ax[2], ax[2].contour(X, Z, phi, 8, colors="w", linewidths=0.7, alpha=0.8), "%.0f V")
     _bar(fig, bars[2], "magma", "current density (A/m²)", norm=norm)
-    for a, name_ in zip(ax, ("temperature", "flow speed and streamlines", "current density and potential")):
+    for a, name_ in zip(ax, ("temperature", "in-plane flow speed and streamlines", "current density and potential")):
         for p in v["rods"]:
             a.add_patch(Polygon(p, fc=ROD, ec=ROD_EDGE, lw=1.0, zorder=3))
         a.axhline(0, color="#ff8a4c", lw=2)
         a.set(title=name_, ylabel="height (mm)", aspect="auto", xlim=lim[:2], ylim=(-0.02 * v["top"], v["top"]))
         a.tick_params(labelbottom=a is ax[2])
     ax[2].set_xlabel(v["xlabel"])
-    local = (s["scalars"]["config"] if "scalars" in s else s["arc"]).get("local_time", True)
-    when = "steady state" if local else f"t = {1e3 * sum(h['time'] for h in s['history']):.3g} ms"
-    fig.suptitle(f"{title}, {when}" if "scalars" in s else f"{title}: the arc at the last exchange", x=0.01, ha="left")
+    if "scalars" not in s:
+        head = f"{title}: the arc at the last exchange"
+    elif not s["scalars"]["config"].get("local_time", True):
+        head = f"{title}, t = {1e3 * sum(h['time'] for h in s['history']):.3g} ms"
+    else:  # pseudo-time: a steady state only if the stop test was met
+        head = f"{title}, " + ("steady state" if s["scalars"].get("convergence", {}).get("converged") else "last iterate, not converged")
+    fig.suptitle(head, x=0.01, ha="left")
     fig.savefig(out / name)
 
 
@@ -519,18 +546,16 @@ def anode_figure(out, s, m, title):
     """Heat flux and current density into the anode, as maps and as means on circles about the axis."""
     v = _arc_view(s, m)
     x, y = v["x"], v["y"]
-    mean = "anode_q_electron_mean" in m
-    parts = {k: m.get(f"anode_q_{k}_mean", m[f"anode_q_{k}"]) / 1e6 for k in ("electron", "conduction", "radiation")}
-    q, jz = sum(parts.values()), np.abs(m.get("anode_jz_mean", m["anode_jz"])) / 1e6
-    reach = min(v["reach"], x.max(), y.max())
-    lim = (-reach, reach, -reach, reach)
-    r = Raster(x, y, 500, 500, lim)
+    parts = {k: m[f"anode_q_{k}"] / 1e6 for k in ("electron", "conduction", "radiation")}  # all of the final state, so they add up
+    q, jz = sum(parts.values()), np.abs(m["anode_jz"]) / 1e6
+    r = _floor(v, 500)
+    lim, reach = r.lim, r.lim[1]
     fig = _figure(10.5, 8.4, layout="constrained")
     ax = fig.subplots(2, 2, height_ratios=(1.6, 1))
-    for a, field, cmap, label, name in ((ax[0, 0], q, "inferno", "MW/m²", "heat flux into the anode"), (ax[0, 1], jz, "magma", "A/mm²", "current density at the anode")):
+    for a, field, cmap, label, name in ((ax[0, 0], q, "inferno", "MW/m²", "heat flux, final"), (ax[0, 1], jz, "magma", "|j_z| (A/mm²)", "normal current, final")):
         img = np.maximum(r(field), 0)
         im = a.imshow(img, extent=lim, cmap=cmap, vmin=0, vmax=float(img.max()) or 1.0, interpolation="bilinear")
-        a.set(title=name + (", time mean" if mean else ""), xlabel="x (mm)", ylabel="y (mm)")
+        a.set(title=name, xlabel="x (mm)", ylabel="y (mm)")
         fig.colorbar(im, ax=a, label=label, shrink=0.9)
     rr = np.linspace(0, reach, 200)
     _curves(ax[1, 0], rr, {"total": radial(x, y, q, rr), **{k: radial(x, y, p, rr) for k, p in parts.items()}}, "heat flux, mean on circles", "MW/m²", "radius (mm)")
@@ -550,7 +575,7 @@ def arc_history(out, s, title):
     ax = fig.subplots(2, 2)
     _curves(ax[0, 0], t, {"voltage": _series(h, "volts")}, "arc voltage", "V", label)
     _curves(ax[0, 1], t, {"peak": _series(h, "t_max", 1e-3)}, "peak gas temperature", "kK", label)
-    _curves(ax[1, 0], t, {"speed": _series(h, "u_max")}, "peak speed", "m/s", label)
+    _curves(ax[1, 0], t, {"component": _series(h, "u_max")}, "largest velocity component", "m/s", label)
     _curves(ax[1, 1], t, {"energy": np.abs(_series(h, "energy"))}, "energy balance residual", "share of Joule power", label, log=True)
     fig.suptitle(title, x=0.01, ha="left")
     fig.savefig(out / "history.png")
@@ -598,25 +623,33 @@ def _movie(path, fig, frames, scale, panels, history_t, curves, clock, unit, fps
     H, W = base.shape[:2]
     font = ImageFont.truetype(__import__("matplotlib").font_manager.findfont("DejaVu Sans"), 30)
     now, k, w = _times(frames["t"] * scale, 192)
+    part = path.with_name("movie.part.mp4")  # renamed when the encoding is complete
     p = subprocess.Popen(["ffmpeg", "-loglevel", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-r", str(fps), "-i", "-",
-                          "-c:v", "libx264", "-preset", "veryfast", "-crf", "25", "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(path)], stdin=subprocess.PIPE)
-    for i, t in enumerate(now):
-        mix = lambda key: (1 - w[i]) * frames[key][k[i]] + w[i] * frames[key][k[i] + 1]
-        frame = base.copy()
-        for b in boxes:
-            x0, y0, x1, y1 = int(b.x0), int(H - b.y1) - 2, int(b.x1) + 1, int(H - b.y0)
-            x = int(np.clip(x0 + (t - history_t[0]) / max(history_t[-1] - history_t[0], 1e-30) * b.width, x0, x1))
-            frame[y0:y1, x0:x] = bright[y0:y1, x0:x]
-            frame[y0:y1, max(x - 1, x0):x + 1] = (244, 241, 250)
-        for (left, top, pw, ph), image in panels:
-            frame[top:top + ph, left:left + pw] = np.clip(image(mix), 0, 255)
-        label = Image.new("RGB", (240, 42), NIGHT)
-        ImageDraw.Draw(label).text((4, 2), f"t = {t:{clock}} {unit}", font=font, fill=INK)
-        frame[8:50, frame.shape[1] - 260:frame.shape[1] - 20] = np.asarray(label)
-        p.stdin.write(frame.tobytes())
-    p.stdin.close()
-    if p.wait():
-        raise RuntimeError("ffmpeg failed")
+                          "-c:v", "libx264", "-preset", "veryfast", "-crf", "25", "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(part)], stdin=subprocess.PIPE)
+    try:
+        for i, t in enumerate(now):
+            mix = lambda key: (1 - w[i]) * frames[key][k[i]] + w[i] * frames[key][k[i] + 1]
+            frame = base.copy()
+            for b in boxes:
+                x0, y0, x1, y1 = int(b.x0), int(H - b.y1) - 2, int(b.x1) + 1, int(H - b.y0)
+                x = int(np.clip(x0 + (t - history_t[0]) / max(history_t[-1] - history_t[0], 1e-30) * b.width, x0, x1))
+                frame[y0:y1, x0:x] = bright[y0:y1, x0:x]
+                frame[y0:y1, max(x - 1, x0):x + 1] = (244, 241, 250)
+            for (left, top, pw, ph), image in panels:
+                frame[top:top + ph, left:left + pw] = np.clip(image(mix), 0, 255)
+            label = Image.new("RGB", (240, 42), NIGHT)
+            ImageDraw.Draw(label).text((4, 2), f"t = {t:{clock}} {unit}", font=font, fill=INK)
+            frame[8:50, W - 260:W - 20] = np.asarray(label)
+            p.stdin.write(frame.tobytes())
+        p.stdin.close()
+        if p.wait():
+            raise RuntimeError("ffmpeg failed")
+        part.replace(path)
+    finally:  # whatever went wrong: no child and no half movie stays
+        with suppress(OSError):
+            p.stdin.close()
+        p.wait()
+        part.unlink(missing_ok=True)
 
 
 def pool_movie(out, s, d, frames, title):
@@ -624,7 +657,7 @@ def pool_movie(out, s, d, frames, title):
     aspect = 2 * v["half"] / (v["H"] - v["z0"])
     fig = _figure(12.8, 7.2, dpi=100)
     fig.suptitle(title, x=0.01, ha="left", fontsize=20)
-    rng = _T_range(frames["T"], frames["f"])
+    rng = _T_range(frames["T"][:, v["row"]], frames["f"][:, v["row"]])
     speed = np.percentile(np.hypot(frames["U"][:, 0], frames["U"][:, 1]), 99.5) * 1e3 or 1.0
     panels = []
     for surface in (False, True)[:1 + v["top"]]:
@@ -633,7 +666,7 @@ def pool_movie(out, s, d, frames, title):
             pw, ph = int(340 * aspect), 340
         r, disc = _panel(v, surface, pw, ph)
         ax = _box(fig, left / 100, 1.05, pw / 100, ph / 100)
-        ax.set(xlim=r.lim[:2], ylim=r.lim[2:], title="top surface" if surface else "section y = 0", xlabel="x (mm)", ylabel="y (mm)" if surface else "height (mm)")
+        ax.set(xlim=r.lim[:2], ylim=r.lim[2:], title="top cells" if surface else "section y = 0", xlabel="x (mm)", ylabel="y (mm)" if surface else "height (mm)")
         ax.tick_params(labelsize=15)
         if not surface and not v["z0"]:  # the copper hearth with its cooling channels, below the button
             depth = 40 * v["H"] / ph
@@ -653,9 +686,8 @@ def pool_movie(out, s, d, frames, title):
             tracers.draw(img, (liquid > 0.55).astype(np.float32))
             return img
         panels.append(((left, 105, pw, ph), image))
-    for k, (stops, lo, hi, label) in enumerate(((LIQUID, *rng, "liquid (K)"), (SOLID, 300.0, rng[0], "solid (K)"))):
-        if k or (frames["f"] > 0.5).any():
-            _bar(fig, (11.85, 0.9 + 2.2 * k, 0.14, 1.8), _ramp(stops), label, lo, hi, size=13)
+    for k, (stops, label, lo, hi) in enumerate(_bars(v, frames["f"], frames["f_top"], rng)):
+        _bar(fig, (11.85, 0.9 + 2.2 * k, 0.14, 1.8), _ramp(stops), label, lo, hi, size=13)
     h = s["history"]
     curves = {"melted (%)": _series(h, "melt_fraction", 100), "surface, hottest (K)": _series(h, "T_surf_max")}
     if _series(h, "P_hearth").max() > 0.01 * _series(h, "P_arc").max():
@@ -665,21 +697,19 @@ def pool_movie(out, s, d, frames, title):
 
 def arc_movie(out, s, m, frames, title):
     v = _arc_view(s, m)
-    lim = (-v["reach"], v["reach"], 0.0, v["top"])
     fig = _figure(12.8, 7.2, dpi=100)
     fig.suptitle(title, x=0.01, ha="left", fontsize=20)
     pw, ph = 930, int(930 * v["top"] / (2 * v["reach"]))
     if ph > 400:
         pw, ph = int(400 * 2 * v["reach"] / v["top"]), 400
-    sec = Raster(v["a"], v["z"], pw, ph, lim, ~v["solid"])
+    sec = _plane(v, pw, ph)
     ax = _box(fig, 0.8, 0.95, pw / 100, ph / 100)
-    ax.set(xlim=lim[:2], ylim=lim[2:], title="electrode plane", xlabel=v["xlabel"], ylabel="height (mm)")
+    ax.set(xlim=sec.lim[:2], ylim=sec.lim[2:], title="electrode plane", xlabel=v["xlabel"], ylabel="height (mm)")
     ax.tick_params(labelsize=15)
-    reach = min(v["reach"], v["x"].max())
-    top = Raster(v["x"], v["y"], 210, 210, (-reach, reach, -reach, reach))
+    top = _floor(v, 210)
     ax2 = _box(fig, 10.45, 0.95, 2.1, 2.1)
     ax2.set(title="just above the anode", xlim=top.lim[:2], ylim=top.lim[2:], xticks=[], yticks=[])
-    ax2.set_xlabel(f"{2 * reach:.0f} mm square")
+    ax2.set_xlabel(f"{2 * top.lim[1]:.0f} mm square")
     Tmax = max(float(np.percentile(frames["T"], 99.8)), 2e4)
     _bar(fig, (10.6, 3.65, 0.14, 1.35), _ramp(ARGON), "temperature (kK)", 0.3, Tmax / 1e3, size=13)
     rod = _cover(v["rods"], sec)
@@ -700,20 +730,50 @@ def arc_movie(out, s, m, frames, title):
 
 
 # ------------------------------------------------------------------------------------------------ the whole folder
+class _Arrays(dict):
+    """The arrays of an npz file, each read when it is first used; empty without the file."""
+
+    def __init__(self, path):
+        super().__init__()
+        self.file = np.load(path) if path.exists() else {}
+
+    def __missing__(self, key):
+        self[key] = self.file[key]
+        return self[key]
+
+    def __contains__(self, key):
+        return key in self.file
+
+    def __bool__(self):
+        return any(True for _ in self.file)
+
+
 def draw(out):
     """Write the figures, and with ``frames.npz`` and ffmpeg the movie, of the result folder `out`; returns their paths."""
     import matplotlib
 
     out = Path(out)
     s = json.loads((out / "summary.json").read_text())
-    d, m, frames = (dict(np.load(out / f"{n}.npz")) if (out / f"{n}.npz").exists() else {} for n in ("fields", "maps", "frames"))
+    d, m, frames = (_Arrays(out / f"{n}.npz") for n in ("fields", "maps", "frames"))
     kind = "arc" if "scalars" in s else "pool" if "final" in s else "coupled"
     title = s.get("case", out.resolve().name).replace("_", " ")
     title = title[:1].upper() + title[1:]
-    if frames and not shutil.which("ffmpeg"):
+    grid = kind == "arc" or "metal" in d
+    if not grid:
+        print(f"no section{' or arc' if kind == 'coupled' else ''} figures, melt size or movie: the folder holds no grid (a run with --no-plots, or from Python without frames)")
+    elif not frames and kind == "arc" and not s["scalars"].get("config", {}).get("local_time", True):
+        print("no movie: the folder holds no frames (a run with --no-plots)")
+    elif frames and not shutil.which("ffmpeg"):
         print("no movie: ffmpeg not found")
-    movie = bool(frames) and bool(shutil.which("ffmpeg"))
+    movie = grid and bool(frames) and bool(shutil.which("ffmpeg"))
     names = []
+
+    def encode(make, *args):
+        try:
+            make(out, s, *args, frames, title)
+            names.append("movie.mp4")
+        except (OSError, RuntimeError):  # ffmpeg without libx264, or one that stops: the figures stand
+            print("no movie: ffmpeg failed")
     with matplotlib.rc_context(STYLE):
         if kind == "arc":
             if m:  # a diverged run has its history only
@@ -723,16 +783,16 @@ def draw(out):
                 arc_history(out, s, title)
                 names.append("history.png")
             if m and movie:
-                arc_movie(out, s, m, frames, title)
+                encode(arc_movie, m)
         else:
-            pool_figures(out, s, d, title), pool_history(out, s, d, frames, title)
-            names += ["section.png", "history.png"]
-            if kind == "coupled":
-                if m:
-                    arc_figures(out, s, m, title, "arc.png"), anode_figure(out, s, m, title)
-                    names += ["arc.png", "anode.png"]
+            if grid:
+                pool_figures(out, s, d, title)
+                names.append("section.png")
+            pool_history(out, s, d, frames, title)
+            names.append("history.png")
+            if kind == "coupled" and m:
+                arc_figures(out, s, m, title, "arc.png"), anode_figure(out, s, m, title)
+                names += ["arc.png", "anode.png"]
             if movie:
-                pool_movie(out, s, d, frames, title)
-        if movie and (kind != "arc" or m):
-            names.append("movie.mp4")
+                encode(pool_movie, d)
     return [out / n for n in names]

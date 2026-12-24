@@ -207,7 +207,7 @@ def run(arc_cfg, pool, t_end, exchange_every, arc_updates=100, samples=4, relax=
     return a, geo, s, history
 
 
-def run_case(systems, out, frames=None, **kw):
+def run_case(systems, out, frames=None, case=None, **kw):
     """``run`` for the command line: writes summary.json, fields.npz (pool fields, arc temperature and the anode
     temperature it sees), with `frames` (the run will be drawn), the pool snapshots and maps.npz (the final arc: anode maps and
     planes)."""
@@ -220,8 +220,12 @@ def run_case(systems, out, frames=None, **kw):
                    arc={k: getattr(arc_cfg, k) for k in ("tips", "axes", "rod_radius", "tip_radius", "cone_half_angle", "local_time")})
     if pool.film is not None and not pool.alloy:
         summary["T_boil"] = boiling_point(species=pool.v.get("vapour"))
-    _save(Path(out), summary, fields=dict(T=T, f=f, U=s["U"], c=s["c"], anode_T=geo["anode_T"][..., 0], T_arc=a.T, **grid_arrays(pool)),
-          **({} if frames is None else dict(maps=anode_planes(arc_cfg, A.diagnostics(arc_cfg, geo, a)[0]))))  # for the figures
+    fields = dict(T=T, f=f, x=pool.g["x"], z=pool.g["z"], anode_T=geo["anode_T"][..., 0], T_arc=a.T)
+    drawn = {}
+    if frames is not None:  # what only the figures need
+        fields.update(U=s["U"], c=s["c"], **grid_arrays(pool))
+        drawn["maps"] = anode_planes(arc_cfg, A.diagnostics(arc_cfg, geo, a)[0])
+    _save(Path(out), summary, case, fields=fields, **drawn)
     if frames is not None:
         frames.save(out)
     return a, geo, s, history
