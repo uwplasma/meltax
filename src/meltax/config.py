@@ -130,7 +130,7 @@ def arc(case):
     run = case.get("run", {})
     from .cli import run_arc
 
-    _check(run, _args(run_arc, ("cfg", "out")), "[run]")
+    _check(run, _args(run_arc, ("cfg", "out", "frames")), "[run]")
     return Case("arc", A.Arc(**kw), dict(run))
 
 
@@ -164,7 +164,7 @@ def pool(case):
     run = case.get("run", {})
     from .cli import run_pool
 
-    _check(run, _args(run_pool, ("pool", "out")), "[run]")
+    _check(run, _args(run_pool, ("pool", "out", "frames")), "[run]")
     return Case("pool", P.Pool(R, H, P.electrodes(H, **el), currents, **kw), dict(run))
 
 
@@ -177,5 +177,5 @@ def coupled(case):
     a = arc({k: v for k, v in case.items() if k in ("arc", "ring", "grid")}).system
     el = {"currents": list(a.currents), **case.get("electrodes", {})}
     p = pool({**{k: v for k, v in case.items() if k in ("button", "pool")}, "electrodes": el}).system
-    _check(case.get("run", {}), _args(run, ("arc_cfg", "pool", "log")), "[run]")
+    _check(case.get("run", {}), _args(run, ("arc_cfg", "pool", "log", "watch")), "[run]")
     return Case("coupled", (a, p), dict(case.get("run", {})))

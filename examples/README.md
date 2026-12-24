@@ -1,6 +1,6 @@
 # Examples
 
-Run any case with `meltax CASE.toml [table.key=value ...]`; results go to `results/<case>/`.
+Run any case with `meltax CASE.toml [table.key=value ...]`; results, figures and movies go to `results/<case>/`.
 
 | file | case |
 |---|---|

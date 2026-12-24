@@ -23,6 +23,7 @@ import jax.numpy as jnp
 import numpy as np
 
 from . import arc as A
+from . import plots
 from . import pool as P
 
 
@@ -132,12 +133,14 @@ def _diagnose(pool, s, ld):
         return dict(P.Pool._diagnose.__wrapped__(pool, s), Ts=pool.surface(T, pool.conductivity(T, f, s["U"]), s["t"], par=s.get("par"), c=s["c"])[0])
 
 
-def advance_pool(pool, s, ld, end, chunk=200):
+def advance_pool(pool, s, ld, end, chunk=200, watch=None):
     """March the pool to time ``end`` under the loads ``ld``."""
     while float(s["t"]) < end - 1e-9:
         s = _march(pool, s, ld, chunk, jnp.asarray(end, float))
         if not np.isfinite(float(jnp.sum(s["h"]))):
             raise FloatingPointError(f"pool state non-finite before t = {end} s")
+        if watch:
+            watch(s)
     return s
 
 
@@ -163,12 +166,13 @@ def exchange(cfg, geo, ex, pool, a, s, end, steps, arc_updates=100, samples=4, t
 
 
 def run(arc_cfg, pool, t_end, exchange_every, arc_updates=100, samples=4, relax=1.0, T0=300.0, t_outside=None,
-        arc_state=None, pool_state=None, log=print):
+        arc_state=None, pool_state=None, log=print, watch=None):
     """Coupled march to ``t_end`` seconds of pool time with an exchange every ``exchange_every`` seconds.
 
     At each exchange the arc gets ``arc_updates`` field updates (``arc.advance``) at the current anode temperature, then
     ``samples`` more blocks of ``arc_updates // samples`` whose anode maps are averaged. ``t_outside`` (default
     ``arc_cfg.t_anode``) is the anode temperature outside the metal. ``pool.el`` must hold the same electrodes as the arc.
+    ``watch(s)`` is called with the pool state after every chunk of steps.
     Returns the arc state, its geometry (with the last anode temperature), the pool state and the history of exchanges."""
     ex, geo = Exchange(arc_cfg, pool), A.setup(arc_cfg)
     t_out = arc_cfg.t_anode if t_outside is None else t_outside
@@ -190,7 +194,7 @@ def run(arc_cfg, pool, t_end, exchange_every, arc_updates=100, samples=4, relax=
             acc.append(_arc_maps(arc_cfg, geo, a))
         m = {k: sum(x[k] for x in acc) / len(acc) for k in acc[0]}
         ld = loads(pool, ex.to_pool(m))
-        s = advance_pool(pool, s, ld, float(s["t"]) + exchange_every)
+        s = advance_pool(pool, s, ld, float(s["t"]) + exchange_every, watch=watch)
         row = dict(t=float(s["t"]), volts=float(m["volts"]), current_arc=float(jnp.sum(m["jz"] * ex.arc_area)),
                    heat_arc=float(jnp.sum(m["q"] * ex.arc_area)), heat_metal=float(jnp.sum(ld["qb"]) * ex.pool_area),
                    anode_T_max=float(jnp.max(geo["anode_T"])), t_max_arc=float(mon["t_max"]),
@@ -202,11 +206,17 @@ def run(arc_cfg, pool, t_end, exchange_every, arc_updates=100, samples=4, relax=
     return a, geo, s, history
 
 
-def run_case(systems, out, **kw):
-    """``run`` for the command line: writes summary.json and fields.npz (pool T and f, arc anode temperature) to ``out``."""
-    from .cli import _save
+def run_case(systems, out, frames=None, **kw):
+    """``run`` for the command line: writes summary.json, fields.npz (pool fields, arc temperature and the anode
+    temperature it sees), maps.npz (the final arc: anode maps and planes) and, with `frames`, the pool snapshots."""
+    from .cli import _save, anode_planes, grid_arrays
     arc_cfg, pool = systems
-    a, geo, s, history = run(arc_cfg, pool, **kw)
+    watch = None if frames is None else lambda s: frames(lambda: plots.pool_frame(pool, s))
+    a, geo, s, history = run(arc_cfg, pool, watch=watch, **kw)
     T, f = pool.thermo(s["h"], s["c"])
-    _save(Path(out), dict(history=history), fields=dict(T=T, f=f, x=pool.g["x"], z=pool.g["z"], anode_T=geo["anode_T"][..., 0], T_arc=a.T))
+    summary = dict(R=pool.g["R"], H=pool.g["H"], arc=dict(tips=arc_cfg.tips, local_time=arc_cfg.local_time), history=history)
+    _save(Path(out), summary, fields=dict(T=T, f=f, U=s["U"], c=s["c"], anode_T=geo["anode_T"][..., 0], T_arc=a.T, **grid_arrays(pool)),
+          maps=anode_planes(arc_cfg, A.diagnostics(arc_cfg, geo, a)[0]))
+    if frames is not None:
+        frames.save(out)
     return a, geo, s, history

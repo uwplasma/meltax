@@ -10,7 +10,7 @@ license = { text = "MIT" }
 authors = [{ name = "UW Plasma group" }]
 requires-python = ">=3.10"
 dynamic = ["version"]
-dependencies = ["jax>=0.4.38", "numpy>=1.24", "scipy>=1.10", "solvax>=0.37", "tomli>=2; python_version < '3.11'"]
+dependencies = ["jax>=0.4.38", "matplotlib>=3.7", "numpy>=1.24", "scipy>=1.10", "solvax>=0.37", "tomli>=2; python_version < '3.11'"]
 classifiers = [
   "Development Status :: 3 - Alpha",
   "Intended Audience :: Science/Research",
