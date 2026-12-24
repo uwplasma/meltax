@@ -1,7 +1,8 @@
 # Examples
 
-Every case is a TOML file in `examples/`, run with `meltax CASE.toml`. The figures and movies on this page come
-from such runs and are drawn by `docs/make_media.py` (its docstring gives the commands).
+Every case is a TOML file in `examples/`, run with `meltax CASE.toml`. The run writes figures, and for pool,
+coupled and time-accurate arc cases a movie, into its result folder ([what each shows](getting_started.md#figures-and-movie)).
+The figures and movies on this page come from such runs.
 
 | file | case | reference |
 |---|---|---|
@@ -13,6 +14,14 @@ from such runs and are drawn by `docs/make_media.py` (its docstring gives the co
 | `pool_free_surface.toml` | the spot weld with a deforming top under a 150 Pa arc pressure | |
 | `coupled_spot.toml` | 150 A TIG spot on 304 steel, arc and pool coupled both ways | configuration of Tanaka et al., Metall. Mater. Trans. A 33, 2043 (2002) |
 | `alloybot/` | the four-electrode arc-melting furnace | Selvaraj et al., Research Square (2026) |
+
+| case | what `meltax` leaves besides the results |
+|---|---|
+| `free_arc.toml`, `thermionic_arc.toml`, `cathode_pair.toml` | `fields.png`, `anode.png`, `history.png` (with `arc.local_time=false` also `movie.mp4`) |
+| `spot_weld.toml`, `pool_free_surface.toml`, `alloybot/pool_*.toml` | `section.png`, `history.png`, `movie.mp4` |
+| `tin_melting.toml` | `section.png`, `history.png`, `movie.mp4` (section only) |
+| `coupled_spot.toml` | `section.png`, `history.png`, `arc.png`, `anode.png`, `movie.mp4` |
+| `alloybot/arc_*.toml` | `fields.png`, `anode.png`, `history.png`, `movie.mp4` |
 
 ## Free-burning arc
 
@@ -46,8 +55,7 @@ cases below are heated by four spots under the electrodes and not by these maps.
 ![Melt-pool section and surface flow](_static/pool.webp)
 
 `alloybot/pool_4x115.toml` as it stands (32 cells across, top layer four times thinner) after 20 s of heating
-(`make_media.py series examples/alloybot/pool_4x115.toml OUT.npz run.t_end=20.0 run.t_mix=0 --every 1`, then
-`make_media.py pool OUT.npz`). The
+(`meltax examples/alloybot/pool_4x115.toml run.t_end=20.0 run.t_mix=0`). The
 melted fraction has stood at 88 % since 11 s; the surface flow reaches 0.35 m/s and the hottest metal 3340 K, both of
 which still depend on the top layer (see below).
 Left: temperature on the centre section, the melt front (liquid fraction 0.5) in cyan and the liquid velocity.
@@ -69,7 +77,7 @@ losses are 1.6 × 10⁻⁶ and 2.2 × 10⁻⁷ kg/s, a ratio of seven.
 
 The same button heated from room temperature for 8 s on the grid of the case file (32 cells across, top layer four
 times thinner), about half an hour on a laptop CPU
-(`make_media.py series examples/alloybot/pool_4x115.toml OUT.npz run.t_end=8.0 run.t_mix=0`). By the end 81 % of the
+(`meltax examples/alloybot/pool_4x115.toml run.t_end=8.0 run.t_mix=0`). By the end 81 % of the
 button is liquid and the melt front has reached the hearth in places; the button is still melting. Left: top surface; right: centre section, with the melt front in cyan and
 the liquid velocity as arrows.
 

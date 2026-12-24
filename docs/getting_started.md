@@ -28,8 +28,31 @@ with the name of the key. Results go to `results/<case>[_<overrides>]/`:
 |---|---|
 | `summary.json` | scalars (peak temperature, voltage, melt fraction, ...) and the history of the run |
 | `fields.npz` | the three-dimensional fields |
-| `maps.npz` | arc only: anode maps (current density, heat flux, pressure, shear) and planes through the arc; time-accurate runs add mean and rms maps |
+| `maps.npz` | arc runs, and coupled runs that are drawn: anode maps (current density, heat flux, pressure, shear) and planes through the arc; time-accurate runs add mean and rms maps |
 | `restart.npz` | arc only: `run.restart=true` continues from it |
+| `frames.npz` | planes at up to 120 instants, for the movie |
+| `*.png`, `movie.mp4` | figures and movie, see below |
+
+## Figures and movie
+
+A run draws its own results, and giving its result folder draws them again:
+
+```bash
+meltax examples/spot_weld.toml
+meltax results/spot_weld
+```
+
+| run | figures | movie |
+|---|---|---|
+| arc | `fields.png`: temperature, flow, current density and potential; `anode.png`: heat flux and current into the anode; `history.png` | time-accurate runs (`arc.local_time=false`): temperature and flow on the electrode plane and above the anode |
+| pool | `section.png`: temperature, melt front and flow; `history.png`: melted fraction, surface temperature, power balance, depth and width | the melt front and the flow, section and top cells |
+| coupled | the pool figures, `arc.png` and `anode.png` | as for a pool |
+
+The movie is an MP4 and needs `ffmpeg`; without it the run makes the figures only.
+The moving streaks show the direction of the flow: they step a fixed number of pixels per frame, not by the movie's clock.
+`--no-plots` turns the drawing off, and less is stored. Of such a run, a pool or coupled case can later be drawn as
+`history.png` only (without depth and width), and an arc as its figures without the movie. The same holds for runs from
+Python without `frames`.
 
 ## From Python
 
