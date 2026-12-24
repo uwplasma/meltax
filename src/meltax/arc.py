@@ -208,6 +208,11 @@ def _pad(q, ax, lo=None, hi=None, n=1):
         e = jax.lax.slice_in_dim(q, i, i + 1, axis=ax) if i == 0 else jax.lax.slice_in_dim(q, q.shape[ax] - 1, q.shape[ax], axis=ax)
         g = e if v is None else -e if isinstance(v, str) else jnp.broadcast_to(jnp.asarray(v, e.dtype), e.shape)
         return jnp.repeat(g, n, axis=ax)
+    if ax == 0:  # x is the split axis: XLA gathers a split array to concatenate along it, but not to pad it
+        def pad(a, before, after):
+            return jax.lax.pad(a, jnp.zeros((), a.dtype), [(before, after, 0)] + [(0, 0, 0)] * (a.ndim - 1))
+        q = jnp.asarray(q)
+        return pad(q, n, n) + pad(ghost(lo, 0), 0, q.shape[0] + n) + pad(ghost(hi, -1), q.shape[0] + n, 0)
     return jnp.concatenate([ghost(lo, 0), q, ghost(hi, -1)], axis=ax)
 
 
@@ -284,8 +289,10 @@ def _inverse(cfg, fd):
 
 
 def _pick(q, flat):
-    """q.ravel()[flat] without forming q.ravel(), which would gather a split array on every device."""
-    return q[jnp.unravel_index(flat, q.shape)]
+    """q.ravel()[flat] without q.ravel() or an index along x: either gathers a split array on every device."""
+    i, j, k = jnp.unravel_index(flat, q.shape)
+    here = jnp.moveaxis(i[..., None] == jnp.arange(q.shape[0]), -1, 0)
+    return jnp.sum(jnp.where(here, q[:, j, k], 0.0), 0)
 
 
 def _argmax(q):
