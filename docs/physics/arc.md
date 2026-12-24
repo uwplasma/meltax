@@ -129,9 +129,13 @@ Limiters, clips and table ends give subgradients; integer settings and `cathode`
 do not move with the tips, so a tip derivative holds the masks fixed. `tests/test_arc_gradients.py` checks tangents of
 one step, the steady adjoint and the window gradient against finite differences of the solver on coarse grids.
 
-In a time-accurate run one cell sets the common time step. With equal electrodes mirror cells tie, the derivative with
-respect to a single current is not defined, and which electrode receives the time step's part depends on round-off. The
-derivative for all currents moved together is defined.
+In a time-accurate run one cell sets the common time step. With equal electrodes mirror cells tie: the derivative with
+respect to a single current is not defined (its one-sided slopes differ, even with the time step held), and round-off
+decides which value is returned. It is defined for all currents moved together, and for a single current when the
+currents are unequal. To optimise the currents one by one, start from unequal ones.
+
+`u_max` and `jet_<k>` are maxima over cells and have no derivative where cells tie. Derivatives by the values in single
+cells next to a mirror plane depend on round-off; compare such fields after averaging over the mesh's symmetries.
 
 ## API
 
