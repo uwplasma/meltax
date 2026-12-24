@@ -41,6 +41,7 @@ from scipy.interpolate import RegularGridInterpolator
 from scipy.optimize import brentq
 from scipy.special import gammainc
 from solvax import fast_diagonal, flux_form_operator, pcg
+from solvax.pcg import CONVERGED, NON_POSITIVE_CURVATURE, NONFINITE, PRECONDITIONER_BREAKDOWN
 
 from . import sheath
 from .properties import load
@@ -325,7 +326,7 @@ def _gradient_flux(conductances, ends, x):
 def _elliptic(op, laplacian, coefficient, rhs, x0, cfg, volume, scaled, faces=None):
     """Solve -div(coefficient grad x) = rhs / volume by conjugate gradients, for the boundary kinds of `op`.
 
-    Returns the face conductances, x and the iteration count; `faces` maps the harmonic conductances to the ones used.
+    Returns the face conductances, x, the iteration count and the PCG status; `faces` maps the harmonic conductances to the ones used.
 
     The preconditioner is the constant-coefficient inverse `laplacian`, for a varying coefficient (`scaled`) between
     two scalings by coefficient^(-0.45). Concus and Golub (SIAM J. Numer. Anal. 10, 1103, 1973) take -1/2 for a smooth
@@ -338,27 +339,32 @@ def _elliptic(op, laplacian, coefficient, rhs, x0, cfg, volume, scaled, faces=No
         def inverse(r):  # of r / max|r|: the right-hand side of a derivative may be outside the range of single precision
             size = jnp.maximum(jnp.max(jnp.abs(r)), jnp.finfo(r.dtype).tiny)
             return size * single.solve((r / size).astype(jnp.float32)).astype(r.dtype)
-    def solve(matvec, b, inverse=inverse):  # wrapped below so that derivatives solve the same system instead of differentiating the iterations
-        # x0 is the start of the solve itself: next to the b of a derivative, of any size, it would leave an error of eps |x0|
-        start = jnp.where(jnp.sum((b - matvec(x0)) ** 2) < 1e6 * jnp.sum(b**2), x0, 0.0)
-        rtol = cfg.rtol / 3 if scaled else cfg.rtol  # the exponent -0.45 leaves a larger error than -1/2 at the same residual
-        sol = pcg(matvec, b, x0=start, precond=lambda r: s * inverse(s * r / volume), rtol=rtol, max_steps=cfg.pcg_steps)
-        return sol.x, sol.iterations
-    matvec = op.apply if faces is None else lambda v: op._apply(v, c)
-    linear = partial(jax.lax.custom_linear_solve, symmetric=True, has_aux=True)
-    if not cfg.single_preconditioner:
-        x, iterations = linear(matvec, rhs, solve)
-        return c, x, iterations
-    # single is for the solve alone. Its result y is held and x = y + A^-1 (rhs - A y), the same x for any y: every
-    # derivative of it solves in double. In the solve itself that right-hand side is zero and the loop does not run.
     held = jax.lax.stop_gradient
-    s, x0 = held((s, x0))
-    y, iterations = linear(lambda v: op._apply(v, held(c)), held(rhs), solve)
-    def correction(matvec, b):
-        return jax.lax.while_loop(lambda q: q[1], lambda q: (solve(matvec, b, laplacian.solve)[0], False), (jnp.zeros_like(b), jnp.any(b != 0)))[0]
+    s_held, x0_held = held((s, x0))
+    matvec = op.apply if faces is None else lambda v: op._apply(v, c)
+    matvec_held = lambda v: op._apply(v, held(c))
+    rtol = cfg.rtol / 3 if scaled else cfg.rtol  # the exponent -0.45 leaves a larger error than -1/2 at the same residual
+
+    def primal_solve(mv, b):
+        start = jnp.where(jnp.sum((b - mv(x0_held)) ** 2) < 1e6 * jnp.sum(b**2), x0_held, 0.0)
+        sol = pcg(mv, b, x0=start, precond=lambda r: s_held * inverse(s_held * r / volume), rtol=rtol, max_steps=cfg.pcg_steps)
+        bad = (sol.status == NONFINITE) | (sol.status == PRECONDITIONER_BREAKDOWN) | (sol.status == NON_POSITIVE_CURVATURE)
+        return jnp.where(bad, jnp.nan, sol.x), (sol.iterations, sol.status)
+
+    # Hold the primal result y and express x = y + A^-1 (rhs - A y) so every derivative (JVP and VJP) solves in double
+    # precision from x0=None (never reusing the primal warm start) and returns NaN on any non-convergence.
+    # In the primal pass rhs - A y - stop_gradient(rhs - A y) is zero, so deriv_solve does not run.
+    y, (iterations, status) = primal_solve(matvec_held, held(rhs))
+
+    def deriv_solve(mv, b):
+        def run(_):
+            sol = pcg(mv, b, x0=None, precond=lambda r: s_held * laplacian.solve(s_held * r / volume), rtol=rtol, max_steps=cfg.pcg_steps)
+            return jnp.where(sol.status == CONVERGED, sol.x, jnp.nan)
+        return jax.lax.while_loop(lambda q: q[1], lambda q: (run(None), False), (jnp.zeros_like(b), jnp.any(b != 0)))[0]
+
     r = rhs - matvec(y)
-    x = y + jax.lax.custom_linear_solve(matvec, r - held(r), correction, symmetric=True)
-    return c, x, iterations
+    x = y + jax.lax.custom_linear_solve(matvec, r - held(r), deriv_solve, transpose_solve=deriv_solve, symmetric=True)
+    return c, x, iterations, status
 
 
 def _centre(f, ax):
@@ -766,7 +772,7 @@ def fields(cfg, geo, T, phi0):
     source = [jnp.zeros(T.shape[:ax] + (T.shape[ax] + 1,) + T.shape[ax + 1:]) for ax in range(3)]  # face currents that do not follow the potential
     if layer is not None:
         source = [so.at[_interior(ax)].set(la["source"]) for ax, (so, la) in enumerate(zip(source, layer))]
-    c, phi, iterations = _elliptic(geo["op_phi"], geo["fd_phi"], sigma, -_volume(w) * (geo["sink"] + _divergence(source, w)), phi0, cfg, _volume(w), True, faces)
+    c, phi, iterations, status = _elliptic(geo["op_phi"], geo["fd_phi"], sigma, -_volume(w) * (geo["sink"] + _divergence(source, w)), phi0, cfg, _volume(w), True, faces)
     Jf = tuple(so - f for so, f in zip(source, _gradient_flux(c, PHI_ENDS, phi)))
     extra = {}
     if layer is not None:  # the heat terms take the voltages of this potential, not of the one linearised about
@@ -796,7 +802,7 @@ def fields(cfg, geo, T, phi0):
     drop = amps * geo["path"] / sigma  # V across the half cell between the cell centre and the cathode surface
     volts = jnp.sum(amps * (drop - phi)) / jnp.sum(amps)  # current-weighted cathode potential below the anode
     B = magnetic_field(cfg, geo, J)
-    return dict(phi=phi, Jf=Jf, J=J, joule=joule + geo["sink"] * drop, sigma=sigma, volts=volts, B=B, force=jnp.cross(J, B, axis=0), pcg=iterations, layer=layer, **extra,
+    return dict(phi=phi, Jf=Jf, J=J, joule=joule + geo["sink"] * drop, sigma=sigma, volts=volts, B=B, force=jnp.cross(J, B, axis=0), pcg=iterations, pcg_status=status, layer=layer, **extra,
                 volts_axis=-phi.ravel()[geo["sink_peak"]], t_held=held[0], rod_residual=held[1])
 
 
@@ -865,7 +871,7 @@ def step(cfg: Arc, geo, s: State, em):
     pb = _opening(s.F, rho, g) if cfg.opening else {}
     b = _face_flux(geo["op_p"].with_coefficients(conductivity=jnp.maximum(g, 1e-8)), pb)
     rhs_p = -_volume(w) * (_divergence(F_hat, w) + drho_dt) / dt + _volume(w) * _divergence(b, w)
-    c_p, p, iterations = _elliptic(geo["op_p"], geo["fd_p"], jnp.maximum(g, 1e-8), rhs_p, s.p, cfg, _volume(w), False)
+    c_p, p, iterations, status = _elliptic(geo["op_p"], geo["fd_p"], jnp.maximum(g, 1e-8), rhs_p, s.p, cfg, _volume(w), False)
     F = tuple(f_hat - dt * (f + bf) for f_hat, f, bf in zip(F_hat, _gradient_flux(c_p, P_ENDS, p), b))
     u = []
     for ax in range(3):  # cell pressure gradient from face values: the gas-side value at a wall, p = 0 on open faces
@@ -884,7 +890,7 @@ def step(cfg: Arc, geo, s: State, em):
     mach = jnp.where(mach2 > 0, jnp.sqrt(jnp.where(mach2 > 0, mach2, 1.0)), 0.0)  # cells at rest (the rods) keep reverse derivatives finite
     rad_stiff = -4 * jnp.pi * cfg.radiation_scale * (gas(s.T + 50.0)["nec"] - pr["nec"]) / 50.0 / (rho * pr["cp"])  # d(rate)/dT
     mon = dict(energy=jnp.sum(g * sum(terms.values()) * vol) / jnp.sum(g * terms["joule"] * vol), dt=dt, t_max=jnp.max(g * T), t_rod=jnp.max((1 - g) * T), u_max=jnp.max(jnp.abs(u)), volts=em["volts_axis"] if cfg.cathode == "plane" else em["volts"],
-               change=jnp.max(jnp.abs(T - s.T)), pcg_phi=em["pcg"], pcg_p=iterations,
+               change=jnp.max(jnp.abs(T - s.T)), pcg_phi=em["pcg"], pcg_p=iterations, pcg_phi_status=em["pcg_status"], pcg_p_status=status,
                t_min=jnp.min(jnp.where(g > 0, T, jnp.inf)), rho_min=jnp.min(jnp.where(g > 0, pr1["rho"], jnp.inf)), mach=jnp.max(g * mach), where=jnp.argmax(g * mach) * 1.0, where_dT=jnp.argmax(g * jnp.abs(T - s.T)) * 1.0,
                cfl_u=dt * jnp.max(g * speed), cfl_visc=dt * jnp.max(g * inv_d2 * pr["mu"] / rho), dtT_ratio=jnp.max(g * dt_T) / dt, dt_ratio=dt / dt_flow, mass=mass, drho_dt=jnp.max(jnp.abs(drho_dt)),
                capped=jnp.sum(g * (jnp.abs(T - s.T) > 0.999 * cfg.dT_max)) * 1.0, src_rad=jnp.max(g * dt_T * jnp.maximum(-rad_stiff, 0.0)),
