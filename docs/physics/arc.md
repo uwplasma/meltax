@@ -141,11 +141,49 @@ Derivatives with respect to the value in a single cell next to a mirror plane ca
 the change are both symmetric, compare such fields after averaging over the mesh's symmetries; otherwise the average
 hides a real asymmetry.
 
+## Several cases side by side
+
+`sweep(run, cases)` returns `[run(case) for case in cases]`, with one case at a time on each GPU or CPU device. Each
+case is a complete, separate solve. A CPU is a single device unless JAX is started with
+`XLA_FLAGS=--xla_force_host_platform_device_count=N`, and those devices share the cores. For the voltage of the
+free-burning arc against its current, with the anode temperature that Hsu, Etemadi and Pfender measured at each current
+(listed in the head of the case file):
+
+```python
+from dataclasses import replace
+
+from meltax import config
+from meltax.arc import solve, sweep
+
+base = config.load("examples/free_arc.toml").system
+anode = {
+    100.0: ((0.0, 12800.0), (1.69e-3, 12000.0), (2.84e-3, 11000.0), (15e-3, 1000.0), (1.0, 1000.0)),
+    200.0: base.anode_profile,
+    300.0: ((0.0, 15000.0), (1.40e-3, 14000.0), (2.13e-3, 13000.0), (3.41e-3, 12000.0), (5.47e-3, 11000.0),
+            (15e-3, 1000.0), (1.0, 1000.0)),
+}
+
+
+def volts(amps):
+    history = solve(replace(base, currents=(amps,), anode_profile=anode[amps]), steps=3000, log=None)[2]
+    return history[-1]["volts"], bool(history[-1]["stop"])
+
+
+for amps, (v, stopped) in zip(anode, sweep(volts, anode)):
+    print(f"{amps:.0f} A  {v:.2f} V" + ("" if stopped else "  (not stationary, raise steps)"))
+```
+
+- For derivatives, call `jax.value_and_grad` inside `run`. `jax.grad` and `jax.jit` cannot go around `sweep`.
+- Cases that differ in a setting of `Arc`, such as the current, are compiled one by one.
+- If several cases of one shape fit on a device, give `sweep` batches and use `jax.vmap` inside `run`, as in
+  `sweep(jax.jit(jax.vmap(f)), jnp.split(x, len(jax.devices())))`.
+
 ## API
 
 ```{eval-rst}
 .. autoclass:: meltax.arc.Arc
 .. autofunction:: meltax.arc.solve
+.. autofunction:: meltax.arc.sweep
 .. autofunction:: meltax.arc.diagnostics
 .. autofunction:: meltax.arc.arc_grid
 .. autofunction:: meltax.arc.ring

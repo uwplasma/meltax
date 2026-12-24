@@ -28,8 +28,10 @@ explicit second-order upwind fluxes, a pressure projection of the face mass flux
 temperature; a run stops when the monitors are steady and the energy balance closes.
 """
 import json
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from functools import lru_cache, partial
+from queue import SimpleQueue
 from typing import NamedTuple
 
 import jax
@@ -1076,6 +1078,28 @@ def solve(cfg: Arc, steps=20000, chunk=50, tol=5e6, drift=20.0, min_time=5e-4, s
         if h["stop"]:
             break
     return s, geo, history, None if cfg.local_time else statistics(history, samples, cfg, chunk)
+
+
+def sweep(run, cases, devices=None):
+    """[run(case) for case in cases], side by side: one case at a time on each of `devices` (default: this process's).
+
+    The cases are independent. Each is an ordinary call of `run`, with its own mesh, stop test and solver iterations.
+    They run in threads, so take derivatives inside `run` (jax.value_and_grad there) and call sweep() outside jax.jit and
+    jax.grad. `run` should build its arrays itself: one already committed to a device keeps the computation there."""
+    devices = list(devices or jax.local_devices())
+    free = SimpleQueue()
+    for d in devices:
+        free.put(d)
+
+    def one(case):
+        d = free.get()
+        try:
+            with jax.default_device(d):
+                return run(case)
+        finally:
+            free.put(d)
+    with ThreadPoolExecutor(len(devices)) as pool:
+        return list(pool.map(one, cases))
 
 
 def _window(history):
