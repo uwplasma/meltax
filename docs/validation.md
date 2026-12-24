@@ -172,7 +172,7 @@ measured on the melt in question.
   published experiment or calculation of a symmetric set of arcs losing its symmetry was found, and effects of
   the model (equilibrium gas at the cold edges, the prescribed cathode current) have not been ruled out. The
   voltage of each electrode sampled at 100 kHz, or fast imaging, would test it. After the symmetry is lost the
-  voltage swings between 9 and 43 V and the heating wanders; that regime is not to be relied on.
+  voltage swings and the heating wanders, and the column reaches the side of the box; that regime is not to be relied on.
 
   With `cathode = "plane"` the current is taken from a disc on the plane through each tip (`cutoff_radius`, 3 mm by
   default), whatever the gas there. In this four-rod field the rim of the disc lies in cold gas at the conductivity
