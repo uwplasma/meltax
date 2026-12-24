@@ -6,7 +6,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from meltax.arc import Arc, advance, arc_grid, fields, initial, linearise, ring, sensitivity, setup, solve, step, uniform, window_gradient, with_par
+from meltax.arc import Arc, advance, arc_grid, block, fields, initial, linearise, ring, sensitivity, setup, solve, step, uniform, window_gradient, with_par
 
 TINY = uniform((16, 16, 14), (0.016, 0.016, 0.014))
 
@@ -221,3 +221,14 @@ def test_a_solve_that_hits_its_cap_early_in_a_record_is_reported_after_later_sol
     record = solve(replace(cfg, pcg_steps=cap), steps=6, chunk=6, state=s, log=None)[2][0]
     print(hard, last, cap, record["pcg_phi"], record["pcg_phi_peak"])
     assert record["pcg_phi"] < cap == record["pcg_phi_peak"] and record["solver_capped"] == 1.0
+
+
+def test_reverse_mode_of_a_field_update_keeps_a_state_per_flow_step_not_the_inside_of_the_step():
+    def scratch(em_every):  # bytes of the compiled gradient's temporaries
+        cfg = Arc(edges=TINY, em_every=em_every)
+        geo = setup(cfg)
+        s = initial(geo)
+        grad = jax.jit(jax.grad(lambda T: jnp.sum(block(cfg, geo, s._replace(T=T)).T)))
+        return grad.lower(s.T).compile().memory_analysis().temp_size_in_bytes
+    per_step = (scratch(9) - scratch(1)) / 8 / (16 * 16 * 14)
+    assert per_step < 500, per_step  # a state is 9 doubles a cell; the step's internals are thousands of bytes a cell

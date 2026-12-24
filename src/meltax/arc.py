@@ -1241,7 +1241,8 @@ def with_par(cfg, geo, lin, par):
 def block(cfg, geo, s: State):
     """One field update and its cfg.em_every steps: the map whose fixed point is a steady state."""
     em = fields(cfg, geo, s.T, s.phi)
-    return jax.lax.scan(lambda s, _: (step(cfg, geo, s, em)[0], None), s, None, length=cfg.em_every)[0]
+    flow = jax.checkpoint(lambda s: step(cfg, geo, s, em)[0])  # reverse mode keeps the em_every states, not each step's internals
+    return jax.lax.scan(lambda s, _: (flow(s), None), s, None, length=cfg.em_every)[0]
 
 
 def sensitivity(cfg: Arc, geo, lin, s: State, objective, par, rtol=1e-6, max_iter=2000, method="gmres", restart=200):
