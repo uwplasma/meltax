@@ -23,6 +23,7 @@ import numpy as np
 from . import __version__
 from . import arc as A
 from . import plots
+from .metal import boiling_point
 
 
 def code():
@@ -45,7 +46,8 @@ def code():
 def _save(out, summary, **arrays):
     summary = dict(summary, code=code()[0])
     out.mkdir(parents=True, exist_ok=True)
-    (out / "frames.npz").unlink(missing_ok=True)  # snapshots of an earlier run in the same folder
+    for name in ("frames", "maps"):  # not every run writes these: none may be left from an earlier one
+        (out / f"{name}.npz").unlink(missing_ok=True)
     for name, a in arrays.items():
         np.savez_compressed(out / f"{name}.npz", **{k: np.asarray(v, np.float32) for k, v in a.items()})
     (out / "summary.json").write_text(json.dumps(summary, indent=1, default=float))
@@ -145,6 +147,8 @@ def run_pool(pool, out, t_end=20.0, t_mix=0.0, T0=300.0, chunk=200, dt_scale=1.0
         summary.update(mixing_time_s=float(tm[below[0]]) if len(below) and mix[0]["cov"] > 0 else None, mixing=mix)
     T, f = pool.thermo(s["h"], s["c"])
     summary.update(final=pool.diagnose(s), wall_s=time.time() - t0, history=log)
+    if pool.film is not None and not pool.alloy:
+        summary["T_boil"] = boiling_point(species=pool.v.get("vapour"))
     _save(out, summary, fields=dict(T=T, f=f, U=s["U"], c=s["c"], **grid_arrays(pool), **({"eta": s["eta"]} if "eta" in s else {})))
     if frames is not None:
         frames.save(out)
@@ -192,6 +196,8 @@ def main(argv=None):
     print("meltax", c["version"], c["commit"] or c["source"], "from", path, flush=True)
     frames = None if a.no_plots else plots.Frames()
     dict(arc=run_arc, pool=run_pool, coupled=run_case)[case.model](case.system, out, frames=frames, **case.run)
+    summary = json.loads((out / "summary.json").read_text()) | dict(case=Path(a.case).stem)  # the title of the figures
+    (out / "summary.json").write_text(json.dumps(summary, indent=1))
     print("results in", out, flush=True)
     if not a.no_plots:
         try:

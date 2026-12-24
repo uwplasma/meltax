@@ -48,7 +48,7 @@ def short_movies(monkeypatch):
 def test_a_run_draws_and_the_folder_draws_again(tmp_path, capsys, short_movies, kind, text, overrides):
     out = tmp_path / "out"
     cli.main([str(case(tmp_path, text)), *overrides, "--out", str(out)])
-    wanted = FIGURES[kind] | {"movie.mp4" if plots.shutil.which("ffmpeg") else "movie.gif"}
+    wanted = FIGURES[kind] | ({"movie.mp4"} if plots.shutil.which("ffmpeg") else set())
     assert wanted <= {p.name for p in out.iterdir()} and "no figures" not in capsys.readouterr().out
     assert all((out / name).stat().st_size > 1000 for name in wanted)
     for name in wanted:
@@ -76,10 +76,11 @@ def test_quasi_two_dimensional_pool_has_a_section_only(tmp_path, short_movies):
     assert (tmp_path / "out" / "section.png").exists() and (tmp_path / "out" / "history.png").exists()
 
 
-def test_without_ffmpeg_the_movie_is_a_gif(tmp_path, short_movies, monkeypatch):
+def test_without_ffmpeg_there_is_no_movie(tmp_path, capsys, short_movies, monkeypatch):
     monkeypatch.setattr(plots.shutil, "which", lambda name: None)
     cli.main([str(case(tmp_path, POOL)), "run.chunk=5", "--out", str(tmp_path / "out")])
-    assert (tmp_path / "out" / "movie.gif").exists() and not (tmp_path / "out" / "movie.mp4").exists()
+    assert "ffmpeg not found" in capsys.readouterr().out and (tmp_path / "out" / "section.png").exists()
+    assert not (tmp_path / "out" / "movie.mp4").exists()
 
 
 def test_without_matplotlib_the_run_still_finishes(tmp_path, capsys, monkeypatch):
@@ -147,6 +148,14 @@ def test_radial_mean_of_an_axisymmetric_field():
     x = np.linspace(-1, 1, 201)
     r = np.array([0.0, 0.3, 0.7])
     assert plots.radial(x, x, np.hypot(*np.meshgrid(x, x, indexing="ij")), r) == pytest.approx(r, abs=0.01)
+
+
+def test_rods_are_cut_by_the_plane_that_holds_their_axis():
+    cfg = dict(tips=[[3e-3, 0.0, 5e-3], [0.0, 3e-3, 5e-3]], axes=[[0.0, 0.0, 1.0]] * 2, rod_radius=1.6e-3, tip_radius=0.0, cone_half_angle=45.0)
+    basis = np.array([[1.0, 0, 0], [0, 0, 1], [0, 1, 0]])
+    (p,) = plots._rods(cfg, basis)
+    assert p[:, 0].min() == pytest.approx(1.4) and p[:, 0].max() == pytest.approx(4.6) and p[:, 1].min() == pytest.approx(5.0)
+    assert plots._rods(dict(tips=cfg["tips"]), basis) == []
 
 
 def test_colour_ramp_is_evenly_spaced_in_lightness():

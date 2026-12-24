@@ -28,7 +28,7 @@ with the name of the key. Results go to `results/<case>[_<overrides>]/`:
 |---|---|
 | `summary.json` | scalars (peak temperature, voltage, melt fraction, ...) and the history of the run |
 | `fields.npz` | the three-dimensional fields |
-| `maps.npz` | arc only: anode maps (current density, heat flux, pressure, shear) and planes through the arc; time-accurate runs add mean and rms maps |
+| `maps.npz` | arc runs, and coupled runs that are drawn: anode maps (current density, heat flux, pressure, shear) and planes through the arc; time-accurate runs add mean and rms maps |
 | `restart.npz` | arc only: `run.restart=true` continues from it |
 | `frames.npz` | planes at up to 120 instants, for the movie |
 | `*.png`, `movie.mp4` | figures and movie, see below |
@@ -45,10 +45,10 @@ meltax results/spot_weld
 | run | figures | movie |
 |---|---|---|
 | arc | `fields.png`: temperature, flow, current density and potential; `anode.png`: heat flux and current into the anode; `history.png` | time-accurate runs (`arc.local_time=false`): temperature and flow on the electrode plane and above the anode |
-| pool | `section.png`: temperature, melt front and flow; `history.png`: melted fraction, temperatures, power balance, depth and width | the melt front and the flow, section and top surface |
+| pool | `section.png`: temperature, melt front and flow; `history.png`: melted fraction, surface temperature, power balance, depth and width | the melt front and the flow, section and top surface |
 | coupled | the pool figures, `arc.png`, `anode.png` and `exchange.png`: what the arc and the pool pass to each other | as for a pool |
 
-The movie is an MP4 when `ffmpeg` is installed and a GIF otherwise.
+The movie is an MP4 and needs `ffmpeg`; without it the run makes the figures only.
 
 ## From Python
 

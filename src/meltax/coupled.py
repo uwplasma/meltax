@@ -25,6 +25,7 @@ import numpy as np
 from . import arc as A
 from . import plots
 from . import pool as P
+from .metal import boiling_point
 
 
 def overlap(a, b):
@@ -208,15 +209,19 @@ def run(arc_cfg, pool, t_end, exchange_every, arc_updates=100, samples=4, relax=
 
 def run_case(systems, out, frames=None, **kw):
     """``run`` for the command line: writes summary.json, fields.npz (pool fields, arc temperature and the anode
-    temperature it sees), maps.npz (the final arc: anode maps and planes) and, with `frames`, the pool snapshots."""
+    temperature it sees), with `frames` (the run will be drawn), the pool snapshots and maps.npz (the final arc: anode maps and
+    planes)."""
     from .cli import _save, anode_planes, grid_arrays
     arc_cfg, pool = systems
     watch = None if frames is None else lambda s: frames(lambda: plots.pool_frame(pool, s))
     a, geo, s, history = run(arc_cfg, pool, watch=watch, **kw)
     T, f = pool.thermo(s["h"], s["c"])
-    summary = dict(R=pool.g["R"], H=pool.g["H"], arc=dict(tips=arc_cfg.tips, local_time=arc_cfg.local_time), history=history)
+    summary = dict(R=pool.g["R"], H=pool.g["H"], history=history,
+                   arc={k: getattr(arc_cfg, k) for k in ("tips", "axes", "rod_radius", "tip_radius", "cone_half_angle", "local_time")})
+    if pool.film is not None and not pool.alloy:
+        summary["T_boil"] = boiling_point(species=pool.v.get("vapour"))
     _save(Path(out), summary, fields=dict(T=T, f=f, U=s["U"], c=s["c"], anode_T=geo["anode_T"][..., 0], T_arc=a.T, **grid_arrays(pool)),
-          maps=anode_planes(arc_cfg, A.diagnostics(arc_cfg, geo, a)[0]))
+          **({} if frames is None else dict(maps=anode_planes(arc_cfg, A.diagnostics(arc_cfg, geo, a)[0]))))  # for the figures
     if frames is not None:
         frames.save(out)
     return a, geo, s, history
