@@ -129,13 +129,17 @@ Limiters, clips and table ends give subgradients; integer settings and `cathode`
 do not move with the tips, so a tip derivative holds the masks fixed. `tests/test_arc_gradients.py` checks tangents of
 one step, the steady adjoint and the window gradient against finite differences of the solver on coarse grids.
 
-In a time-accurate run one cell sets the common time step. With equal electrodes mirror cells tie: the derivative with
-respect to a single current is not defined (its one-sided slopes differ, even with the time step held), and round-off
-decides which value is returned. It is defined for all currents moved together, and for a single current when the
-currents are unequal. To optimise the currents one by one, start from unequal ones.
+In a time-accurate run one cell sets the common time step. With equal electrodes mirror cells tie, and the derivative
+with respect to a single current can be undefined: over two updates of a coarse 4 x 115 A case the one-sided slopes of
+one output differ by 30 %, also with the time step prescribed, and round-off decides which value is returned. On the same
+mesh the derivatives for all currents moved together, and for a single current at 100, 108, 117 and 130 A, agree with
+central differences. Unequal currents avoid this tie, not every switch of a limiter or of the time step, so check a
+derivative against finite differences before relying on it.
 
-`u_max` and `jet_<k>` are maxima over cells and have no derivative where cells tie. Derivatives by the values in single
-cells next to a mirror plane depend on round-off; compare such fields after averaging over the mesh's symmetries.
+`u_max` and `jet_<k>` are maxima over cells. Where cells with different slopes tie, they have no derivative.
+Derivatives with respect to the value in a single cell next to a mirror plane can depend on round-off. If the state and
+the change are both symmetric, compare such fields after averaging over the mesh's symmetries; otherwise the average
+hides a real asymmetry.
 
 ## API
 
