@@ -281,6 +281,7 @@ def test_colour_ramp_is_evenly_spaced_in_lightness():
     assert (np.diff(rgb @ [0.2126, 0.7152, 0.0722]) > 0).all()
 
 
+@pytest.mark.skipif(plots.shutil.which("ffmpeg") is None, reason="needs ffmpeg")
 @pytest.mark.parametrize("height", [3.1e-3, 4e-3, 7.3e-3])
 def test_movie_panels_fit_any_button(tmp_path, short_movies, height):
     frames = plots.Frames()
