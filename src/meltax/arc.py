@@ -30,7 +30,7 @@ temperature; a run stops when the monitors are steady and the energy balance clo
 import json
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
-from functools import lru_cache, partial
+from functools import lru_cache
 from queue import SimpleQueue
 from typing import NamedTuple
 
