@@ -130,3 +130,30 @@ The same run coloured by flow speed, as the pool deepens and the flow organises 
 `examples/alloybot/` holds the arc and pool cases of the furnace and a reduced model of the button for design studies
 (milliseconds per evaluation, differentiable, with priors on inputs the paper does not give). Its README describes
 each file; the interactive AlloyBot calculator and web site live in `alloybot-arc-confinement`.
+
+## Optimisation
+
+One question about a button in the four-electrode furnace, answered with the reduced model
+(`examples/alloybot/design.py`). It runs cooler than the 3-D model at the hottest spot and is no match for its
+temperatures. Neither fit of the anode heat against current, older or newer, is established.
+
+### Which current and arc time melt a button with the least energy?
+
+```bash
+python examples/alloybot/schedule.py
+```
+
+```{image} _static/alloybot_schedule.webp
+:alt: Arc time and electrical energy to melt a 3.4 cm3 button against current, for both heat fits
+```
+
+Melted through means a solid skull of 1 mm or less (16-cell column estimates; energies are fitted nominal electrical power
+at `qa = 1`, `eta = 0.77` times the population arc-time quantile, not quantiles of member energies). For half of the cases
+the energy hardly changes with current, 65 to 73 kJ with the newer fit and 55 to 60 kJ with the older one from 80 to 155 A.
+For nine in ten, energy is lowest among the currents tested at the upper endpoint of 155 A (beyond the 115 A where both fits
+stop, and with the newer fit only 155 A reaches 90 %): 141 kJ in 16 s (newer), 85 kJ in 8 s (older).
+
+The cases are draws from the priors of the unknown inputs. Of such draws 85.16 % (218/256) melt this button at 4 x 115 A
+within 120 s under the newer fit. The design study behind the furnace web page weights its draws by published observations,
+including calibration fact F1 which uses an assumed operating point for this button, so there the weighted share is 99.57 %
+(0.99574 across 1706 members in `posterior_samples.json`).
