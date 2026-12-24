@@ -73,10 +73,12 @@ PRIOR = {
 NAMES = tuple(PRIOR)
 POSTERIOR_FILE = RES / "design" / "posterior.json"  # the one record of the posterior (examples/alloybot/design_study.py ensemble)
 NOMINAL = dict(h=1e3, h_liquid=3e4, nu=NU, qa=1.0, width=1.0, eta=0.77, emissivity=V["emissivity_liquid"], tilt=35.0, gap=5e-3, r_tip=6e-3, pressure=101325.0, film=1e-3, spot=1.0, chi=0.55)
-# nominal = posterior median of the inputs the published observations constrain (without a posterior file: that of 2026-12)
+# nominal = posterior median of the inputs the published observations constrain. Without a posterior file: the medians of the
+# 2048-member study of 2026-12-12 under the arc heat law of arc_fit below (fit to the opening-condition runs, 4 x 80 and
+# 4 x 115 A). One of its observations, melt-through of 3.4 cm3 within 120 s at 4 x 115 A, has an assumed current and time.
 NOMINAL.update({k: v["p50"] for k, v in json.loads(POSTERIOR_FILE.read_text())["params"].items() if k in ("h", "h_liquid", "nu", "qa", "film", "width")}
-               if POSTERIOR_FILE.exists() else dict(h=1523.6567889986181, qa=0.9617097656183833, width=1.3164790889960096,
-                                                    film=0.0010299048785133457, h_liquid=31411.47835784852, nu=13.332047494860683))
+               if POSTERIOR_FILE.exists() else dict(h=1314.2723005819469, qa=0.9987869454904141, width=1.3033691248738253,
+                                                    film=0.0010003082480206954, h_liquid=31587.33093100212, nu=11.241695692209298))
 
 
 def from_unit(u):
