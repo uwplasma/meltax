@@ -232,3 +232,81 @@ def test_reverse_mode_of_a_field_update_keeps_a_state_per_flow_step_not_the_insi
         return grad.lower(s.T).compile().memory_analysis().temp_size_in_bytes
     per_step = (scratch(9) - scratch(1)) / 8 / (16 * 16 * 14)
     assert per_step < 500, per_step  # a state is 9 doubles a cell; the step's internals are thousands of bytes a cell
+
+
+@pytest.mark.parametrize("single_preconditioner", [False, True])
+def test_elliptic_transpose_max_iterations_returns_nan_grad(single_preconditioner):
+    """When primal converges (exact x0) but transpose hits MAX_ITERATIONS, jax.grad returns NaN instead of a finite unconverged cotangent."""
+    from solvax.pcg import CONVERGED
+    from meltax.arc import _elliptic, _volume, widths
+
+    cfg = Arc(edges=TINY, rtol=1e-12, pcg_steps=1, single_preconditioner=single_preconditioner)
+    geo = setup(cfg)
+    vol = _volume(widths(cfg))
+    rng = np.random.default_rng(0)
+    coeff = jnp.asarray(1.0 + 5.0 * rng.random(cfg.shape))
+    x_true = jnp.asarray(rng.standard_normal(cfg.shape))
+    rhs = geo["op_phi"].with_coefficients(conductivity=coeff).apply(x_true)
+    cot = jnp.asarray(rng.standard_normal(cfg.shape))
+
+    _, x, it, status = _elliptic(geo["op_phi"], geo["fd_phi"], coeff, rhs, x_true, cfg, vol, True)
+    assert int(status) == int(CONVERGED)
+    assert int(it) == 0
+    assert bool(jnp.all(jnp.isfinite(x)))
+
+    def loss(b):
+        _, sol, _, _ = _elliptic(geo["op_phi"], geo["fd_phi"], coeff, b, x_true, cfg, vol, True)
+        return jnp.sum(sol * cot)
+
+    g = jax.grad(loss)(rhs)
+    assert bool(jnp.all(jnp.isnan(g)))
+
+
+@pytest.mark.parametrize("scale", [1e-9, 1e-12])
+def test_elliptic_jvp_tiny_tangent_ignores_nonzero_warm_start(scale):
+    """JVP solves from x0=None, so a nonzero primal warm start does not corrupt a scaled tiny tangent."""
+    from solvax.pcg import CONVERGED
+    from meltax.arc import _elliptic, _volume, widths
+
+    cfg = Arc(edges=TINY, rtol=1e-12, pcg_steps=1000)
+    geo = setup(cfg)
+    vol = _volume(widths(cfg))
+    rng = np.random.default_rng(1)
+    coeff = jnp.asarray(1.0 + 0.5 * rng.random(cfg.shape))
+    rhs = jnp.asarray(rng.standard_normal(cfg.shape))
+    d_rhs = scale * jnp.asarray(rng.standard_normal(cfg.shape))
+    x0 = jnp.full(cfg.shape, 1e-4)
+
+    def solve_rhs(b, init):
+        _, x, _, status = _elliptic(geo["op_phi"], geo["fd_phi"], coeff, b, init, cfg, vol, True)
+        return x, status
+
+    (x_warm, status_warm), (dx_warm, _) = jax.jvp(lambda b: solve_rhs(b, x0), (rhs,), (d_rhs,))
+    (x_zero, status_zero), (dx_zero, _) = jax.jvp(lambda b: solve_rhs(b, jnp.zeros_like(x0)), (rhs,), (d_rhs,))
+    assert int(status_warm) == int(CONVERGED) and int(status_zero) == int(CONVERGED)
+    assert float(jnp.linalg.norm(dx_warm - dx_zero)) == 0.0
+
+    # Verify adjoint parity <vjp(cot), d_rhs> == <cot, jvp(d_rhs)> for symmetric A
+    cot = jnp.asarray(rng.standard_normal(cfg.shape))
+    _, vjp_fn = jax.vjp(lambda b: solve_rhs(b, x0)[0], rhs)
+    g_cot = vjp_fn(cot)[0]
+    lhs = float(jnp.sum(g_cot * d_rhs))
+    rhs_ip = float(jnp.sum(cot * dx_warm))
+    assert abs(lhs - rhs_ip) <= 1e-11 * abs(rhs_ip), (lhs, rhs_ip)
+
+
+def test_elliptic_pcg_breakdown_status_propagates_and_guards_solution():
+    """NONFINITE breakdown status propagates and guards x to NaN instead of silently returning x0."""
+    from solvax.pcg import CONVERGED, NONFINITE
+    from meltax.arc import _elliptic, _volume, widths
+
+    cfg = Arc(edges=TINY, rtol=1e-10, pcg_steps=100)
+    geo = setup(cfg)
+    vol = _volume(widths(cfg))
+    coeff = jnp.ones(cfg.shape)
+    rhs = jnp.full(cfg.shape, jnp.nan)
+    x0 = jnp.full(cfg.shape, 7.0)
+
+    _, x, _, status = _elliptic(geo["op_phi"], geo["fd_phi"], coeff, rhs, x0, cfg, vol, True)
+    assert int(status) == int(NONFINITE) and int(status) != int(CONVERGED)
+    assert bool(jnp.all(jnp.isnan(x)))
