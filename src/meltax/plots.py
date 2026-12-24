@@ -402,7 +402,7 @@ def _rods(ax, r, solid):
     a, b = np.meshgrid(r.pa, r.pb)
     img = np.zeros((*a.shape, 4))
     img[..., :3] = (0.24, 0.22, 0.30)
-    img[..., 3] = np.clip((r(solid.astype(np.float32)) - 0.5) * 6 + 0.5, 0, 1)
+    img[..., 3] = np.clip((Raster(r.a, r.b, len(r.pa), len(r.pb), r.lim)(solid) - 0.5) * 6 + 0.5, 0, 1)
     ax.imshow(img, extent=r.lim, interpolation="bilinear")
     return a, b, img[..., 3]
 
@@ -427,7 +427,7 @@ def arc_figures(out, s, m, name="fields.png"):
     im = ax[1].imshow(speed, extent=lim, cmap="viridis", vmin=0, interpolation="bilinear")
     xs, zs = np.linspace(lim[0], lim[1], 120), np.linspace(0, v["top"], 90)
     res = Raster(v["a"], v["z"], 120, 90, lim, ~v["solid"])
-    inside = res(v["solid"].astype(np.float32))[::-1] > 0.3
+    inside = Raster(v["a"], v["z"], 120, 90, lim)(v["solid"])[::-1] > 0.3
     us = [np.ma.masked_where(inside, res(c)[::-1]) for c in v["U"]]
     fast = np.ma.filled(np.hypot(*us), 0.0)
     ax[1].streamplot(xs, zs, *us, color="w", linewidth=0.15 + 1.1 * np.sqrt(fast / max(fast.max(), 1e-30)), density=1.0, arrowsize=0.7)
@@ -678,7 +678,7 @@ def arc_movie(out, s, m, frames, n=192):
     strip = Strip(fig, np.cumsum(_series(h, "time")) * 1e3, [("arc voltage (V)", _series(h, "volts")), ("peak temperature (kK)", _series(h, "t_max", 1e-3)),
                                                               ("peak speed (m/s)", _series(h, "u_max"))], "t (ms)")
     base = strip.layers(fig)
-    solid = sec(v["solid"].astype(np.float32))
+    solid = Raster(v["a"], v["z"], box[2], box[3], lim)(v["solid"])
     rod = np.clip((solid - 0.5) * 6 + 0.5, 0, 1)[..., None]
     tracer = Tracers(sec, np.percentile(np.hypot(*np.moveaxis(frames["U"], 1, 0)), 99.5) * 1e3, 1100, life=30)
     now, k, w = _times(frames["t"] * 1e3, n)
