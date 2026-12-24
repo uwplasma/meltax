@@ -152,3 +152,11 @@ def test_radial_mean_of_an_axisymmetric_field():
 def test_colour_ramp_is_evenly_spaced_in_lightness():
     rgb = plots._ramp(plots.ARGON)(np.linspace(0, 1, 32))[:, :3]
     assert (np.diff(rgb @ [0.2126, 0.7152, 0.0722]) > 0).all()
+
+
+@pytest.mark.parametrize("height", [3.1e-3, 4e-3, 7.3e-3])
+def test_movie_panels_fit_any_button(tmp_path, short_movies, height):
+    frames = plots.Frames()
+    c = config.load(case(tmp_path, POOL), [f"button.height={height}"])
+    cli.run_pool(c.system, tmp_path / "out", t_end=2e-3, chunk=2, frames=frames)
+    assert any(p.name.startswith("movie") for p in plots.draw(tmp_path / "out"))

@@ -230,9 +230,9 @@ def _pool_view(s, d):
     return dict(x=x, y=y, z=z, R=R, H=H, metal=metal, row=row, half=half, top=len(y) >= 8, round=round_top)
 
 
-def _section(v, width):
-    """Rasters of the section and of the top surface, `width` pixels across the section."""
-    h = max(int(round(width * v["H"] / (2 * v["half"]))), 24)
+def _section(v, width, height=None):
+    """Rasters of the section (`width` x `height` pixels, by default with square pixels) and of the top surface."""
+    h = height or max(int(round(width * v["H"] / (2 * v["half"]))), 24)
     sec = Raster(v["x"], v["z"], width, h, (-v["half"], v["half"], 0.0, v["H"]), np.repeat(v["row"][:, None], len(v["z"]), 1))
     if not v["top"]:
         return sec, None, None
@@ -575,7 +575,7 @@ def pool_movie(out, s, d, frames, n=192):
     fig = _figure(12.8, 7.2, dpi=100)
     aspect = 2 * v["half"] / v["H"]
     ax, box = _place(fig, (60, 70, 650 if v["top"] else 1100, 420), aspect)
-    sec, _, _ = _section(v, box[2])
+    sec, _, _ = _section(v, box[2], box[3])
     panels = [(ax, box, sec)]
     ax.set(xlim=sec.lim[:2], ylim=(-0.06 * v["H"], v["H"]), title="section y = 0", xlabel="x (mm)", ylabel="height (mm)")
     ax.axhspan(-0.06 * v["H"], 0, color=COPPER)
