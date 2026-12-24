@@ -438,7 +438,7 @@ def arc_figures(out, s, m, name="fields.png"):
     top = float(np.nanpercentile(j, 99.8))
     norm = LogNorm(10 ** (top - 3), 10**top)
     ax[2].imshow(10**j, extent=lim, cmap="magma", norm=norm, interpolation="bilinear")
-    phi = np.where(rod > 0.3, np.nan, r(m[f"phi_plane_{v['name']}"]))
+    phi = np.where((rod > 0.3) | (T < 5000), np.nan, r(m[f"phi_plane_{v['name']}"]))  # where the gas conducts
     cs = ax[2].contour(X, Z, phi, 8, colors="w", linewidths=0.7, alpha=0.8)
     ax[2].clabel(cs, fmt="%.0f V", fontsize=10)
     _rods(ax[2], r, v["solid"])
