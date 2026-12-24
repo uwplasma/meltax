@@ -88,7 +88,7 @@ One question per region, in reading order.
 | bar | name; Export menu (pin, CSV, JSON, melt log, print, 3-D PNG); Present; theme; Share (copies the link with the inputs in the hash) |
 | hero, left | "What happens when you melt this button?"; arc time defaults to the published 2-min cycle (120 s); alloy, button size (with the mass), current per electrode (All equal: one slider; Set each: presets, the dial and one slider), arc time; the Assumptions button with the count of inputs that differ from default; warnings |
 | hero, centre | the 3-D furnace, camera and stepping controls in a bar above it, one legend below it (temperature ramp, scale bar, one note); labels E1-E4 and the cut-away labels only |
-| hero, right | four answers (`ANS`): does it melt through (the share of the 96 calibrated members whose largest melt fraction during the arc reaches the melted-through threshold 0.965, the same test as the calibration fact F1; the melt fraction at arc-off is the secondary number: yes at 90 % or more, likely 60-90 %, uncertain 40-60 %, unlikely below 40 %; the central inputs until the ensemble has run, and with prior ranges), time to full melt (flagged when it exceeds the arc time set), hot-spot temperature, melts to homogeneity (rounded up to whole melts, with the flips between them); each with value, unit, one plain sentence, one range and a Details block |
+| hero, right | four answers (`ANS`): does it melt through (the share of the 96 calibrated members whose thinnest unmelted skull during the cycle is 1 mm or less, `design.FULL`; the calibration fact F1 smooths the same threshold; the melt fraction at arc-off is the secondary number: yes at 90 % or more, likely 60-90 %, uncertain 40-60 %, unlikely below 40 %; the central inputs until the ensemble has run, and with prior ranges), time to full melt (flagged when it exceeds the arc time set), hot-spot temperature, melts to homogeneity (rounded up to whole melts, with the flips between them); each with value, unit, one plain sentence, one range and a Details block |
 | Assumptions sheet | geometry, contact conductances, emissivities, pressure, stepping period, the unknown inputs, posterior or prior ranges; reset to defaults; Esc closes |
 | tabs | Explore (operating map, recommendations, any output against any input, the contact-conductance strip); Arcs (arc and heat cards, one electrode or four, voltage oscillation, 3-D arc maps, arc model against measurements); Melt (cycle curves, melt, flow and evaporation cards, 3-D melt-pool results, coarse runs); Measure (questions, ranking, four-run protocol, enter my measurement); Model and accuracy (what is modelled and assumed, comparisons, calibration facts and posterior variant, assumptions and limitations, the film); Plan a melt |
 
@@ -238,13 +238,11 @@ The Calibration section lists `posterior.json` `facts` with their status and let
 the default (F1 + F3, as used) has joint members, the others use their 16-84 % marginals one at a time and set the
 nominal Nu, qa and film to their medians (stated on the page).
 
-**Card display.** `DISP` in `web.html`: a skull below 0.01 mm shows as "< 0.01"; a melt fraction at or above
-`design.FULL` (0.965, at most the bottom cell of 32 solid) shows as "≥ 96.5" with the threshold in the card note (the 3-D runs
-stop near 0.95); ranges show the plain numbers. Exports keep the full values.
+**Card display.** `DISP` in `web.html`: a skull below 0.01 mm shows as "< 0.01". Exports keep the full values.
 
 **Large buttons.** The current per electrode for a full melt of 25 cm3 (`design.current_for_full_melt`, `design_study.py
 sizes`) falls with arc time up to about 60 s and is then constant (at 4 x 115 A and the nominal inputs the reduced
-model's melt fraction is 0.62 at 60 s and 0.83 from 120 s on); the 3-D run of 25 cm3 is at 0.33 after 120 s with Gaussian spots of 4.0 kW and at 0.86 with the anode maps of the arc model, so it depends on the heat input (the reduced model: 0.83, ensemble median 0.48). The page
+model's melt fraction is 0.62 at 60 s and 0.83 from 120 s on); the 3-D run of 25 cm3 is at 0.33 after 120 s with Gaussian spots of 4.0 kW and at 0.86 with the anode maps of the arc model, so it depends on the heat input (the reduced model: 0.83). The page
 states this beside the 25 cm3 figure.
 
 **Gas thrust.** `theory.split_thrust_ratio`: separate channels give cos(tilt) sum I_k^2 / I^2 of one arc carrying the
