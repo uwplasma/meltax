@@ -21,6 +21,8 @@ The rest is Python run from `examples/` (it imports this folder as the package `
 |---|---|
 | `design.py` | reduced model of the button: milliseconds per evaluation, differentiable, with priors on the unknown inputs |
 | `design_study.py`, `design_confirm.py` | calibration, ensembles, sensitivities and measurement ranking of the reduced model, and its check against 3-D runs |
+| `schedule.py` | arc time and energy to melt the button against a constant current |
+| `waveform.py` | gradient of the melting energy in a current that varies in time, and a search with it |
 | `studies.py` | named 3-D pool studies (scaling, turbulence, remelting, composition, gradients); `python -m alloybot.studies` |
 
 These scripts write to `results/` at the repository root, which is not tracked. Without the outputs of
