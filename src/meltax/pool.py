@@ -763,9 +763,13 @@ class Pool:
             out.update(eta=s["eta"] + dt * uf2[2][..., -1] * self.damping(f, dt)[..., -1], ps=ps if self.flow else s["ps"])
         return out if par is None else dict(out, par=par)
 
-    @partial(jax.jit, static_argnums=(0, 3))
-    def advance(self, s, dt, steps):
-        return jax.lax.fori_loop(0, steps, lambda i, x: ssprk3(self.euler, x, dt), s)
+    @partial(jax.jit, static_argnums=(0, 3, 4))
+    def advance(self, s, dt, steps, checkpoint=True):
+        """``steps`` SSP-RK3 steps of size ``dt``. Reverse mode keeps the state of every step and recomputes its internals; with
+        ``checkpoint=False`` it keeps the internals too, which takes far more memory and saves the recomputation."""
+        step = lambda x: ssprk3(self.euler, x, dt)
+        step = jax.checkpoint(step) if checkpoint else step
+        return jax.lax.fori_loop(0, steps, lambda i, x: step(x), s)
 
     @partial(jax.jit, static_argnums=(0, 2))
     def march(self, s, steps, end, scale=1.0):

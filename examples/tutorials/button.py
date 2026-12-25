@@ -2,7 +2,6 @@
 from 300 K for half a second by four 115 A arcs. On this 12-cell grid about a quarter of it melts.
 
 `melted(par)` returns the melted volume fraction as a differentiable function of four input multipliers."""
-import jax
 import jax.numpy as jnp
 
 from meltax import pool as P
@@ -17,5 +16,5 @@ NOMINAL = {"current": 1.0, "arc_efficiency": 1.0, "h_contact": 1.0, "dgamma_dT":
 def melted(par):
     """Melted volume fraction after 0.5 s with the current, the arc efficiency, the hearth contact conductance and the
     temperature coefficient of surface tension multiplied by the entries of `par`."""
-    s = jax.lax.fori_loop(0, STEPS, lambda i, x: P.ssprk3(pool.euler, x, DT), dict(START, par=par))
+    s = pool.advance(dict(START, par=par), DT, STEPS)
     return (pool.thermo(s["h"])[1] * VOLUME).sum() / VOLUME.sum()
