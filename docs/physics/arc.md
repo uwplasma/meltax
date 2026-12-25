@@ -125,6 +125,15 @@ pass through the field update, the conjugate-gradient solves and the time step. 
   recomputed (`jax.checkpoint`). For an oscillating arc this is the sensitivity of a finite window, meaningful only
   averaged over whole periods; chaotic records would need shadowing methods, which are not implemented.
 
+For an objective of the final state from a fixed initial state, use `window_gradient`. `jax.grad` of `advance` keeps the
+inside of every flow step in memory. For the gradient of the final voltage in the current (12 x 12 x 12 cells, three updates
+of 25 flow steps, JAX 0.10.2 on CPU) the compiler estimates 699 MB of temporary memory through `advance` and 24 MB through a
+scan of `block`, the update that `window_gradient` repeats. These are neither measured peak memory nor numbers for
+`window_gradient` itself.
+
+Do not put `jax.vmap` around a gradient through `block`: on a symmetric mesh it differed from the single gradient by up to
+7e-5 of its value, for a reason not yet known. Single gradients agreed with forward mode.
+
 Limiters, clips and table ends give subgradients; integer settings and `cathode` are not differentiable. Cell masks
 do not move with the tips, so a tip derivative holds the masks fixed. `tests/test_arc_gradients.py` checks tangents of
 one step, the steady adjoint and the window gradient against finite differences of the solver on coarse grids.
@@ -177,6 +186,8 @@ for amps, (v, stopped) in zip(anode, sweep(volts, anode)):
 - A function under `jax.jit` runs on the device of its case. One compiled beforehand with `.lower().compile()`, or an
   array already committed to a device, stays where it is.
 - If a case fails, its error is raised, although other cases may already have run.
+- Compilation and dispatch can outweigh parallel execution. Time first and warm calls separately on your hardware. On one
+  CPU, `jax.vmap` over eight small cases with gradients was slower than running them one by one.
 - Cases that differ in a setting of `Arc`, such as the current, are compiled one by one.
 - If several cases of one shape fit on a device, give `sweep` batches and use `jax.vmap` inside `run`, as in
   `sweep(jax.jit(jax.vmap(f)), jnp.split(x, len(jax.local_devices())))`.
