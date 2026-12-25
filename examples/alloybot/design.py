@@ -275,6 +275,17 @@ def time_grid(t_end, dt0=2e-3, growth=1.06, dt_max=0.25):
     return d[d > 1e-12]
 
 
+def current_scale(ratios, t_on, exponent, t_end):
+    """``scale`` of ``column`` for a current with equal pieces over the arc time ``t_on``: ``ratios`` to the reference current,
+    raised to ``exponent``, averaged over the part of each step with the arc on. Zero after ``t_on``."""
+    hi = jnp.cumsum(jnp.asarray(time_grid(t_end)))
+    lo = jnp.concatenate([jnp.zeros(1), hi[:-1]])
+    edges = jnp.linspace(0.0, 1.0, len(ratios) + 1) * t_on
+    overlap = jnp.maximum(0.0, jnp.minimum(hi[:, None], edges[1:]) - jnp.maximum(lo[:, None], edges[:-1]))
+    on = jnp.sum(overlap, axis=1)
+    return jnp.where(on > 0, overlap @ ratios**exponent / jnp.where(on > 0, on, 1.0), 0.0)
+
+
 @partial(jax.jit, static_argnames=("t_end", "n"))
 def column(R, H, power, q_peak, n_spots, a_spot, t_on, p, t_end=150.0, n=32, T0=300.0, nu=None, scale=1.0):
     """Transient 1-D balance of a cylinder button (radius R, height H) under ``power`` W landed while t < t_on.

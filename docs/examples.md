@@ -133,7 +133,7 @@ each file; the interactive AlloyBot calculator and web site live in `alloybot-ar
 
 ## Optimisation
 
-One question about a button in the four-electrode furnace, answered with the reduced model
+Two questions about a button in the four-electrode furnace, answered with the reduced model
 (`examples/alloybot/design.py`). It runs cooler than the 3-D model at the hottest spot and is no match for its
 temperatures. Neither fit of the anode heat against current, older or newer, is established.
 
@@ -157,3 +157,25 @@ The cases are draws from the priors of the unknown inputs. Of such draws 85.16 %
 within 120 s under the newer fit. The design study behind the furnace web page weights its draws by published observations,
 including calibration fact F1 which uses an assumed operating point for this button, so there the weighted share is 99.57 %
 (0.99574 across 1706 members in `posterior_samples.json`).
+
+### How does the energy depend on a current that changes in time?
+
+```bash
+python examples/alloybot/waveform.py
+```
+
+```{image} _static/alloybot_waveform.webp
+:alt: Current against time after the search, and the slope of the energy in each current segment with central differences
+```
+
+The current has ten equal segments between 80 and 115 A. For each current the script finds the arc time at which half of the
+draws melt through (a smoothed share), so all energies are for the same share. A draw can melt through at one arc time and
+not at a longer one; the script finds one such time, not always the earliest. The gradient follows that arc time by the
+implicit function theorem. At constant 115 A it agrees with central differences
+in segments 1, 4, 7 and 10 (steps of 0.001 A, one side just above 115 A) to about 1e-8 of its largest entry.
+
+In this model and this search, 115 A needs the least energy of the constant currents tried, under both heat fits: 65.96 kJ (newer) and 55.71 kJ (older).
+From there, a search with all ten segments free ends at 65.93 and 55.70 kJ, 0.046 % and 0.008 % less. It lowers only the first
+tenth of the arc. The slopes of most other segments ask for more than 115 A, where both fits stop.
+
+The search is one local search for each fit, with 32 draws and 16 cells. It does not show how much energy a varying current can save.
