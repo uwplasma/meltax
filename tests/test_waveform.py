@@ -105,7 +105,7 @@ def test_a_failed_search_gives_no_row_and_no_figure(tmp_path, monkeypatch, capsy
 def test_the_script_on_a_small_case(tmp_path, monkeypatch):
     monkeypatch.setattr(S, "LAWS", {"older": S.LAWS["older"]})
     source = SCRIPT.read_text()
-    for old, new in (("DRAWS = 32", "DRAWS = 4"), ("SEGMENTS = 10", "SEGMENTS = 3"), ("ITERATIONS = 20", "ITERATIONS = 2"), ("(0, 3, 6, 9)", "(0, 2)"),
+    for old, new in (("DRAWS = 32", "DRAWS = 4"), ("CELLS = 32", "CELLS = 16"), ("SEGMENTS = 10", "SEGMENTS = 3"), ("ITERATIONS = 20", "ITERATIONS = 2"), ("(0, 3, 6, 9)", "(0, 2)"),
                      ("(80.0, 90.0, 100.0, 110.0, 115.0)", "(80.0, 115.0)"), ('D.RES / "design" / "waveform.png"', f"Path({str(tmp_path / 'waveform.png')!r})")):
         assert source.count(old) == 1
         source = source.replace(old, new)

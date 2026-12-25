@@ -2,6 +2,10 @@
 
 python examples/alloybot/waveform.py
 
+The search ends where it starts, at a constant 115 A, and the flat line in the figure is the expected result: every slope asks
+for more current, and the heat fits stop at 115 A. The example shows how to set up such a search, how to check its gradient,
+and that an apparent gain can reverse under grid refinement.
+
 Four equal electrodes over a 3.4 cm3 button, with the reduced model of design.py. The current has SEGMENTS equal pieces over
 the arc time. For each current the arc time is the one at which the smoothed share of melted draws is SHARE, so every energy
 printed here is for the same share. A draw counts by its smallest skull over the T_END simulation, cooling included, against
@@ -10,8 +14,12 @@ the search between 1 s and T_END finds one of them, not always the earliest. The
 that arc time into account (implicit function theorem) and costs one reverse pass once the arc time is known.
 
 For each heat fit (schedule.LAWS; neither is established) the script scans constant currents, checks the gradient at the best
-one against central differences, and goes on from there with every segment free. This is one local search on DRAWS draws. It
-does not show how much energy a varying current can save. The 3-D case of the same button at 115 A is pool_4x115.toml.
+one against central differences, and goes on from there with every segment free. This is one local search on DRAWS draws.
+
+CELLS matters. With 16 cells the search lowers the first segment and reports a saving below 0.05 %, but that current needs more
+energy than constant 115 A with 32 and with 64 cells. The model does not resolve differences of a few tenths of a percent on
+these grids, so a result of that size shows neither that a varying current saves energy nor that it cannot.
+The 3-D case of the same button at 115 A is pool_4x115.toml.
 """
 import sys
 from pathlib import Path
@@ -30,6 +38,7 @@ SEGMENTS = 10
 FIRST_TIME = 12.0  # s, first guess of the arc time
 T_END = 30.0  # s, end of each simulation
 DRAWS = 32  # of the priors of design.PRIOR
+CELLS = 32  # column cells; the energy at constant 115 A is within about 0.5 % of the one with 128
 SHARE = 0.5  # smoothed share of the draws that melt through
 WIDTH = 1.5e-4  # m, smoothing of the 1 mm limit
 ITERATIONS = 20
@@ -58,7 +67,7 @@ for law, changes in S.LAWS.items():
         def smallest_skull(p):
             a = D.arc(jnp.full(4, S.I_MAX), p, R)
             scale = D.current_scale(currents / S.I_MAX, t_on, exponent, T_END)
-            rows = D.column(R, H, a["landed"], a["q_peak"], 4, D.spread_fit()["s1"] * p["width"], t_on, p, t_end=T_END, n=S.CELLS, nu=p["nu"], scale=scale)
+            rows = D.column(R, H, a["landed"], a["q_peak"], 4, D.spread_fit()["s1"] * p["width"], t_on, p, t_end=T_END, n=CELLS, nu=p["nu"], scale=scale)
             return jnp.min(rows[:, D.KEYS.index("skull")])
         return jnp.mean(jax.nn.sigmoid((D.FULL - jax.vmap(smallest_skull)(draws)) / WIDTH))
 

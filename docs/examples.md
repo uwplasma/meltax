@@ -168,14 +168,31 @@ python examples/alloybot/waveform.py
 :alt: Current against time after the search, and the slope of the energy in each current segment with central differences
 ```
 
+The search ends where it starts, at a constant 115 A, so the flat line on the left is the expected result. The example shows how
+to set up such a search, how to check its gradient, and that an apparent gain can reverse under grid refinement.
+
 The current has ten equal segments between 80 and 115 A. For each current the script finds the arc time at which half of the
 draws melt through (a smoothed share), so all energies are for the same share. A draw can melt through at one arc time and
 not at a longer one; the script finds one such time, not always the earliest. The gradient follows that arc time by the
 implicit function theorem. At constant 115 A it agrees with central differences
-in segments 1, 4, 7 and 10 (steps of 0.001 A, one side just above 115 A) to about 1e-8 of its largest entry.
+in segments 1, 4, 7 and 10 (steps of 0.001 A, one side just above 115 A) to better than 1e-7 of its largest entry.
 
-In this model and this search, 115 A needs the least energy of the constant currents tried, under both heat fits: 65.96 kJ (newer) and 55.71 kJ (older).
-From there, a search with all ten segments free ends at 65.93 and 55.70 kJ, 0.046 % and 0.008 % less. It lowers only the first
-tenth of the arc. The slopes of most other segments ask for more than 115 A, where both fits stop.
+Of the constant currents tried, 115 A needs the least energy under both heat fits: 63.33 kJ (newer) and 54.06 kJ (older), with
+32 cells. At 32 cells the ten-segment search starts and ends at 115 A for both fits: every slope asks for more current, and both
+fits stop at 115 A. For comparison, constant 115 A at 128 cells costs 63.01 and 53.84 kJ.
 
-The search is one local search for each fit, with 32 draws and 16 cells. It does not show how much energy a varying current can save.
+The number of cells matters here. With 16 cells the search lowers the first tenth of the arc and finds 0.046 % and 0.008 % less
+energy, but that current does not save energy on finer grids. It needs 0.127 % (newer) and 0.047 % (older) more than constant
+115 A with 32 cells, and 0.058 % and 0.003 % more with 64.
+
+A larger cut, the first tenth at 90 A, changes the energy by these amounts against constant 115 A:
+
+| cells | newer fit | older fit |
+|---|---|---|
+| 24 | -0.19 % | -0.53 % |
+| 32 | +0.11 % | -0.11 % |
+| 64 | -0.23 % | -0.23 % |
+| 128 | -0.18 % | -0.05 % |
+
+The model does not resolve differences of a few tenths of a percent on these grids. The result shows neither that a varying
+current saves energy nor that it cannot. It is one local search for each fit, with 32 draws.
