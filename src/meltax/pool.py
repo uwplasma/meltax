@@ -415,11 +415,13 @@ def eddy_conductivity(nut, nu, Pr, rho_cp):
 
 
 def ssprk3(euler, s, dt):
-    """Shu-Osher third-order step of a pytree state with the forward-Euler map ``euler``."""
-    mix = lambda a, x, b, y: jax.tree.map(lambda p, q: a * p + b * q, x, y)
-    s1 = euler(s, dt)
-    s2 = mix(0.75, s, 0.25, euler(s1, dt))
-    return mix(1 / 3, s, 2 / 3, euler(s2, dt))
+    """Shu-Osher third-order step of a pytree state with the forward-Euler map ``euler``. It loops over the three stages, so
+    that the compiled program holds ``euler`` once, which makes a gradient faster and smaller to compile. ``euler``
+    must keep the shape and dtype of every entry of the state."""
+    def stage(q, w):  # w: weights of the start of the step and of the Euler step from q
+        return jax.tree.map(lambda x, y: w[0].astype(x.dtype) * x + w[1].astype(x.dtype) * y, s, euler(q, dt)), None
+    s = jax.tree.map(lambda x: x if jnp.issubdtype(x.dtype, jnp.inexact) else 1.0 * x, jax.tree.map(jnp.asarray, s))  # the weights are fractions
+    return jax.lax.scan(stage, s, jnp.array([[0.0, 1.0], [0.75, 0.25], [1 / 3, 2 / 3]]))[0]
 
 
 def rotate_maps(m, k):

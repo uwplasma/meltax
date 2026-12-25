@@ -388,3 +388,12 @@ def test_reverse_mode_through_advance_keeps_states_not_step_internals():
     recomputed, stored = float(grad(20)(1.0)), float(grad(20, checkpoint=False)(1.0))
     assert np.isfinite(recomputed) and np.isfinite(stored) and recomputed != 0.0 and stored != 0.0
     assert recomputed == pytest.approx(stored, rel=1e-12)
+
+
+def test_a_step_with_the_identity_keeps_every_leaf():
+    s = dict(single=jnp.array([0.1, 3.0], jnp.float32), double=jnp.array([0.1, 3.0]), integer=jnp.array(3), number=2)
+    out = P.ssprk3(lambda q, dt: q, s, 0.1)
+    assert out["single"].dtype == jnp.float32 and out["double"].dtype == s["double"].dtype
+    for k, x in s.items():
+        np.testing.assert_allclose(out[k], x, rtol=1e-6 if k == "single" else 1e-15)
+    assert P.ssprk3(lambda q, dt: jnp.array(3), jnp.array(3), 0.1) == 3.0  # an Euler step that returns an integer
