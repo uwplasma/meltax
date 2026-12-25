@@ -106,10 +106,24 @@ this model does not have. Their cathode balance is itself out by 77 W, about 11 
 ## Spot weld on 304 stainless steel
 
 `examples/spot_weld.toml`, 100 A, against Zacharia and David (1991), whose model and the measurements of Kraus (1989)
-give a pool 5.8 mm wide and 2.4 to 2.6 mm deep. With molecular properties meltax gives 5.5 to 5.7 mm and a depth of
-0.8 to 1.1 mm; with the enhanced viscosity and conductivity that Zacharia and David used (about eight times the
-molecular values, standing in for turbulence) it gives 5.8 to 6.6 mm and 2.4 to 3.0 mm. The weld time and heat-flux
-radius are not given in the paper and are taken from the authors' companion report.
+give a pool 5.8 mm wide and 2.4 to 2.6 mm deep. With molecular properties meltax gives, after 5 s:
+
+| top cell | cells across | width | depth |
+|---|---|---|---|
+| `top = 16` (the example) | 48 | 5.6 mm | 0.82 mm |
+| | 64 | 6.6 mm | 0.81 mm |
+| `top = 4` | 32 | 5.0 mm | 0.84 mm |
+| | 48 | 5.9 mm | 0.65 mm |
+| | 64 | 6.6 mm | 0.61 mm |
+
+At 5 s the depth with `top = 16` changed from 0.821 to 0.813 mm between 48 and 64 cells, less than its movement of about 0.1 mm during
+the last second; it is about a third of the measured one. The width is not settled. The pool edge sticks near cell faces on both
+sides, which are 1.1 mm apart in width on 48 cells and 0.8 mm on 64. The 1 mm between the two grids is about one such step, and the
+width is not known better than that. Its closeness to 5.8 mm on 48 cells does not validate it.
+
+With the enhanced viscosity and conductivity that Zacharia and David used (about eight times the molecular values,
+standing in for turbulence) meltax gives 5.8 to 6.6 mm and 2.4 to 3.0 mm on 48 cells. The weld time and
+heat-flux radius are not given in the paper and are taken from the authors' companion report.
 
 ## Melting of tin
 

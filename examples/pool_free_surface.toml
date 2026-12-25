@@ -1,6 +1,7 @@
 # The spot weld of spot_weld.toml (304 stainless steel, 100 A, 5 s; sources there) with a deformable top surface:
-# arc pressure, gravity and surface tension in the small-amplitude free-surface model (meltax.surface). The peak arc
-# pressure of 150 Pa on a Gaussian of radius sigma_j and the surface tension 1.8 N/m are assumed. The final state
+# arc pressure, gravity and surface tension in the small-amplitude free-surface model (meltax.surface), and with a
+# surface layer four times coarser (top = 4 instead of 16). The peak arc pressure
+# of 150 Pa on a Gaussian of radius sigma_j and the surface tension 1.8 N/m are assumed. The final state
 # carries the surface height eta; its diagnostics eta_over_H and slope must stay well below one for the model to hold.
 model = "pool"
 

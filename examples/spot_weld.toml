@@ -4,7 +4,8 @@
 # 6302008 (1989), which also uses about 8-9 times the molecular viscosity and conductivity (mu = 0.05, k_liq = 155).
 # Properties: Kim, ANL-75-55 (1975), Tables 2, 7, 10, 11 and Eq. 13 (vapour pressure), 304L; viscosity is iron's and the
 # liquid conductivity Kim's estimate; sigma_e, emissivity and the bottom conductance are assumed. The 0.022 wt.% sulphur
-# of the heat sets d(gamma)/dT (Sahoo, DebRoy and McNallan 1988). spot_weld.py prints the pool size.
+# of the heat sets d(gamma)/dT (Sahoo, DebRoy and McNallan 1988). spot_weld.py prints the pool size: the width depends on n
+# (docs/validation.md).
 model = "pool"
 
 [button]
@@ -17,7 +18,7 @@ gap = 3e-3
 
 [pool]
 n = 48
-top = 4.0
+top = 16.0
 film = 0.0
 arc_voltage = 13.2
 sigma_q = 1.22e-3
