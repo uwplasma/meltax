@@ -7,6 +7,7 @@ incompressible momentum equation with buoyancy, Marangoni stress and the Lorentz
 Advection uses the Koren limiter with SSP-RK3; the solid is held by Darcy damping
 (Voller & Prakash 1987) and an incremental-pressure projection on face velocities.
 """
+import warnings
 from functools import lru_cache, partial
 from os import PathLike
 
@@ -765,13 +766,35 @@ class Pool:
             out.update(eta=s["eta"] + dt * uf2[2][..., -1] * self.damping(f, dt)[..., -1], ps=ps if self.flow else s["ps"])
         return out if par is None else dict(out, par=par)
 
-    @partial(jax.jit, static_argnums=(0, 3, 4))
-    def advance(self, s, dt, steps, checkpoint=True):
+    def advance(self, s, dt, steps, checkpoint=True, ratio=False):
         """``steps`` SSP-RK3 steps of size ``dt``. Reverse mode keeps the state of every step and recomputes its internals; with
-        ``checkpoint=False`` it keeps the internals too, which takes far more memory and saves the recomputation."""
+        ``checkpoint=False`` it keeps the internals too, which takes far more memory and saves the recomputation.
+
+        The step ``timestep`` recommends falls as the metal melts and flows. With ``ratio=True`` the result is the state and the
+        sampled maximum of ``dt`` over that step, taken before steps 1, 11, 21, ... and before the last one: above 1, ``dt``
+        exceeds the recommended step; nan means that at least one sampled limit was invalid; it has no derivative. A plain
+        call and a plain ``jax.grad`` warn in both cases. Inside ``jax.jit`` and ``jax.vmap`` nothing can warn: return the ratio and
+        check it."""
+        s, worst = self._advance(s, dt, steps, checkpoint)
+        if not isinstance(worst, jax.core.Tracer) and not worst <= 1.0:
+            warnings.warn(f"advance: at least one sampled limit of the step was invalid (dt = {float(dt):.3g} s)" if jnp.isnan(worst) else
+                          f"advance: dt = {float(dt):.3g} s exceeds the solver's recommended step, by up to {float(worst):.3g} times (sampled maximum); "
+                          f"the smallest recommended step seen was {float(dt / worst):.3g} s", stacklevel=2)
+        return (s, worst) if ratio else s
+
+    @partial(jax.jit, static_argnums=(0, 3, 4))
+    def _advance(self, s, dt, steps, checkpoint):
         step = lambda x: ssprk3(self.euler, x, dt)
         step = jax.checkpoint(step) if checkpoint else step
-        return jax.lax.fori_loop(0, steps, lambda i, x: step(x), s)
+
+        def sample(x, worst):
+            limit = self._dt(jax.lax.stop_gradient(x))
+            return jnp.maximum(worst, jnp.where(jnp.isfinite(limit) & (limit > 0), jax.lax.stop_gradient(dt) / limit, jnp.nan))  # keeps a nan
+
+        def body(i, c):
+            x, worst = c
+            return step(x), jax.lax.cond((i % 10 == 0) | (i == steps - 1), sample, lambda x, worst: worst, x, worst)
+        return jax.lax.fori_loop(0, steps, body, (s, jnp.asarray(0.0)))
 
     @partial(jax.jit, static_argnums=(0, 2))
     def march(self, s, steps, end, scale=1.0):

@@ -397,3 +397,53 @@ def test_a_step_with_the_identity_keeps_every_leaf():
     for k, x in s.items():
         np.testing.assert_allclose(out[k], x, rtol=1e-6 if k == "single" else 1e-15)
     assert P.ssprk3(lambda q, dt: jnp.array(3), jnp.array(3), 0.1) == 3.0  # an Euler step that returns an integer
+
+
+def test_advance_reports_a_step_above_the_recommended_one():
+    import warnings
+    R, H = 5e-3, 5e-3
+    pool = P.Pool(R, H, P.electrodes(H, r_tip=0.6 * R, foot=0.3 * R), lambda t: jnp.full(4, 115.0), n=8, h_contact=1e4)
+    s, limit = pool.init(2300.0), pool.timestep(pool.init(2300.0))
+
+    def plain(s, dt, n):
+        for _ in range(n):
+            s = P.ssprk3(pool.euler, s, dt)
+        return s
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        one, r = pool.advance(s, limit, 1, ratio=True)  # equal to the limit: no warning
+        assert float(r) == pytest.approx(1.0, abs=1e-14)
+        none, r0 = pool.advance(s, limit, 0, ratio=True)
+        assert float(r0) == 0.0 and all(np.array_equal(a, b) for a, b in zip(jax.tree.leaves(none), jax.tree.leaves(s)))
+        jax.jit(lambda s: pool.advance(s, 3 * limit, 1))(s)  # compiled code cannot warn
+    with pytest.warns(UserWarning, match="exceeds the solver's recommended step") as seen:
+        pool.advance(s, 3 * limit, 1)
+    assert len(seen) == 1 and seen[0].filename == __file__
+    dt, n = 0.3 * limit, 13  # sampled before steps 1, 11 and 13
+    end, r = pool.advance(s, dt, n, ratio=True)
+    x, seen = s, []
+    for i in range(n):
+        seen += [dt / pool.timestep(x)] if i in (0, 10, 12) else []
+        x = plain(x, dt, 1)
+    assert float(r) == pytest.approx(max(seen), rel=1e-9)
+    for a, b in zip(jax.tree.leaves(end), jax.tree.leaves(x)):
+        np.testing.assert_allclose(a, b, rtol=1e-9, atol=1e-9 * float(jnp.max(jnp.abs(b))))
+    with pytest.warns(UserWarning, match="at least one sampled limit of the step was invalid"):
+        assert np.isnan(pool.advance(dict(s, h=s["h"] * jnp.nan), dt, 1, ratio=True)[1])
+
+
+def test_the_step_ratio_has_no_derivative_and_works_in_batches():
+    R, H = 5e-3, 5e-3
+    pool = P.Pool(R, H, P.electrodes(H, r_tip=0.6 * R, foot=0.3 * R), lambda t: jnp.full(4, 115.0), n=8, h_contact=1e4)
+    s, dt = pool.init(2300.0), 0.3 * pool.timestep(pool.init(2300.0))
+    par = lambda c: dict(s, par=dict(current=c, arc_efficiency=1.0, h_contact=1.0, dgamma_dT=1.0))
+    for keep in (True, False):
+        heat = lambda c: (lambda out: (out[0]["h"].sum(), out[1]))(pool.advance(par(c), dt, 3, keep, ratio=True))
+        (value, r), slope = jax.jit(jax.value_and_grad(heat, has_aux=True))(1.0)
+        value0, slope0 = jax.jit(jax.value_and_grad(lambda c: pool.advance(par(c), dt, 3, keep)["h"].sum()))(1.0)
+        assert float(value) == float(value0) and float(slope) == float(slope0) != 0.0
+        assert float(jax.jit(jax.grad(lambda c: heat(c)[1]))(1.0)) == 0.0
+    many = jax.jit(jax.vmap(lambda c: heat(c)[1]))(jnp.array([1.0, 2.0]))
+    with pytest.warns(UserWarning, match="exceeds the solver's recommended step"):
+        jax.grad(lambda c: pool.advance(par(c), 10 * dt, 1)["h"].sum())(1.0)  # a plain gradient warns, too
+    assert many.shape == (2,) and float(many[0]) == pytest.approx(float(r), rel=1e-9) and many[1] >= many[0]

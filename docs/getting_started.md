@@ -72,7 +72,7 @@ The pool model is written in JAX throughout, so reverse-mode derivatives pass th
 carries a dictionary `par` of multipliers of the inputs; differentiating with respect to it gives sensitivities of
 any output. This example takes 0.5 s of heating of the furnace button and returns the derivative of its mean
 temperature with respect to the arc current, the arc efficiency, the hearth contact conductance and the Marangoni
-coefficient (about 30 s on a laptop CPU):
+coefficient (about half a minute on a laptop CPU):
 
 ```python
 import jax, jax.numpy as jnp
@@ -80,16 +80,28 @@ from meltax import pool as P
 
 R, H = 9.5e-3, 12e-3
 pool = P.Pool(R, H, P.electrodes(H), lambda t: jnp.full(4, 115.0), n=12, h_contact=1e4)
-s0, dt, steps = pool.init(), 1e-3, 500
+s0, dt, steps = pool.init(), 5e-4, 1000
 dV = pool.d[0] * pool.d[1] * pool.d[2]
 
 def mean_T(par):
-    s = pool.advance(dict(s0, par=par), dt, steps)
-    return (pool.thermo(s["h"])[0] * pool.metal * dV).sum() / (pool.metal * dV).sum()
+    s, ratio = pool.advance(dict(s0, par=par), dt, steps, ratio=True)
+    return (pool.thermo(s["h"])[0] * pool.metal * dV).sum() / (pool.metal * dV).sum(), ratio
 
 par = {"current": 1.0, "arc_efficiency": 1.0, "h_contact": 1.0, "dgamma_dT": 1.0}
-value, grad = jax.jit(jax.value_and_grad(mean_T))(par)    # 469 K; d/d(current) = 131 K
+(value, ratio), grad = jax.jit(jax.value_and_grad(mean_T, has_aux=True))(par)    # 469 K; d/d(current) = 132 K
+ok = bool(ratio <= 1.0)    # also False for nan
+print(f"sampled maximum of dt / recommended step: {ratio:.2f}", "" if ok else "(too long or invalid: take more steps)")    # 0.71
 ```
+
+`advance` takes the same step throughout, while the step the solver recommends (`pool.timestep(s)`) falls as the metal melts and
+starts to flow: about twentyfold in the 12-cell tutorial case. A step that suits the cold start can therefore be too long later,
+and the result still looks normal. `ratio` is the sampled maximum of `dt` over the recommended step: it is taken at every tenth step
+and at the last one, so a short peak in between can be missed, and it is nan if at least one sampled limit was invalid. A plain
+call of `advance`, or a plain `jax.grad` of it, warns when it is nan or above 1. Inside `jax.jit` and `jax.vmap` nothing can warn, so
+return it and check it as above; with `jax.vmap` there is one ratio per run. `pool.run` chooses its own steps.
+
+A ratio below 1 does not show that a derivative has converged. In this example the derivatives in the current and the arc
+efficiency change by less than 0.1 % from 1000 to 4000 steps, while the small one in the Marangoni coefficient changes its sign.
 
 For the backward pass `advance` keeps one state per step and recomputes the rest; `checkpoint=False` keeps everything, if you
 have the memory. In a gradient over 500 such steps on the 12-cell tutorial geometry, recomputing took 32 MB of temporary memory
