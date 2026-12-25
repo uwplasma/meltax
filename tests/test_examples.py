@@ -73,8 +73,8 @@ def test_tutorial_case_is_differentiable(monkeypatch):
     import jax
     button = _tutorial("button")
     monkeypatch.setattr(button, "STEPS", 40)
-    value, grad = jax.value_and_grad(button.melted)(button.NOMINAL)
-    assert 0.0 <= float(value) < 1.0 and all(bool(jax.numpy.isfinite(g)) for g in grad.values())
+    (value, ratio), grad = jax.value_and_grad(button.melted, has_aux=True)(button.NOMINAL)
+    assert 0.0 <= float(value) < 1.0 and float(ratio) < 1.0 and all(bool(jax.numpy.isfinite(g)) for g in grad.values())
     e = 1e-4
-    fd = (button.melted(button.NOMINAL | {"current": 1 + e}) - button.melted(button.NOMINAL | {"current": 1 - e})) / (2 * e)
+    fd = (button.melted(button.NOMINAL | {"current": 1 + e})[0] - button.melted(button.NOMINAL | {"current": 1 - e})[0]) / (2 * e)
     assert float(grad["current"]) == pytest.approx(float(fd), rel=1e-4, abs=1e-9)
