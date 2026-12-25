@@ -498,8 +498,12 @@ def gradcheck(n=12, t_end=3.0, current=115.0):
 
     R, H = BUTTONS["3.4cm3"]
     pool = P.Pool(R, H, P.electrodes(H), lambda t: jnp.full(4, float(current)), n=int(n), h_contact=1e4, flow=False)
-    dt = 0.9 * pool.timestep(pool.init())
-    steps = int(np.ceil(t_end / dt / 10)) * 10
+    trial = jax.jit(lambda s, n: pool.advance(s, t_end / n, n, ratio=True)[1], static_argnums=1)
+    steps = int(np.ceil(t_end / pool.timestep(pool.init()) / 10)) * 10
+    while (ratio := float(trial(pool.init(), steps))) > 1.0:  # the recommended step falls as the metal melts
+        steps = int(np.ceil(1.1 * ratio * steps / 10)) * 10
+    if not np.isfinite(ratio):
+        raise FloatingPointError(f"invalid step limit in a run of {steps} steps")
     dt = t_end / steps
     dV = pool.d[0] * pool.d[1] * pool.d[2]
 
