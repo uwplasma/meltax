@@ -84,14 +84,17 @@ s0, dt, steps = pool.init(), 1e-3, 500
 dV = pool.d[0] * pool.d[1] * pool.d[2]
 
 def mean_T(par):
-    s = jax.lax.fori_loop(0, steps, lambda i, x: P.ssprk3(pool.euler, x, dt), dict(s0, par=par))
+    s = pool.advance(dict(s0, par=par), dt, steps)
     return (pool.thermo(s["h"])[0] * pool.metal * dV).sum() / (pool.metal * dV).sum()
 
 par = {"current": 1.0, "arc_efficiency": 1.0, "h_contact": 1.0, "dgamma_dT": 1.0}
 value, grad = jax.jit(jax.value_and_grad(mean_T))(par)    # 469 K; d/d(current) = 131 K
 ```
 
-For long runs wrap blocks of steps in `jax.checkpoint` to bound the memory, as `gradcheck` in
-`examples/alloybot/studies.py` does; it also compares reverse mode with forward mode and finite differences.
+For the backward pass `advance` keeps one state per step and recomputes the rest; `checkpoint=False` keeps everything, if you
+have the memory. In a gradient over 500 such steps on the 12-cell tutorial geometry, recomputing took 32 MB of temporary memory
+instead of 4.1 GB (compiler estimates) and 1.6 times the time (one CPU, compilation not counted).
+In a loop of your own, wrap the step in `jax.checkpoint`. `gradcheck` in `examples/alloybot/studies.py` compares reverse mode
+with forward mode and finite differences.
 The arc solver has its own derivatives: tangents and reverse mode through its steps, a steady adjoint and the
 gradient over a window of a time-accurate run (see the [arc model](physics/arc.md)).

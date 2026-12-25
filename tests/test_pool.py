@@ -375,3 +375,16 @@ def test_reverse_derivatives_of_the_monitors_match_forward_ones(free_surface):
     back = float(jax.grad(lambda par: jnp.sum(weight * monitors(par)))(base)["current"])
     assert np.isfinite(back) and abs(back - np.sum(np.sign(forward))) <= 1e-6, (back, forward)
     assert abs(forward[keys.index("u_max")]) > 1e-3 and abs(forward[keys.index("T_max")]) > 1e-2  # the comparison is not of zeros
+
+
+@pytest.mark.slow
+def test_reverse_mode_through_advance_keeps_states_not_step_internals():
+    pool = P.Pool(5e-3, 5e-3, P.electrodes(5e-3), lambda t: jnp.full(4, 115.0), n=8, h_contact=1e4)
+    s0, steps = pool.init(), 1000
+    par = lambda c: dict(s0, par=dict(current=c, arc_efficiency=1.0, h_contact=1.0, dgamma_dT=1.0))
+    grad = lambda n, **kw: jax.jit(jax.grad(lambda c: pool.advance(par(c), 1e-4, n, **kw)["h"].sum())).lower(1.0).compile()
+    state = sum(x.nbytes for x in jax.tree.leaves(s0))
+    assert grad(steps).memory_analysis().temp_size_in_bytes < 3 * steps * state
+    recomputed, stored = float(grad(20)(1.0)), float(grad(20, checkpoint=False)(1.0))
+    assert np.isfinite(recomputed) and np.isfinite(stored) and recomputed != 0.0 and stored != 0.0
+    assert recomputed == pytest.approx(stored, rel=1e-12)
