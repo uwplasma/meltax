@@ -182,12 +182,12 @@ def test_values_at_arc_off_have_their_derivative_in_the_arc_time(t_on):
 
 
 def test_values_at_arc_off_are_continuous_across_the_step_ends():
-    """The state is. The hearth power takes the conductivity at the start of the step, so it jumps by that time error, here where the
-    bottom melts and the power rises by kilowatts per second; read after a step cut by arc-off it was hundreds of watts off."""
+    """The state is. The hearth power takes the conductivity at the start of the step, so it jumps by that time error (0.5 W
+    here), which falls with the step; read after a step cut by arc-off it was hundreds of watts off."""
     f = jax.jit(jax.vmap(lambda t: jnp.stack([D.predict(NOM, volume=3.4e-6, t_on=t, t_end=40.0, n=16)[k] for k in ("melt", "T_top", "P_hearth")])))
     ends = np.cumsum(D.time_grid(40.0))
     ends = ends[(ends > 6.0) & (ends < 8.0)]
-    assert (np.abs(f(ends + 3e-6) - f(ends - 3e-6)).max(0) < [1e-4, 0.1, 60.0]).all()
+    assert (np.abs(f(ends + 3e-6) - f(ends - 3e-6)).max(0) < [1e-4, 0.1, 5.0]).all()
 
 
 @pytest.mark.parametrize("t_on", [0.0, 1e-5, 2e-3, 12.0, 40.0 - 1e-9, 40.0, 1e9])
