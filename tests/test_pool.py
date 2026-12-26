@@ -183,7 +183,7 @@ def _faces(scale, flux, iterations=30):
     arc = pool.surface(T, k, 0.0)[1]
     T = T.at[..., -1].set(jnp.where(metal, aim - (arc - pool.loss(aim)) * c, 300.0))
     par = {"current": 1.0, "arc_efficiency": 1.0}
-    return pool, metal, lambda x: pool.surface(T, k, 0.0, iterations=iterations, par=dict(par, arc_efficiency=x))[0], lambda x: jax.jvp(lambda s: s - T[..., -1] - (arc - pool.loss(s)) * c, (x,), (jnp.ones_like(x),))[1]
+    return pool, metal, lambda x, conductivity=1.0: pool.surface(T, conductivity * k, 0.0, iterations=iterations, par=dict(par, arc_efficiency=x))[0], lambda x: jax.jvp(lambda s: s - T[..., -1] - (arc - pool.loss(s)) * c, (x,), (jnp.ones_like(x),))[1]
 
 
 def test_the_face_temperature_has_the_right_derivative_in_the_melting_range():
@@ -199,6 +199,20 @@ def test_the_face_temperature_has_the_right_derivative_in_the_melting_range():
     np.testing.assert_allclose(forward[away], fd[away], rtol=1e-5, atol=1e-5)
     reverse = float(jax.grad(lambda x: jnp.sum(jnp.where(melting, face(x), 0.0)))(one))
     assert reverse == pytest.approx(fd[melting].sum(), rel=1e-5)
+
+
+def test_the_face_temperature_has_the_right_second_derivatives():
+    """In every order of forward and reverse, against central differences of the first derivative."""
+    pool, metal, face, _ = _faces(1.0, 5e6)
+    one, e = jnp.asarray(1.0), 1e-5
+    first = lambda x: jax.jvp(face, (x,), (one,))[1]
+    fd = np.asarray((first(1 + e) - first(1 - e)) / (2 * e))
+    Ts = np.asarray(face(one))
+    away = metal & (abs(Ts - pool.v["T_sol"]) > 1) & (abs(Ts - pool.v["T_liq"]) > 1)
+    assert abs(fd[away]).max() > 5
+    for outer in (jax.jacfwd, jax.jacrev):
+        for inner in (jax.jacfwd, jax.jacrev):
+            np.testing.assert_allclose(np.asarray(outer(inner(face))(one))[away], fd[away], rtol=0, atol=1e-5)
 
 
 def test_the_face_derivative_where_the_slope_is_negative_in_the_melting_range():
@@ -218,7 +232,7 @@ def test_the_guard_on_the_slope_marks_only_entries_that_count():
     """nan at a slope of 0.5 and below, on both sides of the limit, in a batch, and never from a masked entry."""
     dr = jnp.array([1.0, 0.98, 0.5 + 1e-9, 0.5, 0.5 - 1e-9, 0.0, -0.5])
     want = np.array([-1.0, -1 / 0.98, -2.0, np.nan, np.nan, np.nan, np.nan])
-    f = lambda x, dr: P._implicit(x * jnp.ones_like(dr), dr)
+    f = lambda x, dr: P._divide(-x * jnp.ones_like(dr), dr)
     assert np.all(np.asarray(f(0.0, dr)) == 0)
     np.testing.assert_allclose(jax.jvp(lambda x: f(x, dr), (0.0,), (1.0,))[1], want, rtol=1e-7)
     np.testing.assert_allclose(jax.jacrev(lambda x: f(x, dr))(0.0), want, rtol=1e-7)
@@ -226,6 +240,9 @@ def test_the_guard_on_the_slope_marks_only_entries_that_count():
     masked = lambda x: jnp.where(dr > 0.5, f(x, dr), 0.0).sum()  # one parameter for all entries
     assert float(jax.grad(masked)(0.0)) == pytest.approx(want[:3].sum(), rel=1e-7)
     assert np.isnan(jax.grad(lambda x: f(x, dr).sum())(0.0))
+    bent = lambda x: P._divide(-jnp.sin(x) * jnp.ones_like(dr), dr + x)  # second order, the slope depends on x: -sin x/(dr + x)
+    second = lambda m: jax.grad(jax.grad(lambda x: jnp.where(m, bent(x), 0.0).sum()))(0.0)
+    assert float(second(dr > 0.5)) == pytest.approx(float((2 / dr[:3] ** 2).sum()), rel=1e-7) and np.isnan(second(dr > 0.0))
 
 
 def test_a_guarded_face_gives_nan_only_where_it_enters_the_result():
@@ -242,6 +259,23 @@ def test_a_guarded_face_gives_nan_only_where_it_enters_the_result():
     fd = np.asarray((face(1 + e) - face(1 - e)) / (2 * e))
     assert rest.any() and float(part(rest)) == pytest.approx(fd[rest].sum(), rel=1e-3)
     assert np.isfinite(part(~low)) and np.isnan(part(metal))
+
+
+def test_a_guarded_face_gives_nan_in_every_order_of_second_derivatives_unless_masked():
+    pool, metal, face, slope = _faces(0.03, 2.5e5, iterations=10)
+    one, e = jnp.asarray(1.0), 1e-6
+    low = metal & (np.asarray(slope(face(one))) <= 0.5)
+    part = lambda m: lambda x: jnp.where(m, face(x), 0.0).sum()
+    first = jax.jit(jax.grad(part(metal & ~low)))
+    fd = float((first(1 + e) - first(1 - e)) / (2 * e))
+    assert low.any() and abs(fd) > 100
+    for outer in (jax.jacfwd, jax.jacrev):
+        for inner in (jax.jacfwd, jax.jacrev):
+            assert float(outer(inner(part(metal & ~low)))(one)) == pytest.approx(fd, rel=1e-6)
+            assert np.isnan(outer(inner(part(metal)))(one))
+    by_conductivity = lambda x: jnp.where(metal & ~low, face(one, x), 0.0).sum()  # reverse over forward: see _divide
+    first = jax.jit(jax.grad(by_conductivity))
+    assert float(jax.jacrev(jax.jacfwd(by_conductivity))(one)) == pytest.approx(float((first(1 + e) - first(1 - e)) / (2 * e)), rel=1e-5)
 
 
 def test_hot_face_solves_its_balance_without_pinning():

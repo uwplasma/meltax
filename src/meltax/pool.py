@@ -353,25 +353,41 @@ def _harm(a, b):  # harmonic mean, zero (with finite derivatives) where both van
     return jnp.where(s > 0, 2 * a * b / jnp.where(s > 0, s, 1.0), 0.0)
 
 
+def _mark(x):
+    """nan where x is not zero, forward and in reverse; linear for JAX."""
+    mark = lambda _, x: jnp.where(x == 0, 0.0, jnp.nan)
+    return jax.lax.custom_linear_solve(lambda x: x, x, mark, mark)
+
+
 @jax.custom_jvp
-def _implicit(r, dr):
-    """Zero, with the first derivative -r'/dr of a root x of r(x) = 0 (implicit function theorem): add it to the held root.
+def _times(dr, x):
+    """dr x; a change of dr where dr <= 0.5 gives nan if x is not zero, that is, if the entry counts."""
+    return dr * x
+
+
+@_times.defjvp
+def _times_jvp(primals, tangents):
+    (dr, x), (d_dr, d_x) = primals, tangents
+    good = dr > 0.5
+    return dr * x, dr * d_x + jnp.where(good, jnp.where(good, x, 0.0) * d_dr, jnp.where(x == 0, 0.0, _mark(d_dr)))
+
+
+def _divide(b, dr):
+    """b/dr for the derivatives of a root x of r(x) = 0 with the slope dr (implicit function theorem).
 
     The slope limit of 0.5 is an empirical guard on the ten Newton steps of ``Pool.surface``, not an error bound. Observed against
     200 steps: the derivative is off by up to 7e-5 at slopes of 0.52 to 0.65 and by 1.3e-3 in one face just above the limit.
-    Where dr <= 0.5 the derivative is nan if that entry is perturbed (forward) or enters the result (reverse), and zero
-    otherwise, so a masked entry leaves a shared gradient alone. The nan is a sentinel: there ``divide`` deliberately does not
-    solve the linear system it is given."""
-    return jnp.zeros_like(r)
+    Where dr <= 0.5 the first and second derivatives are nan if that entry is perturbed (forward) or enters the result (reverse),
+    and zero otherwise, so an entry masked by ``jnp.where`` leaves a shared gradient alone. The nan is a sentinel: there ``solve``
+    deliberately does not solve the linear system it is given.
 
-
-@_implicit.defjvp
-def _implicit_jvp(primals, tangents):
-    r, dr = primals
+    Second derivatives with masked entries: use ``jax.jacrev(jax.jacfwd(f))`` and mask before anything else is done with the
+    temperature. Forward over reverse, the order of ``jax.hessian``, multiplies the nan by zero and gives nan if the
+    parameter's part of the balance depends on the face temperature, as for the conductivity. So do a square inside the mask, and a
+    weight of zero in forward over forward."""
     good = dr > 0.5
-    dr = jnp.where(good, dr, 1.0)
-    divide = lambda _, b: jnp.where(good, b / dr, jnp.where(b == 0, 0.0, jnp.nan))
-    return jnp.zeros_like(r), jax.lax.custom_linear_solve(lambda x: dr * x, -tangents[0], divide, divide)
+    solve = lambda _, b: jnp.where(good, b / jnp.where(good, dr, 1.0), jnp.where(b == 0, 0.0, jnp.nan))
+    return jax.lax.custom_linear_solve(lambda x: _times(dr, x), b, solve, symmetric=True)
 
 
 def diffuse(q, k, d, df, axes=(0, 1, 2), mean=_harm):
@@ -643,7 +659,7 @@ class Pool:
         the loss-free value capped at T_boil + 500 K) converges from above. The derivative is that of the implicit function
         theorem with the true slope dr of the residual, about 0.98 in the melting range of a 12-cell furnace button and at least
         1 elsewhere. A thicker or less conducting top cell lowers dr there; the ten steps then converge slowly, and the
-        derivative is nan for dr <= 0.5 (``_implicit``). Second derivatives are not right. ``diagnose`` reports the relative residual.
+        derivative is nan for dr <= 0.5 (``_divide``). ``diagnose`` reports the relative residual.
         """
         arc = jnp.tensordot(self.currents(t), self.qb[self.phase(t)], 1) * (1.0 if par is None else par["current"] * par["arc_efficiency"])
         # outside the metal k = 0 and Ts = T_top: evaluate there at k = 1 so the discarded branch has a finite gradient
@@ -659,12 +675,13 @@ class Pool:
             n = x - r / jnp.maximum(dr, 1.0)
             return jnp.clip(n, lo, hi), lo, hi
 
-        b = tuple(jax.lax.stop_gradient(v) for v in (hi, lo, hi))
-        Tb = jax.lax.stop_gradient(jax.lax.fori_loop(0, iterations, newton, b)[0])
-        r, dr = jax.jvp(res, (Tb,), (jnp.ones_like(Tb),))
-        # value: the Newton root; derivative: implicit function theorem. The face outside the metal is discarded below
-        Ts = Tb + _implicit(r, jnp.where(self.metal[..., -1] > 0, dr, jnp.maximum(dr, 1.0)))
-        self._newton_residual = jnp.max(jnp.where(self.metal[..., -1] > 0, jnp.abs(jax.lax.stop_gradient(r)) / jnp.maximum(jnp.abs(Tb), 1.0), 0.0))
+        # value: the Newton root; derivatives: implicit function theorem. The face outside the metal is discarded below
+        slope = lambda dr: jnp.where(self.metal[..., -1] > 0, dr, jnp.maximum(dr, 1.0))
+        lo, hi = jax.lax.stop_gradient((lo, hi))
+        Ts = jax.lax.custom_root(res, hi, lambda _, x: jax.lax.fori_loop(0, iterations, newton, (x, lo, hi))[0],
+                                 lambda g, b: _divide(b, slope(g(jnp.ones_like(b)))))
+        Tb = jax.lax.stop_gradient(Ts)
+        self._newton_residual = jnp.max(jnp.where(self.metal[..., -1] > 0, jnp.abs(jax.lax.stop_gradient(res(Tb))) / jnp.maximum(jnp.abs(Tb), 1.0), 0.0))
         Ts = jnp.where(self.metal[..., -1] > 0, Ts, T[..., -1])
         # the cell receives what half a cell of conduction carries from the face, (Ts - T_top)/c; the face loses the rest.
         # This equals loss(Ts) where the balance holds. The cell then never loses more than loss(T_top), the loss it would have
