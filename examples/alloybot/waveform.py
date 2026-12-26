@@ -2,9 +2,9 @@
 
 python examples/alloybot/waveform.py
 
-The search ends where it starts, at a constant 115 A, and the flat line in the figure is the expected result: every slope asks
-for more current, and the heat fits stop at 115 A. The example shows how to set up such a search, how to check its gradient,
-and that an apparent gain can reverse under grid refinement.
+This search found no saving larger than the observed numerical variation. It ends at a constant 115 A, the end of the heat fits,
+or within 0.4 A of it, and the nearly flat line in the figure is the expected result. The example shows how to set up
+such a search and how to check its gradient.
 
 Four equal electrodes over a 3.4 cm3 button, with the reduced model of design.py. The current has SEGMENTS equal pieces over
 the arc time. For each current the arc time is the one at which the smoothed share of melted draws is SHARE, so every energy
@@ -16,9 +16,9 @@ that arc time into account (implicit function theorem) and costs one reverse pas
 For each heat fit (schedule.LAWS; neither is established) the script scans constant currents, checks the gradient at the best
 one against central differences, and goes on from there with every segment free. This is one local search on DRAWS draws.
 
-CELLS matters. With 16 cells the search lowers the first segment and reports a saving below 0.05 %, but that current needs more
-energy than constant 115 A with 32 and with 64 cells. The model does not resolve differences of a few tenths of a percent on
-these grids, so a result of that size shows neither that a varying current saves energy nor that it cannot.
+The numerical variation at 115 A is up to 0.5 %, from the grid and from the time steps (docs/examples.md). The model does not resolve
+smaller differences, so a result of that size shows neither that a varying current saves energy nor that it cannot, and the
+search also ends when an iteration lowers the energy by a share of GAIN or less.
 The 3-D case of the same button at 115 A is pool_4x115.toml.
 """
 import sys
@@ -38,10 +38,11 @@ SEGMENTS = 10
 FIRST_TIME = 12.0  # s, first guess of the arc time
 T_END = 30.0  # s, end of each simulation
 DRAWS = 32  # of the priors of design.PRIOR
-CELLS = 32  # column cells; the energy at constant 115 A is within about 0.5 % of the one with 128
+CELLS = 32  # column cells; the energy at constant 115 A is within 0.5 % of the one with 128, compared with time steps four times longer
 SHARE = 0.5  # smoothed share of the draws that melt through
 WIDTH = 1.5e-4  # m, smoothing of the 1 mm limit
 ITERATIONS = 20
+GAIN = 1e-3  # the search also ends when an iteration lowers the energy by this share or less
 CHECKED = (0, 3, 6, 9)  # segments with a central difference
 STEP = 1e-3  # A, of the central differences; the model has kinks, and larger steps can cross one
 
@@ -66,8 +67,8 @@ for law, changes in S.LAWS.items():
     def melted_share(currents, t_on, draws=draws, exponent=exponent):
         def smallest_skull(p):
             a = D.arc(jnp.full(4, S.I_MAX), p, R)
-            scale = D.current_scale(currents / S.I_MAX, t_on, exponent, T_END)
-            rows = D.column(R, H, a["landed"], a["q_peak"], 4, D.spread_fit()["s1"] * p["width"], t_on, p, t_end=T_END, n=CELLS, nu=p["nu"], scale=scale)
+            scale = D.current_scale(currents / S.I_MAX, t_on, exponent, T_END, S.CUT)
+            rows = D.column(R, H, a["landed"], a["q_peak"], 4, D.spread_fit()["s1"] * p["width"], t_on, p, t_end=T_END, n=CELLS, nu=p["nu"], scale=scale, cut=S.CUT)
             return jnp.min(rows[:, D.KEYS.index("skull")])
         return jnp.mean(jax.nn.sigmoid((D.FULL - jax.vmap(smallest_skull)(draws)) / WIDTH))
 
@@ -111,11 +112,18 @@ for law, changes in S.LAWS.items():
     gradient = energy(x, t_constant)[1]
     differences = np.array([(energy(x + h, t_constant)[0] - energy(x - h, t_constant)[0]) / (2 * STEP) for h in STEP * np.eye(SEGMENTS)[list(CHECKED)]])
 
-    def scaled(u, t_constant=t_constant, energy=energy):  # the same guess every time, so that u alone sets the energy
+    energies = {}
+
+    def scaled(u, t_constant=t_constant, energy=energy, energies=energies):  # the same guess every time, so that u alone sets the energy
         e, g, _ = energy(CONSTANT[0] + np.ptp(CONSTANT) * u, t_constant)
+        energies[u.tobytes()] = e
         return e, g * np.ptp(CONSTANT)
 
-    search = minimize(scaled, (x - CONSTANT[0]) / np.ptp(CONSTANT), jac=True, method="L-BFGS-B", bounds=[(0, 1)] * SEGMENTS, options={"maxiter": ITERATIONS})
+    def progress(u, law=law, energies=energies, constant=e):
+        currents = CONSTANT[0] + np.ptp(CONSTANT) * u
+        print(f"  {law}: iteration ends at {currents.min():.1f} to {currents.max():.1f} A, {100 * (energies[u.tobytes()] / constant - 1):+.3f} % energy")
+
+    search = minimize(scaled, (x - CONSTANT[0]) / np.ptp(CONSTANT), jac=True, method="L-BFGS-B", bounds=[(0, 1)] * SEGMENTS, callback=progress, options={"maxiter": ITERATIONS, "ftol": GAIN})
     if not search.success:
         raise RuntimeError(f"{law}: the search did not converge ({search.message})")
     varying = CONSTANT[0] + np.ptp(CONSTANT) * search.x

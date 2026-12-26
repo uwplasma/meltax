@@ -147,11 +147,31 @@ python examples/alloybot/schedule.py
 :alt: Arc time and electrical energy to melt a 3.4 cm3 button against current, for both heat fits
 ```
 
-Melted through means a solid skull of 1 mm or less (16-cell column estimates; energies are fitted nominal electrical power
+Melted through means a solid skull of 1 mm or less (column with 24 cells; energies are fitted nominal electrical power
 at `qa = 1`, `eta = 0.77` times the population arc-time quantile, not quantiles of member energies). For half of the cases
-the energy hardly changes with current, 65 to 73 kJ with the newer fit and 55 to 60 kJ with the older one from 80 to 155 A.
-For nine in ten, energy is lowest among the currents tested at the upper endpoint of 155 A (beyond the 115 A where both fits
-stop, and with the newer fit only 155 A reaches 90 %): 141 kJ in 16 s (newer), 85 kJ in 8 s (older).
+the energy generally falls with the current:
+
+| A per electrode | 80 | 95 | 115 | 135 | 155 |
+|---|---|---|---|---|---|
+| newer fit (kJ) | 74.7 | 67.7 | 63.8 | 62.6 | 62.3 |
+| older fit (kJ) | 59.2 | 55.2 | 53.1 | 52.5 | 52.7 |
+
+From 95 A on these values changed by at most 0.8 % when the time steps were halved or the cells doubled, so the differences between
+135 and 155 A are not resolved. At 80 A they changed by up to about 3 % in these checks: the share of cases that melts through hardly rises
+with the arc time there, so a small change of the skull moves the arc time by more than a second.
+
+Nine in ten cases need more current. With the older fit they melt through at 155 A in 7 s with 82 kJ, the lowest energy of the
+currents tested and beyond the 115 A where both fits stop.
+
+The script prints "not determined" when fewer than 3 percentage points of the sample melt through beyond the case that sets the
+arc time, within the simulated 120 s and unless all melt. With 256 draws a share of 90 % is itself known to 1.9 percentage points
+only (one standard deviation). Nine in ten takes 231 of the 256 cases, and the rule removes two results. The energies given here
+are estimates without the rule, from different grids and time steps:
+
+- Newer fit at 155 A, the only current at which it reaches nine in ten: 234 cases melt through. The estimates range from 143 to
+  214 kJ, and the rule prints none of them.
+- Older fit at 115 A: 238 cases melt through, one fewer than the rule asks for. The estimates range from
+  102 to 106 kJ, and the rule prints only those with 16 cells, where 241 cases melt.
 
 The cases are draws from the priors of the unknown inputs. Of such draws 85.16 % (218/256) melt this button at 4 x 115 A
 within 120 s under the newer fit. The design study behind the furnace web page weights its draws by published observations,
@@ -168,24 +188,35 @@ python examples/alloybot/waveform.py
 :alt: Current against time after the search, and the slope of the energy in each current segment with central differences
 ```
 
-The search ends where it starts, at a constant 115 A, so the flat line on the left is the expected result. The example shows how
-to set up such a search, how to check its gradient, and that an apparent gain can reverse under grid refinement.
+This search found no saving larger than the observed numerical variation. It ends at a constant 115 A, or within 0.4 A of it,
+so the nearly flat line on the left is the expected result. The example shows how to set up such a search and how to check its
+gradient.
 
 The current has ten equal segments between 80 and 115 A. For each current the script finds the arc time at which half of the
 draws melt through (a smoothed share), so all energies are for the same share. A draw can melt through at one arc time and
 not at a longer one; the script finds one such time, not always the earliest. The gradient follows that arc time by the
-implicit function theorem. At constant 115 A it agrees with central differences
-in segments 1, 4, 7 and 10 (steps of 0.001 A, one side just above 115 A) to better than 1e-7 of its largest entry.
+implicit function theorem. At constant 115 A it agrees with central differences in segments 1, 4, 7 and 10 (steps of 0.001 A,
+one side just above 115 A) to 1e-6 of its largest entry.
 
-Of the constant currents tried, 115 A needs the least energy under both heat fits: 63.33 kJ (newer) and 54.06 kJ (older), with
-32 cells. At 32 cells the ten-segment search starts and ends at 115 A for both fits: every slope asks for more current, and both
-fits stop at 115 A. For comparison, constant 115 A at 128 cells costs 63.01 and 53.84 kJ.
+| A per electrode, constant | 80 | 90 | 100 | 110 | 115 |
+|---|---|---|---|---|---|
+| newer fit (kJ) | 77.0 | 69.7 | 66.4 | 63.6 | 62.8 |
+| older fit (kJ) | 66.0 | 57.4 | 55.8 | 53.3 | 52.8 |
 
-The number of cells matters here. With 16 cells the search lowers the first tenth of the arc and finds 0.046 % and 0.008 % less
-energy, but that current does not save energy on finer grids. It needs 0.127 % (newer) and 0.047 % (older) more than constant
-115 A with 32 cells, and 0.058 % and 0.003 % more with 64.
+Of these currents 115 A needs the least energy under both heat fits. It is also the highest one tried, because both fits stop there;
+`schedule.py` goes further and finds slightly lower energies.
 
-A larger cut, the first tenth at 90 A, changes the energy by these amounts against constant 115 A:
+- Older fit: every slope asks for more current, and the search ends after zero iterations, at 115 A.
+- Newer fit: the slopes of the first six segments ask for less current. One iteration lowers them by up to 0.4 A and saves 0.03 %.
+  Without the 0.1 % rule below, the search made 56 evaluations in 30 minutes. Its best current lies between 113.8 and 115 A and
+  saves 0.038 %. That search had not converged.
+
+The numerical variation is larger than that. At 115 A, time steps half as long change the energy by 0.5 % (newer) and 0.1 % (older),
+and 128 cells instead of 32 change it by 0.5 % (newer) and 0.4 % (older). The search therefore also ends when an iteration lowers
+the energy by 0.1 % or less.
+
+The 128-cell runs and the following comparison used time steps four times longer than the script does now. A larger cut, the first
+tenth of the arc at 90 A, changed the energy by these amounts against constant 115 A:
 
 | cells | newer fit | older fit |
 |---|---|---|
@@ -194,5 +225,12 @@ A larger cut, the first tenth at 90 A, changes the energy by these amounts again
 | 64 | -0.23 % | -0.23 % |
 | 128 | -0.18 % | -0.05 % |
 
-The model does not resolve differences of a few tenths of a percent on these grids. The result shows neither that a varying
-current saves energy nor that it cannot. It is one local search for each fit, with 32 draws.
+The changes are as small as the numerical variation, and one of them has the other sign. The result shows neither that a varying current saves
+energy nor that it cannot. It is one local search for each fit, with 32 draws.
+
+The two scripts answer slightly different questions, so their energies differ at 80 A: `schedule.py` counts the draws whose skull
+reaches 1 mm, `waveform.py` smooths that limit over 0.15 mm. At 80 A the share hardly rises with the arc time, and the smoothing moves
+the arc time: 74.7 against 77.0 kJ for the newer fit, 59.2 against 66.0 kJ for the older one. At 115 A the two agree within 2 %.
+
+`schedule.py` takes 13 minutes on four threads of a shared server and 3 minutes on a recent laptop; `waveform.py` takes about
+19 minutes on the server.
