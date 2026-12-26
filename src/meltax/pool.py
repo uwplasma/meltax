@@ -353,6 +353,27 @@ def _harm(a, b):  # harmonic mean, zero (with finite derivatives) where both van
     return jnp.where(s > 0, 2 * a * b / jnp.where(s > 0, s, 1.0), 0.0)
 
 
+@jax.custom_jvp
+def _implicit(r, dr):
+    """Zero, with the first derivative -r'/dr of a root x of r(x) = 0 (implicit function theorem): add it to the held root.
+
+    The slope limit of 0.5 is an empirical guard on the ten Newton steps of ``Pool.surface``, not an error bound. Observed against
+    200 steps: the derivative is off by up to 7e-5 at slopes of 0.52 to 0.65 and by 1.3e-3 in one face just above the limit.
+    Where dr <= 0.5 the derivative is nan if that entry is perturbed (forward) or enters the result (reverse), and zero
+    otherwise, so a masked entry leaves a shared gradient alone. The nan is a sentinel: there ``divide`` deliberately does not
+    solve the linear system it is given."""
+    return jnp.zeros_like(r)
+
+
+@_implicit.defjvp
+def _implicit_jvp(primals, tangents):
+    r, dr = primals
+    good = dr > 0.5
+    dr = jnp.where(good, dr, 1.0)
+    divide = lambda _, b: jnp.where(good, b / dr, jnp.where(b == 0, 0.0, jnp.nan))
+    return jnp.zeros_like(r), jax.lax.custom_linear_solve(lambda x: dr * x, -tangents[0], divide, divide)
+
+
 def diffuse(q, k, d, df, axes=(0, 1, 2), mean=_harm):
     """Divergence of k grad q with face coefficients ``mean`` (harmonic) of the two cells and no flux through the box."""
     out = 0.0
@@ -617,9 +638,12 @@ class Pool:
         """Temperature on the top face, the arc flux and the loss there.
 
         The face lies half a cell above the top cell centre: Ts = T_top + (q_arc - loss(Ts)) dz/(2 k). The residual is
-        smooth, increasing and convex in Ts (``metal.evaporation``), so safeguarded Newton from the upper end of the bracket
-        (T_top - loss(T_top) dz/(2k), the loss-free value capped at T_boil + 500 K) converges from above. A last Newton
-        step carries the derivative (implicit function theorem); ``diagnose`` reports the relative residual before it.
+        increasing and convex in Ts (``metal.evaporation``) except between T_sol and T_liq, where a lower emissivity of the
+        liquid makes the loss fall with Ts. Safeguarded Newton from the upper end of the bracket (T_top - loss(T_top) dz/(2k),
+        the loss-free value capped at T_boil + 500 K) converges from above. The derivative is that of the implicit function
+        theorem with the true slope dr of the residual, about 0.98 in the melting range of a 12-cell furnace button and at least
+        1 elsewhere. A thicker or less conducting top cell lowers dr there; the ten steps then converge slowly, and the
+        derivative is nan for dr <= 0.5 (``_implicit``). Second derivatives are not right. ``diagnose`` reports the relative residual.
         """
         arc = jnp.tensordot(self.currents(t), self.qb[self.phase(t)], 1) * (1.0 if par is None else par["current"] * par["arc_efficiency"])
         # outside the metal k = 0 and Ts = T_top: evaluate there at k = 1 so the discarded branch has a finite gradient
@@ -638,8 +662,8 @@ class Pool:
         b = tuple(jax.lax.stop_gradient(v) for v in (hi, lo, hi))
         Tb = jax.lax.stop_gradient(jax.lax.fori_loop(0, iterations, newton, b)[0])
         r, dr = jax.jvp(res, (Tb,), (jnp.ones_like(Tb),))
-        step = -r / jnp.maximum(dr, 1.0)
-        Ts = Tb + step - jax.lax.stop_gradient(step)  # value: the Newton root; derivative: implicit function theorem
+        # value: the Newton root; derivative: implicit function theorem. The face outside the metal is discarded below
+        Ts = Tb + _implicit(r, jnp.where(self.metal[..., -1] > 0, dr, jnp.maximum(dr, 1.0)))
         self._newton_residual = jnp.max(jnp.where(self.metal[..., -1] > 0, jnp.abs(jax.lax.stop_gradient(r)) / jnp.maximum(jnp.abs(Tb), 1.0), 0.0))
         Ts = jnp.where(self.metal[..., -1] > 0, Ts, T[..., -1])
         # the cell receives what half a cell of conduction carries from the face, (Ts - T_top)/c; the face loses the rest.
