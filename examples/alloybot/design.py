@@ -265,20 +265,20 @@ def enthalpy(T):
     return V["cp_sol"] * T + (hl - V["cp_sol"] * V["T_liq"]) * melt_fraction(T) + (V["cp_liq"] - V["cp_sol"]) * _sp(T - V["T_liq"])
 
 
-def time_grid(t_end, dt0=2e-3, growth=1.06, dt_max=0.25):
-    """Steps growing geometrically from dt0 to dt_max, then constant, summing to t_end."""
+def time_grid(t_end, dt0=2e-3, growth=1.06, dt_max=0.25, cut=1):
+    """Steps growing geometrically from dt0 to dt_max, then constant, summing to t_end; each is divided into ``cut`` equal ones."""
     d = [dt0]
     while sum(d) < t_end:
         d.append(min(d[-1] * growth, dt_max))
     d = np.array(d)
     d[-1] -= sum(d) - t_end
-    return d[d > 1e-12]
+    return np.repeat(d[d > 1e-12] / cut, cut)
 
 
-def current_scale(ratios, t_on, exponent, t_end):
+def current_scale(ratios, t_on, exponent, t_end, cut=1):
     """``scale`` of ``column`` for a current with equal pieces over the arc time ``t_on``: ``ratios`` to the reference current,
     raised to ``exponent``, averaged over the part of each step with the arc on. Zero after ``t_on``."""
-    hi = jnp.cumsum(jnp.asarray(time_grid(t_end)))
+    hi = jnp.cumsum(jnp.asarray(time_grid(t_end, cut=cut)))
     lo = jnp.concatenate([jnp.zeros(1), hi[:-1]])
     edges = jnp.linspace(0.0, 1.0, len(ratios) + 1) * t_on
     overlap = jnp.maximum(0.0, jnp.minimum(hi[:, None], edges[1:]) - jnp.maximum(lo[:, None], edges[:-1]))
@@ -286,8 +286,8 @@ def current_scale(ratios, t_on, exponent, t_end):
     return jnp.where(on > 0, overlap @ ratios**exponent / jnp.where(on > 0, on, 1.0), 0.0)
 
 
-@partial(jax.jit, static_argnames=("t_end", "n"))
-def column(R, H, power, q_peak, n_spots, a_spot, t_on, p, t_end=150.0, n=32, T0=300.0, nu=None, scale=1.0):
+@partial(jax.jit, static_argnames=("t_end", "n", "cut"))
+def column(R, H, power, q_peak, n_spots, a_spot, t_on, p, t_end=150.0, n=32, T0=300.0, nu=None, scale=1.0, cut=1):
     """Transient 1-D balance of a cylinder button (radius R, height H) under ``power`` W landed while t < t_on.
 
     Cells in height, temperature as the unknown with the enthalpy of ``enthalpy``; implicit Euler, conductivity taken at
@@ -296,7 +296,7 @@ def column(R, H, power, q_peak, n_spots, a_spot, t_on, p, t_end=150.0, n=32, T0=
     the Marangoni superheat, pinned at the boiling point where the excess would exceed it (the boiling-limited
     evaporation of metal.evaporation takes the rest); radiation by metal.radiation with the liquid emittance p["emissivity"]; the side radiates per
     cell; the base sees h, rising to p["h_liquid"] (default h) where the bottom is molten, plus the seat resistance. ``scale`` (one number or
-    one per step of time_grid(t_end)) multiplies power and q_peak, for a current that changes in time; steps with ``scale == 0`` have zero spot
+    one per step of time_grid(t_end, cut=cut)) multiplies power and q_peak, for a current that changes in time; steps with ``scale == 0`` have zero spot
     superheat (dTs = 0). Returns one row per step (KEYS)."""
     nu = NU if nu is None else nu
     dz, A, rho, Tw = H / n, jnp.pi * R**2, V["rho"], V["T_water"]
@@ -363,7 +363,7 @@ def column(R, H, power, q_peak, n_spots, a_spot, t_on, p, t_end=150.0, n=32, T0=
                          jnp.sum(f * T) / jnp.maximum(jnp.sum(f), 1e-9), on, err, rho * dz * A * jnp.sum(enthalpy(T))])
         return (T, t + dt), out
 
-    steps = jnp.asarray(time_grid(t_end))
+    steps = jnp.asarray(time_grid(t_end, cut=cut))
     _, hist = jax.lax.scan(step, (jnp.full(n, T0), jnp.zeros(())), (steps, jnp.broadcast_to(scale, steps.shape)))
     return hist
 
