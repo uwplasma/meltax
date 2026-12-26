@@ -655,9 +655,9 @@ class Pool:
 
         The face lies half a cell above the top cell centre: Ts = T_top + (q_arc - loss(Ts)) dz/(2 k). The residual is
         increasing and convex in Ts (``metal.evaporation``) except between T_sol and T_liq, where a lower emissivity of the
-        liquid makes the loss fall with Ts. Safeguarded Newton from the upper end of the bracket
-        (T_top - max(loss(T_top), loss(min(T_top, T_sol))) dz/(2k),
-        the loss-free value capped at T_boil + 500 K) converges from above. The derivative is that of the implicit function
+        liquid makes the loss fall with Ts. Safeguarded Newton from the upper end of the bracket converges from above. The
+        bracket takes the radiation at T_top with the larger of the two emissivities: no face colder than T_top loses more,
+        and none hotter gains more from a lid hotter than T_top. Its upper end is capped at T_boil + 500 K. The derivative is that of the implicit function
         theorem with the true slope dr of the residual, about 0.98 in the melting range of a 12-cell furnace button and at least
         1 elsewhere. A thicker or less conducting top cell lowers dr there; the ten steps then converge slowly, and the
         derivative is nan for dr <= 0.5 (``_divide``). ``diagnose`` reports the relative residual.
@@ -666,10 +666,11 @@ class Pool:
         # outside the metal k = 0 and Ts = T_top: evaluate there at k = 1 so the discarded branch has a finite gradient
         c, comp = 0.5 * self.d[2][-1] / jnp.maximum(jnp.where(self.metal[..., -1] > 0, k[..., -1], 1.0), 1e-9), c
         res = lambda x: x - T[..., -1] - (arc - self.loss(x, comp)) * c
-        Tsol = jnp.asarray(self._phase(comp)[2])
-        cold = jnp.minimum(T[..., -1], Tsol if Tsol.ndim == 0 else Tsol[..., -1])  # below T_top the loss peaks here or at T_top
-        lo = T[..., -1] - jnp.maximum(self.loss(T[..., -1], comp), self.loss(cold, comp)) * c  # residual <= 0
-        hi = jnp.maximum(jnp.minimum(T[..., -1] + arc * c, M.T_BOIL + 500.0), T[..., -1])  # residual >= 0
+        v, top = self.v, T[..., -1]
+        e = jnp.maximum(v["emissivity"], v.get("emissivity_liquid", v["emissivity"]))
+        grey = M.radiation(top, dict(v, emissivity=e, emissivity_liquid=e))  # negative below a hot lid
+        lo = top - (self.loss(top, comp) - M.radiation(top, v) + jnp.maximum(grey, 0.0)) * c  # residual <= 0
+        hi = jnp.maximum(jnp.minimum(top + (arc - jnp.minimum(grey, 0.0)) * c, M.T_BOIL + 500.0), top)  # residual >= 0
 
         def newton(i, b):  # kept inside the bracket
             x, lo, hi = b
