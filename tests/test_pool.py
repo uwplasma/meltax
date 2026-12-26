@@ -620,7 +620,7 @@ def test_a_run_that_goes_invalid_halves_the_step_then_says_where():
     assert pool.retries >= 3
 
 
-@pytest.mark.parametrize("free_surface", [None, pytest.param(True, marks=pytest.mark.slow)])
+@pytest.mark.parametrize("free_surface", [None, pytest.param(True, marks=(pytest.mark.slow, pytest.mark.floor))])
 def test_reverse_derivatives_of_the_monitors_match_forward_ones(free_surface):
     """Solid cells are at rest and the tracer starts uniform (and the free surface flat): the square roots in the speed,
     the tracer spread and the surface slope have no derivative there, and one such term spoils every reverse derivative."""
@@ -644,6 +644,7 @@ def test_reverse_derivatives_of_the_monitors_match_forward_ones(free_surface):
 
 
 @pytest.mark.slow
+@pytest.mark.floor
 def test_reverse_mode_through_advance_keeps_states_not_step_internals():
     pool = P.Pool(5e-3, 5e-3, P.electrodes(5e-3), lambda t: jnp.full(4, 115.0), n=8, h_contact=1e4)
     s0, steps = pool.init(), 1000

@@ -74,7 +74,7 @@ jobs:
           python-version: "3.10"
           cache: pip
       - run: pip install -e '.[dev]' jax==0.4.38 jaxlib==0.4.38 solvax==0.37.0  # the lowest jax and solvax that pyproject.toml allows
-      - run: pytest -q -n 2 --durations=10 tests/test_pool.py tests/test_surface.py tests/test_design.py::test_gradient_matches_central_difference
+      - run: pytest -q -m "not slow or floor" -n 2 --durations=10 tests/test_pool.py tests/test_surface.py tests/test_design.py::test_gradient_matches_central_difference
         env:
           JAX_PLATFORMS: cpu
   slow:
