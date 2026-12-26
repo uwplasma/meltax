@@ -491,6 +491,18 @@ SS304 = dict(T_sol=1670.0, T_liq=1730.0, rho=6926.0, beta=1.0e-4, mu=6.0e-3, k_3
 # bottom conductance (plate on an insulating support) are assumed; arc efficiency 0.8 from Zacharia & David (1991) Table 2.
 
 
+def enough_steps(ratio, steps, tries=20):
+    """(steps, ratio) with ``ratio(steps)``, the largest sampled ratio of the step to the recommended one, at most 1; ``steps`` is a multiple of 10."""
+    for _ in range(tries):
+        r = float(ratio(steps))
+        if not (np.isfinite(r) and r > 0):
+            raise FloatingPointError(f"the ratio of the step to the recommended one is {r} in a run of {steps} steps")
+        if r <= 1.0:
+            return steps, r
+        steps = int(np.ceil(1.1 * r * steps / 10)) * 10
+    raise RuntimeError(f"no stable step found in {tries} runs")
+
+
 def gradcheck(n=12, t_end=3.0, current=115.0):
     """No-flow derivative check of melt fraction and enthalpy against contact conductance and heat fraction: reverse mode
     with and without checkpointing, forward mode and central differences at four step sizes."""
@@ -498,9 +510,11 @@ def gradcheck(n=12, t_end=3.0, current=115.0):
 
     R, H = BUTTONS["3.4cm3"]
     pool = P.Pool(R, H, P.electrodes(H), lambda t: jnp.full(4, float(current)), n=int(n), h_contact=1e4, flow=False)
-    dt = 0.9 * pool.timestep(pool.init())
-    steps = int(np.ceil(t_end / dt / 10)) * 10
+    trial = jax.jit(lambda s, n: pool.advance(s, t_end / n, n, ratio=True)[1], static_argnums=1)
+    # the recommended step falls as the metal melts; checked at the nominal parameters, the perturbed runs take the same step
+    steps, ratio = enough_steps(lambda n: trial(pool.init(), n), int(np.ceil(t_end / pool.timestep(pool.init()) / 10)) * 10)
     dt = t_end / steps
+    print(f"{steps} steps of {dt:.3g} s, largest sampled ratio to the recommended step {ratio:.3f}")
     dV = pool.d[0] * pool.d[1] * pool.d[2]
 
     def state(par, ckpt):
@@ -513,7 +527,7 @@ def gradcheck(n=12, t_end=3.0, current=115.0):
     outputs = dict(melt=lambda par, ckpt=True: ((pool.thermo(state(par, ckpt)["h"])[1] * dV).sum() / (pool.metal * dV).sum()),
                    enthalpy=lambda par, ckpt=True: (state(par, ckpt)["h"] * pool.metal * dV).sum())
     base = {k: jnp.asarray(1.0) for k in ("h_contact", "arc_efficiency", "dgamma_dT", "current")}
-    out = {}
+    out = dict(steps=steps, step_ratio=ratio)
     for name, fn in outputs.items():
         rev, rev0 = jax.jit(jax.grad(fn))(base), jax.jit(jax.grad(lambda p: fn(p, False)))(base)
         for k in ("h_contact", "arc_efficiency"):
