@@ -32,7 +32,11 @@ PROBS = (0.5, 0.9)
 MEMBERS = 256
 T_ARC_MAX = 120.0  # s, the paper's 2 min cycle, taken as the longest arc [assumed]
 I_MAX = 115.0  # A per electrode, the highest the paper shows; not a supply rating
-CELLS = 16  # column cells; 32 vs 64 shifts the existing tests/test_design.py case by < 3 % (newer fit at 155 A shifts 4.2 %: 16.117 s -> 16.798 s)
+CELLS = 24  # column cells
+# Not determined: fewer than this share of the sample melts within the simulated time beyond the rank that sets a quantile, unless
+# all melt. With 256 draws a share of 90 % is itself known to 1.9 percentage points only (one standard deviation).
+MARGIN = 0.03
+CUT = 4  # parts of each time step of design.time_grid
 OUT = D.RES / "design"
 LAWS = {  # what each changes in design.arc: V of anode heat per ampere at 115 A, its exponent in current, narrow-spot share
     "newer": {},  # design.arc_fit and spread_fit: 11.41, -0.23, 0.18
@@ -54,7 +58,7 @@ def history(current, p, volume, t_on, t_end, n=CELLS):
     """Columns of design.KEYS against time for four electrodes at ``current`` A, arc on until ``t_on``."""
     R, H = D.button(volume)
     a = D.arc(jnp.full(4, current), p, R)
-    hist = D.column(R, H, a["landed"], a["q_peak"], 4, D.spread_fit()["s1"] * p["width"], t_on, p, t_end=t_end, n=n, nu=p["nu"])
+    hist = D.column(R, H, a["landed"], a["q_peak"], 4, D.spread_fit()["s1"] * p["width"], t_on, p, t_end=t_end, n=n, nu=p["nu"], cut=CUT)
     return dict(zip(D.KEYS, hist.T)), jnp.sum(a["Q"]) / p["eta"]
 
 
@@ -82,8 +86,9 @@ def provenance():
 
 
 def quantile(times, q):
-    """Time by which the share q of all cases is melted; inf (not melted) counts as longer than any time."""
-    return float(np.sort(times)[int(np.ceil(q * len(times))) - 1])
+    """Time by which the share q of all cases is melted; inf (not melted) counts as longer than any time; nan: not determined."""
+    rank, melted = int(np.ceil(q * len(times))), np.isfinite(times).sum()
+    return float("nan") if rank <= melted < min(rank + MARGIN * len(times), len(times)) else float(np.sort(times)[rank - 1])
 
 
 def sweep(volume=VOLUME, currents=CURRENTS, n=MEMBERS):
@@ -113,7 +118,9 @@ def figure(volume, out, path):
         for (law, rows), color in zip(out.items(), plots.SERIES):
             for q, style in zip(PROBS, ("-", "--")):
                 t = np.array([quantile(times, q) for _, _, times in rows])
-                t = np.where(np.isfinite(t), t, np.nan)  # no point: fewer than that share melt
+                t = np.where(np.isfinite(t), t, np.nan)  # no point: fewer than that share melt, or not determined
+                if np.isnan(t).all():
+                    continue
                 label = f"{law} fit, {100 * q:.0f} % of cases"
                 energy = t * np.array([w for _, w, _ in rows]) / 1e3
                 lone = np.flatnonzero(np.isfinite(t))
@@ -151,14 +158,14 @@ def main(volume=VOLUME):
     for law, rows in out.items():
         for current, (heat, power, times) in zip(CURRENTS, rows):
             t = [quantile(times, q) for q in PROBS]
-            time_text = " / ".join(f"{x:.0f}" if np.isfinite(x) else f"over {T_ARC_MAX:g}" for x in t)
+            time_text = " / ".join(f"{x:.0f}" if np.isfinite(x) else "not determined" if np.isnan(x) else f"over {T_ARC_MAX:g}" for x in t)
             energy = " / ".join(f"{power * x / 1e3:.0f}" if np.isfinite(x) else "-" for x in t)
             print(f"| {law} | {current:g} | {heat / 1e3:.1f} | {np.isfinite(times).sum()} of {len(times)} | {time_text} | {energy} |")
             if np.isfinite(t[1]) and (law not in best or power * t[1] < best[law][0]):
                 best[law] = (power * t[1], current, t[1])
     for law in LAWS:
         if law not in best:
-            print(f"{law} fit: at no current tried do 90 % of the cases melt through")
+            print(f"{law} fit: at no current tried is the arc time for 90 % of the cases determined")
             continue
         energy, current, t = best[law]
         edge = " (lowest among the currents tested, at the upper endpoint; beyond the 115 A fit range)" if current == CURRENTS[-1] else ""
