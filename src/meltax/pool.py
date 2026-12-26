@@ -859,7 +859,10 @@ class Pool:
         sampled maximum of ``dt`` over that step, taken before steps 1, 11, 21, ... and before the last one: above 1, ``dt``
         exceeds the recommended step; nan means that at least one sampled limit was invalid; it has no derivative. A plain
         call and a plain ``jax.grad`` warn in both cases. Inside ``jax.jit`` and ``jax.vmap`` nothing can warn: return the ratio and
-        check it."""
+        check it.
+
+        For ``alloy`` runs with a melting front, and once per pool for faces at the surface temperature limit (``at_limit``), it
+        warns too. Both look only at the state at the end of the call. No warning is given inside ``jax.jit`` or ``jax.grad``."""
         s, worst = self._advance(s, dt, steps, checkpoint)
         if not isinstance(worst, jax.core.Tracer) and not worst <= 1.0:
             warnings.warn(f"advance: at least one sampled limit of the step was invalid (dt = {float(dt):.3g} s)" if jnp.isnan(worst) else

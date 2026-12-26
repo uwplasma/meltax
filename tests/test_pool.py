@@ -746,3 +746,29 @@ def test_a_face_just_below_the_temperature_limit_keeps_its_derivative():
     for diff in (jax.jacfwd, jax.jacrev):
         assert float(diff(hottest)(at)) == pytest.approx(slope, rel=1e-6)
         assert float(hottest(1.0)) == limit and float(diff(hottest)(1.0)) == 0.0
+
+
+@pytest.mark.parametrize("slope", [0.3, -0.5])
+def test_a_limited_face_with_a_small_slope_leaves_the_reverse_gradient_finite(monkeypatch, slope):
+    """The root is not used at the limit, so its derivative, nan for slopes of the balance up to 0.5, must not reach the result."""
+    H = 8e-3
+    pool = P.Pool(8e-3, H, P.electrodes(H), lambda t: jnp.full(4, 115.0), n=8, flow=False, film=None, emissivity=0.9, emissivity_liquid=0.05)
+    v, top = pool.melting(None), pool.metal[..., -1] > 0
+    limit = 0.5 * (v["T_sol"] + v["T_liq"])  # the loss falls with the temperature inside the melting range
+    monkeypatch.setattr(P.M, "T_BOIL", limit - 500.0)
+    falls = float(jax.grad(lambda x: pool.loss(jnp.full(top.shape, x))[4, 4])(limit))
+    k = jnp.full(pool.metal.shape, 0.5 * float(pool.d[2][-1]) * falls / (slope - 1.0))
+    assert float(1 + falls * 0.5 * pool.d[2][-1] / k[0, 0, -1]) == pytest.approx(slope)
+    weight = top * jnp.arange(1.0, top.size + 1).reshape(top.shape)
+
+    def out(a, t):
+        par = dict(current=a, arc_efficiency=1.0, h_contact=1.0, conductivity=1.0)
+        Ts, _, lost = pool.surface(limit - 60.0 + t + 0 * pool.metal, k, 0.0, par=par)
+        return (weight * (Ts + 1e-6 * lost)).sum()
+
+    par = dict(current=1.0, arc_efficiency=1.0, h_contact=1.0, conductivity=1.0)
+    assert bool(jnp.all((pool.surface(limit - 60.0 + 0 * pool.metal, k, 0.0, par=par)[0] == limit) | ~top))
+    reverse, forward = (np.asarray(d(out, (0, 1))(1.0, 0.0)) for d in (jax.jacrev, jax.jacfwd))
+    slopes = [(out(1 + 1e-4, 0.0) - out(1 - 1e-4, 0.0)) / 2e-4, (out(1.0, 1e-2) - out(1.0, -1e-2)) / 2e-2]
+    np.testing.assert_allclose(reverse, forward, rtol=1e-12)
+    np.testing.assert_allclose(reverse, slopes, rtol=1e-6)
