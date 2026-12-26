@@ -655,18 +655,25 @@ class Pool:
 
         The face lies half a cell above the top cell centre: Ts = T_top + (q_arc - loss(Ts)) dz/(2 k). The residual is
         increasing and convex in Ts (``metal.evaporation``) except between T_sol and T_liq, where a lower emissivity of the
-        liquid makes the loss fall with Ts. Safeguarded Newton from the upper end of the bracket (T_top - loss(T_top) dz/(2k),
-        the loss-free value capped at T_boil + 500 K) converges from above. The derivative is that of the implicit function
-        theorem with the true slope dr of the residual, about 0.98 in the melting range of a 12-cell furnace button and at least
-        1 elsewhere. A thicker or less conducting top cell lowers dr there; the ten steps then converge slowly, and the
-        derivative is nan for dr <= 0.5 (``_divide``). ``diagnose`` reports the relative residual.
+        liquid makes the loss fall with Ts. Safeguarded Newton starts at the upper end of a bracket and stays inside it. The
+        bracket takes the radiation at T_top with the larger of the two emissivities. A face colder than T_top loses at most
+        the evaporation at T_top plus this radiation, or plus 0 where a hotter lid makes it negative. A face hotter than T_top
+        gains at most this radiation from the lid. Both need an arc flux of at least 0 and evaporation that rises with Ts. The
+        upper end is capped at T_boil + 500 K. The derivative is that of the implicit function theorem with the true slope dr
+        of the residual, about 0.98 in the melting range of a 12-cell furnace button and at least 1 elsewhere. A thicker or
+        less conducting top cell lowers dr there; the ten steps then converge slowly, and the derivative is nan for dr <= 0.5
+        (``_divide``). ``diagnose`` reports the relative residual.
         """
         arc = jnp.tensordot(self.currents(t), self.qb[self.phase(t)], 1) * (1.0 if par is None else par["current"] * par["arc_efficiency"])
         # outside the metal k = 0 and Ts = T_top: evaluate there at k = 1 so the discarded branch has a finite gradient
         c, comp = 0.5 * self.d[2][-1] / jnp.maximum(jnp.where(self.metal[..., -1] > 0, k[..., -1], 1.0), 1e-9), c
         res = lambda x: x - T[..., -1] - (arc - self.loss(x, comp)) * c
-        lo = T[..., -1] - self.loss(T[..., -1], comp) * c  # residual <= 0 (the loss increases with temperature)
-        hi = jnp.maximum(jnp.minimum(T[..., -1] + arc * c, M.T_BOIL + 500.0), T[..., -1])  # residual >= 0
+        v, top = self.v, T[..., -1]
+        e = jnp.maximum(v["emissivity"], v.get("emissivity_liquid", v["emissivity"]))
+        grey = M.radiation(top, dict(v, emissivity=e, emissivity_liquid=e))  # negative below a hot lid
+        lo = top - (self.loss(top, comp) - M.radiation(top, v) + jnp.maximum(grey, 0.0)) * c  # residual <= 0
+        lo = jnp.maximum(lo, jnp.minimum(top, 100.0))  # a physical temperature: at 100 K the walls are warmer and nothing evaporates
+        hi = jnp.maximum(jnp.minimum(top + (arc - jnp.minimum(grey, 0.0)) * c, M.T_BOIL + 500.0), top)  # residual >= 0 before the cap
 
         def newton(i, b):  # kept inside the bracket
             x, lo, hi = b
@@ -684,8 +691,9 @@ class Pool:
         self._newton_residual = jnp.max(jnp.where(self.metal[..., -1] > 0, jnp.abs(jax.lax.stop_gradient(res(Tb))) / jnp.maximum(jnp.abs(Tb), 1.0), 0.0))
         Ts = jnp.where(self.metal[..., -1] > 0, Ts, T[..., -1])
         # the cell receives what half a cell of conduction carries from the face, (Ts - T_top)/c; the face loses the rest.
-        # This equals loss(Ts) where the balance holds. The cell then never loses more than loss(T_top), the loss it would have
-        # at its own temperature, which keeps coarse top cells positive.
+        # This equals loss(Ts) where the balance holds. While the face cools without an arc, the cell loses at most the
+        # evaporation at T_top plus the radiation there with the larger emissivity, or plus 0 where that is negative. This keeps
+        # coarse top cells positive.
         out = (arc - (Ts - T[..., -1]) / c) * self.metal[..., -1]
         return Ts, arc, out
 

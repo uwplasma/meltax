@@ -186,6 +186,37 @@ def _faces(scale, flux, iterations=30):
     return pool, metal, lambda x, conductivity=1.0: pool.surface(T, conductivity * k, 0.0, iterations=iterations, par=dict(par, arc_efficiency=x))[0], lambda x: jax.jvp(lambda s: s - T[..., -1] - (arc - pool.loss(s)) * c, (x,), (jnp.ones_like(x),))[1]
 
 
+@pytest.mark.parametrize("over, alloy, span", [
+    ({}, None, (1850.0, 1960.0)),
+    (dict(emissivity=0.39, emissivity_liquid=0.351), None, (1850.0, 1960.0)),
+    ({}, ("Ti", "Nb"), (1850.0, 1960.0)),
+    (dict(lid_view=1.0, T_lid=2500.0), None, (1700.0, 2400.0)),
+], ids=["button", "highest loss inside the melting range", "alloy", "lid hotter than the face"])
+def test_the_face_temperature_without_arc_is_the_root_of_the_balance(over, alloy, span):
+    """The emissivity changes in the melting range, so the loss need not rise with temperature: against bisection."""
+    H = 12e-3
+    pool = P.Pool(9.5e-3, H, P.electrodes(H), lambda t: jnp.zeros(4), n=12, flow=False, alloy=alloy, **over)
+    metal = np.asarray(pool.metal[..., -1]) > 0
+    comp = None if alloy is None else jnp.full(pool.metal.shape, 0.3)
+    k = jnp.where(pool.metal > 0, 25.0, 0.0)
+    c = 0.5 * pool.d[2][-1] / 25.0
+    top = jnp.asarray(np.linspace(*span, metal.size).reshape(metal.shape))
+
+    def half(_, bounds):
+        a, b = bounds
+        m = 0.5 * (a + b)
+        high = m - top + pool.loss(m, comp) * c > 0
+        return jnp.where(high, a, m), jnp.where(high, m, b)
+
+    @jax.jit
+    def both():
+        root = jax.lax.fori_loop(0, 60, half, (jnp.full(metal.shape, 300.0), jnp.full(metal.shape, 4500.0)))[0]
+        return pool.surface(jnp.full(pool.metal.shape, 1500.0).at[..., -1].set(top), k, 0.0, c=comp)[0], root
+
+    face, root = both()
+    np.testing.assert_allclose(np.asarray(face)[metal], np.asarray(root)[metal], rtol=0, atol=1e-6)
+
+
 def test_the_face_temperature_has_the_right_derivative_in_the_melting_range():
     """Between T_sol and T_liq the emissivity falls, the slope of the face balance is below 1 and still sets the derivative."""
     pool, metal, face, slope = _faces(1.0, 5e6)
