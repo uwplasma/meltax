@@ -169,6 +169,81 @@ def test_surface_gradient_is_finite_and_vanishes_outside_the_metal():
     assert np.isfinite(g).all() and not g[np.asarray(pool.metal) == 0].any() and g[..., -1][np.asarray(m) > 0].all()
 
 
+def _faces(scale, flux, iterations=30):
+    """A button under an even heat flux (W/m^2) whose faces lie below, in and above the melting range, with the conductivity
+    times ``scale``."""
+    H = 12e-3
+    pool = P.Pool(9.5e-3, H, P.electrodes(H), lambda t: jnp.full(4, 115.0), n=12, h_contact=1e4, flow=False)
+    pool.qb = jnp.full_like(pool.qb, flux / (4 * 115.0))
+    metal = np.asarray(pool.metal[..., -1]) > 0
+    T, f = pool.thermo(pool.enthalpy(jnp.full(pool.metal.shape, 1500.0)))
+    k = scale * pool.conductivity(T, f)
+    c = 0.5 * pool.d[2][-1] / jnp.where(k[..., -1] > 0, k[..., -1], 1.0)
+    aim = jnp.asarray(np.linspace(1800.0, 2000.0, metal.size).reshape(metal.shape))  # face temperatures to reach
+    arc = pool.surface(T, k, 0.0)[1]
+    T = T.at[..., -1].set(jnp.where(metal, aim - (arc - pool.loss(aim)) * c, 300.0))
+    par = {"current": 1.0, "arc_efficiency": 1.0}
+    return pool, metal, lambda x: pool.surface(T, k, 0.0, iterations=iterations, par=dict(par, arc_efficiency=x))[0], lambda x: jax.jvp(lambda s: s - T[..., -1] - (arc - pool.loss(s)) * c, (x,), (jnp.ones_like(x),))[1]
+
+
+def test_the_face_temperature_has_the_right_derivative_in_the_melting_range():
+    """Between T_sol and T_liq the emissivity falls, the slope of the face balance is below 1 and still sets the derivative."""
+    pool, metal, face, slope = _faces(1.0, 5e6)
+    one, e = jnp.asarray(1.0), 1e-7
+    Ts = np.asarray(face(one))
+    melting = metal & (Ts > pool.v["T_sol"] + 1) & (Ts < pool.v["T_liq"] - 1)
+    away = metal & (abs(Ts - pool.v["T_sol"]) > 1) & (abs(Ts - pool.v["T_liq"]) > 1)
+    assert melting.sum() > 5 and np.all(np.asarray(slope(face(one)))[melting] < 1.0)
+    fd = np.asarray((face(1 + e) - face(1 - e)) / (2 * e))
+    forward = np.asarray(jax.jvp(face, (one,), (one,))[1])
+    np.testing.assert_allclose(forward[away], fd[away], rtol=1e-5, atol=1e-5)
+    reverse = float(jax.grad(lambda x: jnp.sum(jnp.where(melting, face(x), 0.0)))(one))
+    assert reverse == pytest.approx(fd[melting].sum(), rel=1e-5)
+
+
+def test_the_face_derivative_where_the_slope_is_negative_in_the_melting_range():
+    """With a badly conducting top cell no solved face lies between T_sol and T_liq, and the derivatives of the others are right."""
+    pool, metal, face, slope = _faces(0.005, 2.5e5)
+    one, e = jnp.asarray(1.0), 1e-9
+    assert np.all(np.asarray(slope(jnp.full(metal.shape, 1900.0)))[metal] < 0)
+    Ts = np.asarray(face(one))
+    inside = metal & (Ts > pool.v["T_sol"] + 1) & (Ts < pool.v["T_liq"] - 1)
+    away = metal & (abs(Ts - pool.v["T_sol"]) > 1) & (abs(Ts - pool.v["T_liq"]) > 1)
+    assert np.isfinite(Ts).all() and not inside.any() and away.any()
+    fd = np.asarray((face(1 + e) - face(1 - e)) / (2 * e))
+    np.testing.assert_allclose(np.asarray(jax.jvp(face, (one,), (one,))[1])[away], fd[away], rtol=1e-3)
+
+
+def test_the_guard_on_the_slope_marks_only_entries_that_count():
+    """nan at a slope of 0.5 and below, on both sides of the limit, in a batch, and never from a masked entry."""
+    dr = jnp.array([1.0, 0.98, 0.5 + 1e-9, 0.5, 0.5 - 1e-9, 0.0, -0.5])
+    want = np.array([-1.0, -1 / 0.98, -2.0, np.nan, np.nan, np.nan, np.nan])
+    f = lambda x, dr: P._implicit(x * jnp.ones_like(dr), dr)
+    assert np.all(np.asarray(f(0.0, dr)) == 0)
+    np.testing.assert_allclose(jax.jvp(lambda x: f(x, dr), (0.0,), (1.0,))[1], want, rtol=1e-7)
+    np.testing.assert_allclose(jax.jacrev(lambda x: f(x, dr))(0.0), want, rtol=1e-7)
+    np.testing.assert_allclose(jax.vmap(jax.grad(lambda x, d: f(x, d)[0]))(jnp.zeros(7), dr[:, None]), want, rtol=1e-7)
+    masked = lambda x: jnp.where(dr > 0.5, f(x, dr), 0.0).sum()  # one parameter for all entries
+    assert float(jax.grad(masked)(0.0)) == pytest.approx(want[:3].sum(), rel=1e-7)
+    assert np.isnan(jax.grad(lambda x: f(x, dr).sum())(0.0))
+
+
+def test_a_guarded_face_gives_nan_only_where_it_enters_the_result():
+    """Ten steps, slopes from 0.2 to 0.4 in the melting range: nan there; the other faces and those outside the metal are not touched."""
+    pool, metal, face, slope = _faces(0.03, 2.5e5, iterations=10)
+    one, e = jnp.asarray(1.0), 1e-9
+    Ts = face(one)
+    low = metal & (np.asarray(slope(Ts)) <= 0.5)
+    assert low.any() and np.asarray(slope(Ts))[low].min() > 0 and np.isfinite(np.asarray(Ts)).all()
+    forward = np.asarray(jax.jvp(face, (one,), (one,))[1])
+    assert np.isnan(forward[low]).all() and np.isfinite(forward[~low]).all()
+    rest = metal & (np.asarray(Ts) > pool.v["T_liq"] + 5)
+    part = lambda m: jax.grad(lambda x: jnp.where(m, face(x), 0.0).sum())(one)
+    fd = np.asarray((face(1 + e) - face(1 - e)) / (2 * e))
+    assert rest.any() and float(part(rest)) == pytest.approx(fd[rest].sum(), rel=1e-3)
+    assert np.isfinite(part(~low)) and np.isnan(part(metal))
+
+
 def test_hot_face_solves_its_balance_without_pinning():
     # the smooth flux law leaves one root of the face balance at and above boiling: radiation plus latent heat of the
     # evaporated flux equals what the face does not conduct into the melt, to round-off on every face
