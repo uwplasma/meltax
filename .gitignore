@@ -11,8 +11,7 @@ results/
 restart/
 *.npz
 !src/meltax/data/*.npz
-# the furnace web page as built by examples/alloybot/build_site.py, and media products
-site/
+# media products
 media/
 *.mp4
 !docs/_static/*.mp4

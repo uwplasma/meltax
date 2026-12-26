@@ -90,7 +90,7 @@ def test_stepped_currents_turn_round_the_electrodes(tmp_path, monkeypatch):
 
 
 def test_pool_run_writes_summary_and_fields(tmp_path, capsys):
-    cli.main([str(case(tmp_path, POOL)), "pool.h_contact=1e4", "--out", str(tmp_path / "out")])
+    cli.main([str(case(tmp_path, POOL)), "pool.h_contact=1e4", "--out", str(tmp_path / "out"), "--no-plots"])
     s = json.loads((tmp_path / "out" / "summary.json").read_text())
     f = np.load(tmp_path / "out" / "fields.npz")
     assert s["final"]["t"] == pytest.approx(0.03) and s["grid"][0] == 8 and len(s["history"]) >= 1 and "mixing_time_s" in s
@@ -126,7 +126,7 @@ def test_summary_records_the_code_that_ran(tmp_path, capsys, monkeypatch):
 
     import meltax
 
-    cli.main([str(case(tmp_path, POOL)), "run.t_end=0.01", "--out", str(tmp_path / "out")])
+    cli.main([str(case(tmp_path, POOL)), "run.t_end=0.01", "--out", str(tmp_path / "out"), "--no-plots"])
     text = (tmp_path / "out" / "summary.json").read_text()
     c = json.loads(text)["code"]
     path = Path(meltax.__file__).resolve().parent
@@ -147,7 +147,7 @@ def test_button_volume_uses_the_pool_properties(tmp_path, monkeypatch):
 
 
 def test_mixing_time_without_liquid_is_none(tmp_path):
-    cli.main([str(case(tmp_path, POOL)), "electrodes.currents=[0.0]", "run.t_end=0.01", "--out", str(tmp_path / "out")])
+    cli.main([str(case(tmp_path, POOL)), "electrodes.currents=[0.0]", "run.t_end=0.01", "--out", str(tmp_path / "out"), "--no-plots"])
     s = json.loads((tmp_path / "out" / "summary.json").read_text())
     assert s["final"]["melt_fraction"] == 0.0 and s["mixing_time_s"] is None
 
@@ -155,7 +155,7 @@ def test_mixing_time_without_liquid_is_none(tmp_path):
 def test_arc_run_restarts_and_resumes(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     path = case(tmp_path, ARC)
-    cli.main([str(path), "run.restart_every=0"])  # default results/<case>_<overrides>
+    cli.main([str(path), "run.restart_every=0", "--no-plots"])  # default results/<case>_<overrides>
     out = tmp_path / "results" / "case_restart_every=0"
     s = json.loads((out / "summary.json").read_text())
     assert len(s["history"]) == 5 and s["scalars"]["cells"] == [10, 10, 6] and "statistics" in s["scalars"] and (out / "restart.npz").exists()

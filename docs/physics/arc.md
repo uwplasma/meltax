@@ -120,24 +120,86 @@ pass through the field update, the conjugate-gradient solves and the time step. 
 - `sensitivity(cfg, geo, lin, s, objective, par)`: the gradient of `objective` at a steady state $s = G(s, p)$ of one
   field update and its flow steps (`block`), from the adjoint equation $(I - G_s^{\mathsf T})\lambda = J_s$, solved by
   restarted GMRES or by the fixed-point iteration, then $\mathrm dJ/\mathrm dp = J_p + G_p^{\mathsf T}\lambda$. Memory is
-  that of one block. The gradient is only as accurate as the steady state is converged.
+  that of one block. The gradient is only as accurate as the steady state is converged. If the adjoint solve
+  stops at its limit before `rtol` is reached, the function raises an error with the residual and the limits. A right-hand side
+  that is not finite and a result too large to represent have their own errors.
 - `window_gradient(cfg, geo, lin, s, objective, par, n)`: reverse mode through `n` blocks of a time-accurate run, each
   recomputed (`jax.checkpoint`). For an oscillating arc this is the sensitivity of a finite window, meaningful only
   averaged over whole periods; chaotic records would need shadowing methods, which are not implemented.
+
+For an objective of the final state from a fixed initial state, use `window_gradient`. `jax.grad` of `advance` keeps the
+inside of every flow step in memory. For the gradient of the final voltage in the current (12 x 12 x 12 cells, three updates
+of 25 flow steps, JAX 0.10.2 on CPU) the compiler estimates 699 MB of temporary memory through `advance` and 24 MB through a
+scan of `block`, the update that `window_gradient` repeats. These are neither measured peak memory nor numbers for
+`window_gradient` itself.
+
+Do not put `jax.vmap` around a gradient through `block`: on a symmetric mesh it differed from the single gradient by up to
+7e-5 of its value, for a reason not yet known. Single gradients agreed with forward mode.
 
 Limiters, clips and table ends give subgradients; integer settings and `cathode` are not differentiable. Cell masks
 do not move with the tips, so a tip derivative holds the masks fixed. `tests/test_arc_gradients.py` checks tangents of
 one step, the steady adjoint and the window gradient against finite differences of the solver on coarse grids.
 
-In a time-accurate run one cell sets the common time step. With equal electrodes mirror cells tie, the derivative with
-respect to a single current is not defined, and which electrode receives the time step's part depends on round-off. The
-derivative for all currents moved together is defined.
+In a time-accurate run one cell sets the common time step. With equal electrodes mirror cells tie, and the derivative
+with respect to a single current can be undefined: over two updates of a coarse 4 x 115 A case the one-sided slopes of
+one output differ by 30 %, also with the time step prescribed, and round-off decides which value is returned. On the same
+mesh the derivatives for all currents moved together, and for a single current at 100, 108, 117 and 130 A, agree with
+central differences. Unequal currents avoid this tie, not every switch of a limiter or of the time step, so check a
+derivative against finite differences before relying on it.
+
+`u_max` and `jet_<k>` are maxima over cells. Where cells with different slopes tie, they have no derivative.
+Derivatives with respect to the value in a single cell next to a mirror plane can depend on round-off. If the state and
+the change are both symmetric, compare such fields after averaging over the mesh's symmetries; otherwise the average
+hides a real asymmetry.
+
+## Several cases side by side
+
+`sweep(run, cases)` returns `[run(case) for case in cases]`, with one case at a time on each GPU or CPU device. Each
+case is a complete, separate solve. A CPU is a single device unless JAX is started with
+`XLA_FLAGS=--xla_force_host_platform_device_count=N`, and those devices share the cores. For the voltage of the
+free-burning arc against its current, with the anode temperature that Hsu, Etemadi and Pfender measured at each current
+(listed in the head of the case file):
+
+```python
+from dataclasses import replace
+
+from meltax import config
+from meltax.arc import solve, sweep
+
+base = config.load("examples/free_arc.toml").system
+anode = {
+    100.0: ((0.0, 12800.0), (1.69e-3, 12000.0), (2.84e-3, 11000.0), (15e-3, 1000.0), (1.0, 1000.0)),
+    200.0: base.anode_profile,
+    300.0: ((0.0, 15000.0), (1.40e-3, 14000.0), (2.13e-3, 13000.0), (3.41e-3, 12000.0), (5.47e-3, 11000.0),
+            (15e-3, 1000.0), (1.0, 1000.0)),
+}
+
+
+def volts(amps):
+    history = solve(replace(base, currents=(amps,), anode_profile=anode[amps]), steps=3000, log=None)[2]
+    return history[-1]["volts"], bool(history[-1]["stop"])
+
+
+for amps, (v, stopped) in zip(anode, sweep(volts, anode)):
+    print(f"{amps:.0f} A  {v:.2f} V" + ("" if stopped else "  (not stationary, raise steps)"))
+```
+
+- For derivatives, call `jax.value_and_grad` inside `run`. `jax.grad` and `jax.jit` cannot go around `sweep`.
+- A function under `jax.jit` runs on the device of its case. One compiled beforehand with `.lower().compile()`, or an
+  array already committed to a device, stays where it is.
+- If a case fails, its error is raised, although other cases may already have run.
+- Compilation and dispatch can outweigh parallel execution. Time first and warm calls separately on your hardware. On one
+  CPU, `jax.vmap` over eight small cases with gradients was slower than running them one by one.
+- Cases that differ in a setting of `Arc`, such as the current, are compiled one by one.
+- If several cases of one shape fit on a device, give `sweep` batches and use `jax.vmap` inside `run`, as in
+  `sweep(jax.jit(jax.vmap(f)), jnp.split(x, len(jax.local_devices())))`.
 
 ## API
 
 ```{eval-rst}
 .. autoclass:: meltax.arc.Arc
 .. autofunction:: meltax.arc.solve
+.. autofunction:: meltax.arc.sweep
 .. autofunction:: meltax.arc.diagnostics
 .. autofunction:: meltax.arc.arc_grid
 .. autofunction:: meltax.arc.ring

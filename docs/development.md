@@ -34,5 +34,7 @@ pip install -e ".[docs]"
 sphinx-build -b html docs docs/_build
 ```
 
-The figures and movies in `docs/_static/` are drawn by `docs/make_media.py` from solver outputs; run it with no
-arguments for the commands. Keep each figure under about 120 kB and each movie under about 400 kB.
+The figures and movies of a run are drawn by `meltax.plots` into its result folder. To put one in the documentation,
+copy the movie, or convert the figure with `cwebp -q 82 results/<case>/section.png -o docs/_static/<name>.webp`.
+`python docs/make_media.py` draws the validation chart. Keep each figure under about 120 kB and each movie under
+about 400 kB.

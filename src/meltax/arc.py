@@ -43,6 +43,7 @@ from scipy.interpolate import RegularGridInterpolator
 from scipy.optimize import brentq
 from scipy.special import gammainc
 from solvax import fast_diagonal, flux_form_operator, pcg
+from solvax.pcg import CONVERGED, NON_POSITIVE_CURVATURE, NONFINITE, PRECONDITIONER_BREAKDOWN
 
 from . import sheath
 from .properties import load
@@ -427,7 +428,7 @@ def _gradient_flux(conductances, ends, x):
 def _elliptic(op, laplacian, coefficient, rhs, x0, cfg, volume, scaled, faces=None):
     """Solve -div(coefficient grad x) = rhs / volume by conjugate gradients, for the boundary kinds of `op`.
 
-    Returns the face conductances, x and the iteration count; `faces` maps the harmonic conductances to the ones used.
+    Returns the face conductances, x, the iteration count and the PCG status; `faces` maps the harmonic conductances to the ones used.
 
     The preconditioner is the constant-coefficient inverse `laplacian`, for a varying coefficient (`scaled`) between
     two scalings by coefficient^(-0.45). Concus and Golub (SIAM J. Numer. Anal. 10, 1103, 1973) take -1/2 for a smooth
@@ -440,27 +441,33 @@ def _elliptic(op, laplacian, coefficient, rhs, x0, cfg, volume, scaled, faces=No
         def inverse(r):  # of r / max|r|: the right-hand side of a derivative may be outside the range of single precision
             size = jnp.maximum(jnp.max(jnp.abs(r)), jnp.finfo(r.dtype).tiny)
             return size * _inverse(cfg, single)((r / size).astype(jnp.float32)).astype(r.dtype)
-    def solve(matvec, b, inverse=inverse):  # wrapped below so that derivatives solve the same system instead of differentiating the iterations
-        # x0 is the start of the solve itself: next to the b of a derivative, of any size, it would leave an error of eps |x0|
-        start = jnp.where(jnp.sum((b - matvec(x0)) ** 2) < 1e6 * jnp.sum(b**2), x0, 0.0)
-        rtol = cfg.rtol / 3 if scaled else cfg.rtol  # the exponent -0.45 leaves a larger error than -1/2 at the same residual
-        sol = pcg(matvec, b, x0=start, precond=lambda r: s * inverse(s * r / volume), rtol=rtol, max_steps=cfg.pcg_steps, **(SPLIT_DOT if cfg.devices > 1 else {}))
-        return sol.x, sol.iterations
-    matvec = op.apply if faces is None else lambda v: op._apply(v, c)
-    linear = partial(jax.lax.custom_linear_solve, symmetric=True, has_aux=True)
-    if not cfg.single_preconditioner:
-        x, iterations = linear(matvec, rhs, solve)
-        return c, x, iterations
-    # single is for the solve alone. Its result y is held and x = y + A^-1 (rhs - A y), the same x for any y: every
-    # derivative of it solves in double. In the solve itself that right-hand side is zero and the loop does not run.
+    dot = SPLIT_DOT if cfg.devices > 1 else {}
     held = jax.lax.stop_gradient
-    s, x0 = held((s, x0))
-    y, iterations = linear(lambda v: op._apply(v, held(c)), held(rhs), solve)
-    def correction(matvec, b):
-        return jax.lax.while_loop(lambda q: q[1], lambda q: (solve(matvec, b, _inverse(cfg, laplacian))[0], False), (jnp.zeros_like(b), jnp.any(b != 0)))[0]
+    s_held, x0_held = held((s, x0))
+    matvec = op.apply if faces is None else lambda v: op._apply(v, c)
+    matvec_held = lambda v: op._apply(v, held(c))
+    rtol = cfg.rtol / 3 if scaled else cfg.rtol  # the exponent -0.45 leaves a larger error than -1/2 at the same residual
+
+    def primal_solve(mv, b):
+        start = jnp.where(jnp.sum((b - mv(x0_held)) ** 2) < 1e6 * jnp.sum(b**2), x0_held, 0.0)
+        sol = pcg(mv, b, x0=start, precond=lambda r: s_held * inverse(s_held * r / volume), rtol=rtol, max_steps=cfg.pcg_steps, **dot)
+        bad = (sol.status == NONFINITE) | (sol.status == PRECONDITIONER_BREAKDOWN) | (sol.status == NON_POSITIVE_CURVATURE)
+        return jnp.where(bad, jnp.nan, sol.x), (sol.iterations, sol.status)
+
+    # Hold the primal result y and express x = y + A^-1 (rhs - A y) so every derivative (JVP and VJP) solves in double
+    # precision from x0=None (never reusing the primal warm start) and returns NaN on any non-convergence.
+    # In the primal pass rhs - A y - stop_gradient(rhs - A y) is zero, so deriv_solve does not run.
+    y, (iterations, status) = primal_solve(matvec_held, held(rhs))
+
+    def deriv_solve(mv, b):
+        def run(_):
+            sol = pcg(mv, b, x0=None, precond=lambda r: s_held * _inverse(cfg, laplacian)(s_held * r / volume), rtol=rtol, max_steps=cfg.pcg_steps, **dot)
+            return jnp.where(sol.status == CONVERGED, sol.x, jnp.nan)
+        return jax.lax.while_loop(lambda q: q[1], lambda q: (run(None), False), (jnp.zeros_like(b), jnp.any(b != 0)))[0]
+
     r = rhs - matvec(y)
-    x = y + jax.lax.custom_linear_solve(matvec, r - held(r), correction, symmetric=True)
-    return c, x, iterations
+    x = y + jax.lax.custom_linear_solve(matvec, r - held(r), deriv_solve, transpose_solve=deriv_solve, symmetric=True)
+    return c, x, iterations, status
 
 
 def _centre(f, ax):
@@ -872,7 +879,7 @@ def fields(cfg, geo, T, phi0):
     source = [jnp.zeros(T.shape[:ax] + (T.shape[ax] + 1,) + T.shape[ax + 1:]) for ax in range(3)]  # face currents that do not follow the potential
     if layer is not None:
         source = [so.at[_interior(ax)].set(la["source"]) for ax, (so, la) in enumerate(zip(source, layer))]
-    c, phi, iterations = _elliptic(geo["op_phi"], geo["fd_phi"], sigma, -_volume(w) * (geo["sink"] + _divergence(source, w)), phi0, cfg, _volume(w), True, faces)
+    c, phi, iterations, status = _elliptic(geo["op_phi"], geo["fd_phi"], sigma, -_volume(w) * (geo["sink"] + _divergence(source, w)), phi0, cfg, _volume(w), True, faces)
     Jf = tuple(so - f for so, f in zip(source, _gradient_flux(c, PHI_ENDS, phi)))
     extra = {}
     if layer is not None:  # the heat terms take the voltages of this potential, not of the one linearised about
@@ -902,7 +909,7 @@ def fields(cfg, geo, T, phi0):
     drop = amps * geo["path"] / sigma  # V across the half cell between the cell centre and the cathode surface
     volts = jnp.sum(amps * (drop - phi)) / jnp.sum(amps)  # current-weighted cathode potential below the anode
     B = magnetic_field(cfg, geo, J)
-    return dict(phi=phi, Jf=Jf, J=J, joule=joule + geo["sink"] * drop, sigma=sigma, volts=volts, B=B, force=jnp.cross(J, B, axis=0), pcg=iterations, layer=layer, **extra,
+    return dict(phi=phi, Jf=Jf, J=J, joule=joule + geo["sink"] * drop, sigma=sigma, volts=volts, B=B, force=jnp.cross(J, B, axis=0), pcg=iterations, pcg_status=status, layer=layer, **extra,
                 volts_axis=-_pick(phi, geo["sink_peak"]), t_held=held[0], rod_residual=held[1])
 
 
@@ -972,7 +979,7 @@ def step(cfg: Arc, geo, s: State, em):
     pb = _opening(s.F, rho, g) if cfg.opening else {}
     b = _face_flux(geo["op_p"].with_coefficients(conductivity=jnp.maximum(g, 1e-8)), pb)
     rhs_p = -_volume(w) * (_divergence(F_hat, w) + drho_dt) / dt + _volume(w) * _divergence(b, w)
-    c_p, p, iterations = _elliptic(geo["op_p"], geo["fd_p"], jnp.maximum(g, 1e-8), rhs_p, s.p, cfg, _volume(w), False)
+    c_p, p, iterations, status = _elliptic(geo["op_p"], geo["fd_p"], jnp.maximum(g, 1e-8), rhs_p, s.p, cfg, _volume(w), False)
     F = tuple(f_hat - dt * (f + bf) for f_hat, f, bf in zip(F_hat, _gradient_flux(c_p, P_ENDS, p), b))
     u = []
     for ax in range(3):  # cell pressure gradient from face values: the gas-side value at a wall, p = 0 on open faces
@@ -991,7 +998,7 @@ def step(cfg: Arc, geo, s: State, em):
     mach = jnp.where(mach2 > 0, jnp.sqrt(jnp.where(mach2 > 0, mach2, 1.0)), 0.0)  # cells at rest (the rods) keep reverse derivatives finite
     rad_stiff = -4 * jnp.pi * cfg.radiation_scale * (gas(s.T + 50.0)["nec"] - pr["nec"]) / 50.0 / (rho * pr["cp"])  # d(rate)/dT
     mon = dict(energy=jnp.sum(g * sum(terms.values()) * vol) / jnp.sum(g * terms["joule"] * vol), dt=dt, t_max=jnp.max(g * T), t_rod=jnp.max((1 - g) * T), u_max=jnp.max(jnp.abs(u)), volts=em["volts_axis"] if cfg.cathode == "plane" else em["volts"],
-               change=jnp.max(jnp.abs(T - s.T)), pcg_phi=em["pcg"], pcg_p=iterations,
+               change=jnp.max(jnp.abs(T - s.T)), pcg_phi=em["pcg"], pcg_p=iterations, pcg_phi_status=em.get("pcg_status", jnp.asarray(CONVERGED, dtype=jnp.int32)), pcg_p_status=status,
                t_min=jnp.min(jnp.where(g > 0, T, jnp.inf)), rho_min=jnp.min(jnp.where(g > 0, pr1["rho"], jnp.inf)), mach=jnp.max(g * mach), where=_argmax(g * mach) * 1.0, where_dT=_argmax(g * jnp.abs(T - s.T)) * 1.0,
                cfl_u=dt * jnp.max(g * speed), cfl_visc=dt * jnp.max(g * inv_d2 * pr["mu"] / rho), dtT_ratio=jnp.max(g * dt_T) / dt, dt_ratio=dt / dt_flow, mass=mass, drho_dt=jnp.max(jnp.abs(drho_dt)),
                capped=jnp.sum(g * (jnp.abs(T - s.T) > 0.999 * cfg.dT_max)) * 1.0, src_rad=jnp.max(g * dt_T * jnp.maximum(-rad_stiff, 0.0)),
@@ -1188,11 +1195,18 @@ def solve(cfg: Arc, steps=20000, chunk=50, tol=5e6, drift=20.0, min_time=5e-4, s
 
 
 def sweep(run, cases, devices=None):
-    """[run(case) for case in cases], side by side: one case at a time on each of `devices` (default: jax.devices()).
+    """[run(case) for case in cases], side by side: one case at a time on each of `devices` (default: this process's).
 
-    Each case is an ordinary call, e.g. run = lambda cfg: solve(cfg, log=None)[2], with its own mesh, stop test and
-    solver iterations (in a jax.vmap batch every case would wait for the slowest one)."""
-    devices = list(devices or jax.devices())
+    The cases are independent. Each is an ordinary call of `run`, with its own mesh, stop test and solver iterations, and
+    a device takes its next case when the arrays returned by the last one are ready. The first error in the order of the
+    cases is raised; other cases may have run by then.
+
+    They run in threads, so take derivatives inside `run` (jax.value_and_grad there) and call sweep() outside jax.jit and
+    jax.grad; contexts such as jax.disable_jit do not reach them. A function under jax.jit follows the device of its case.
+    One compiled beforehand (.lower().compile()), one placed explicitly, or an array committed to a device does not."""
+    devices = jax.local_devices() if devices is None else list(devices)
+    if not devices:
+        raise ValueError("sweep needs at least one device")
     free = SimpleQueue()
     for d in devices:
         free.put(d)
@@ -1201,7 +1215,7 @@ def sweep(run, cases, devices=None):
         d = free.get()
         try:
             with jax.default_device(d):
-                return run(case)
+                return jax.block_until_ready(run(case))
         finally:
             free.put(d)
     with ThreadPoolExecutor(len(devices)) as pool:
@@ -1375,12 +1389,54 @@ def block(cfg, geo, s: State):
     return _whole(cfg, jax.lax.scan(lambda s, _: (flow(s), None), s, None, length=cfg.em_every)[0])
 
 
+def _solve_adjoint(gt, b, rtol, max_iter, method, restart):
+    """lambda with lambda - gt(lambda) = b, and the number of calls of gt; RuntimeError where ``sensitivity`` says so.
+    Entries of lambda below the smallest normal number (2e-308 in double precision) are rounded, which can exceed ``rtol``."""
+    if not np.isfinite(b).all():
+        raise RuntimeError("the right-hand side of the adjoint solve, the gradient of the objective in the state, is not finite")
+    count, tiny = [0], np.finfo(b.dtype).tiny
+    # by a power of two, so that the largest entry is between 1 and 2: the squares in the norms of a tiny or huge b would underflow
+    # or overflow
+    exponent = int(np.frexp(np.abs(b).max(initial=0.0))[1]) - 1 if b.any() else 0
+    b = np.ldexp(b, -exponent)
+
+    def g(v):
+        count[0] += 1
+        return gt(v)
+    if method == "fixed":
+        following, residual = b, np.inf
+        while True:  # the residual is that of lam itself; below the limit, a small one has to be confirmed by that of the next iterate
+            lam, previous = following, residual
+            following = g(lam) + b
+            scale = np.linalg.norm(following)
+            residual = np.linalg.norm(following - lam) / max(scale, tiny) if np.isfinite(scale) else np.nan
+            if not np.isfinite(residual) or max(previous, residual) <= rtol or count[0] > max_iter:
+                break
+        failed, cost, advice = not residual <= rtol, f"{count[0]} block vjps", "raise max_iter, or use method='gmres'"
+    else:
+        import scipy.sparse.linalg as sla
+        op = sla.LinearOperator((b.size, b.size), matvec=lambda v: v - g(v), dtype=b.dtype)
+        lam, info = sla.gmres(op, b, rtol=rtol, restart=restart, maxiter=max_iter // restart + 1)
+        failed, cost, advice = info != 0 or not np.isfinite(lam).all(), f"{count[0]} block vjps and one more for this residual", "raise restart, then max_iter"
+        residual = np.linalg.norm(b - lam + g(lam)) / max(np.linalg.norm(b), tiny) if failed else 0.0
+    if failed:
+        what = f"stopped at a relative residual of {residual:.1e}, above rtol = {rtol:.1e}," if np.isfinite(residual) else "gave a value that is not finite"
+        raise RuntimeError(f"the adjoint solve ({method}) {what} after {cost} (max_iter = {max_iter}, restart = {restart}): {advice}")
+    with np.errstate(over="ignore"):
+        lam = np.ldexp(lam, exponent)
+    if not np.isfinite(lam).all():
+        raise RuntimeError(f"the adjoint solve ({method}) converged to a value that is not finite: too large for {lam.dtype}")
+    return lam, count[0]
+
+
 def sensitivity(cfg: Arc, geo, lin, s: State, objective, par, rtol=1e-6, max_iter=2000, method="gmres", restart=200):
     """d objective(cfg, geo, s) / d par at a steady state s = G(s, par) of block(): J_par + G_par^T lambda with
     (I - G_s^T) lambda = J_s, by GMRES restarted after `restart` vectors (scipy) or, with method="fixed", the fixed point lambda <- G_s^T lambda
     + J_s, which converges only as fast as the march did. Memory is one vjp of one block. Returns (gradient,
-    adjoint iterations = block vjps). The gradient is as accurate as the steady state is tight."""
-    import scipy.sparse.linalg as sla
+    adjoint iterations = block vjps). The gradient is as accurate as the steady state is tight. Raises RuntimeError if the
+    adjoint solve does not reach `rtol` within its limit or is not finite. The limit is about `max_iter` vjps, in whole restarts
+    for GMRES and with one more to check the result for "fixed". The residual is that of the returned lambda, relative to the
+    right-hand side for GMRES and to the next iterate for "fixed"."""
     from jax.flatten_util import ravel_pytree
     if cfg.devices > 1:  # this adjoint runs on one device: split, the XLA of JAX 0.4.38 cannot compile its vjp
         cfg = replace(cfg, devices=1)
@@ -1389,25 +1445,11 @@ def sensitivity(cfg: Arc, geo, lin, s: State, objective, par, rtol=1e-6, max_ite
     j_s, j_p = jax.grad(J, argnums=(0, 1))(s, par)
     _, vjp = jax.vjp(lambda s, par: block(*with_par(cfg, geo, lin, par), s), s, par)
     b, unravel = ravel_pytree(j_s)
-    count = [0]
-
-    def gt(v):  # G_s^T v on flat vectors
-        count[0] += 1
-        return np.asarray(ravel_pytree(vjp_s(unravel(jnp.asarray(v))))[0])
     vjp_s = jax.jit(lambda v: vjp(v)[0])
-    b = np.asarray(b)
-    if method == "fixed":
-        lam = b
-        while count[0] < max_iter:
-            new = gt(lam) + b
-            done, lam = np.linalg.norm(new - lam) <= rtol * np.linalg.norm(new), new
-            if done:
-                break
-    else:
-        op = sla.LinearOperator((b.size, b.size), matvec=lambda v: v - gt(v), dtype=b.dtype)
-        lam = sla.gmres(op, b, rtol=rtol, restart=restart, maxiter=max_iter // restart + 1)[0]
+    gt = lambda v: np.asarray(ravel_pytree(vjp_s(unravel(jnp.asarray(v))))[0])  # G_s^T v on flat vectors
+    lam, count = _solve_adjoint(gt, np.asarray(b), rtol, max_iter, method, restart)
     g_p = jax.jit(lambda v: vjp(v)[1])(unravel(jnp.asarray(lam)))
-    return jax.tree.map(jnp.add, j_p, g_p), count[0]
+    return jax.tree.map(jnp.add, j_p, g_p), count
 
 
 def window_gradient(cfg: Arc, geo, lin, s: State, objective, par, n):

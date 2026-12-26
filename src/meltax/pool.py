@@ -7,6 +7,7 @@ incompressible momentum equation with buoyancy, Marangoni stress and the Lorentz
 Advection uses the Koren limiter with SSP-RK3; the solid is held by Darcy damping
 (Voller & Prakash 1987) and an incremental-pressure projection on face velocities.
 """
+import warnings
 from functools import lru_cache, partial
 from os import PathLike
 
@@ -352,6 +353,43 @@ def _harm(a, b):  # harmonic mean, zero (with finite derivatives) where both van
     return jnp.where(s > 0, 2 * a * b / jnp.where(s > 0, s, 1.0), 0.0)
 
 
+def _mark(x):
+    """nan where x is not zero, forward and in reverse; linear for JAX."""
+    mark = lambda _, x: jnp.where(x == 0, 0.0, jnp.nan)
+    return jax.lax.custom_linear_solve(lambda x: x, x, mark, mark)
+
+
+@jax.custom_jvp
+def _times(dr, x):
+    """dr x; a change of dr where dr <= 0.5 gives nan if x is not zero, that is, if the entry counts."""
+    return dr * x
+
+
+@_times.defjvp
+def _times_jvp(primals, tangents):
+    (dr, x), (d_dr, d_x) = primals, tangents
+    good = dr > 0.5
+    return dr * x, dr * d_x + jnp.where(good, jnp.where(good, x, 0.0) * d_dr, jnp.where(x == 0, 0.0, _mark(d_dr)))
+
+
+def _divide(b, dr):
+    """b/dr for the derivatives of a root x of r(x) = 0 with the slope dr (implicit function theorem).
+
+    The slope limit of 0.5 is an empirical guard on the ten Newton steps of ``Pool.surface``, not an error bound. Observed against
+    200 steps: the derivative is off by up to 7e-5 at slopes of 0.52 to 0.65 and by 1.3e-3 in one face just above the limit.
+    Where dr <= 0.5 the first and second derivatives are nan if that entry is perturbed (forward) or enters the result (reverse),
+    and zero otherwise, so an entry masked by ``jnp.where`` leaves a shared gradient alone. The nan is a sentinel: there ``solve``
+    deliberately does not solve the linear system it is given.
+
+    Second derivatives with masked entries: use ``jax.jacrev(jax.jacfwd(f))`` and mask before anything else is done with the
+    temperature. Forward over reverse, the order of ``jax.hessian``, multiplies the nan by zero and gives nan if the
+    parameter's part of the balance depends on the face temperature, as for the conductivity. So do a square inside the mask, and a
+    weight of zero in forward over forward."""
+    good = dr > 0.5
+    solve = lambda _, b: jnp.where(good, b / jnp.where(good, dr, 1.0), jnp.where(b == 0, 0.0, jnp.nan))
+    return jax.lax.custom_linear_solve(lambda x: _times(dr, x), b, solve, symmetric=True)
+
+
 def diffuse(q, k, d, df, axes=(0, 1, 2), mean=_harm):
     """Divergence of k grad q with face coefficients ``mean`` (harmonic) of the two cells and no flux through the box."""
     out = 0.0
@@ -415,11 +453,13 @@ def eddy_conductivity(nut, nu, Pr, rho_cp):
 
 
 def ssprk3(euler, s, dt):
-    """Shu-Osher third-order step of a pytree state with the forward-Euler map ``euler``."""
-    mix = lambda a, x, b, y: jax.tree.map(lambda p, q: a * p + b * q, x, y)
-    s1 = euler(s, dt)
-    s2 = mix(0.75, s, 0.25, euler(s1, dt))
-    return mix(1 / 3, s, 2 / 3, euler(s2, dt))
+    """Shu-Osher third-order step of a pytree state with the forward-Euler map ``euler``. It loops over the three stages, so
+    that the compiled program holds ``euler`` once, which makes a gradient faster and smaller to compile. ``euler``
+    must keep the shape and dtype of every entry of the state."""
+    def stage(q, w):  # w: weights of the start of the step and of the Euler step from q
+        return jax.tree.map(lambda x, y: w[0].astype(x.dtype) * x + w[1].astype(x.dtype) * y, s, euler(q, dt)), None
+    s = jax.tree.map(lambda x: x if jnp.issubdtype(x.dtype, jnp.inexact) else 1.0 * x, jax.tree.map(jnp.asarray, s))  # the weights are fractions
+    return jax.lax.scan(stage, s, jnp.array([[0.0, 1.0], [0.75, 0.25], [1 / 3, 2 / 3]]))[0]
 
 
 def rotate_maps(m, k):
@@ -614,16 +654,26 @@ class Pool:
         """Temperature on the top face, the arc flux and the loss there.
 
         The face lies half a cell above the top cell centre: Ts = T_top + (q_arc - loss(Ts)) dz/(2 k). The residual is
-        smooth, increasing and convex in Ts (``metal.evaporation``), so safeguarded Newton from the upper end of the bracket
-        (T_top - loss(T_top) dz/(2k), the loss-free value capped at T_boil + 500 K) converges from above. A last Newton
-        step carries the derivative (implicit function theorem); ``diagnose`` reports the relative residual before it.
+        increasing and convex in Ts (``metal.evaporation``) except between T_sol and T_liq, where a lower emissivity of the
+        liquid makes the loss fall with Ts. Safeguarded Newton starts at the upper end of a bracket and stays inside it. The
+        bracket takes the radiation at T_top with the larger of the two emissivities. A face colder than T_top loses at most
+        the evaporation at T_top plus this radiation, or plus 0 where a hotter lid makes it negative. A face hotter than T_top
+        gains at most this radiation from the lid. Both need an arc flux of at least 0 and evaporation that rises with Ts. The
+        upper end is capped at T_boil + 500 K. The derivative is that of the implicit function theorem with the true slope dr
+        of the residual, about 0.98 in the melting range of a 12-cell furnace button and at least 1 elsewhere. A thicker or
+        less conducting top cell lowers dr there; the ten steps then converge slowly, and the derivative is nan for dr <= 0.5
+        (``_divide``). ``diagnose`` reports the relative residual.
         """
         arc = jnp.tensordot(self.currents(t), self.qb[self.phase(t)], 1) * (1.0 if par is None else par["current"] * par["arc_efficiency"])
         # outside the metal k = 0 and Ts = T_top: evaluate there at k = 1 so the discarded branch has a finite gradient
         c, comp = 0.5 * self.d[2][-1] / jnp.maximum(jnp.where(self.metal[..., -1] > 0, k[..., -1], 1.0), 1e-9), c
         res = lambda x: x - T[..., -1] - (arc - self.loss(x, comp)) * c
-        lo = T[..., -1] - self.loss(T[..., -1], comp) * c  # residual <= 0 (the loss increases with temperature)
-        hi = jnp.maximum(jnp.minimum(T[..., -1] + arc * c, M.T_BOIL + 500.0), T[..., -1])  # residual >= 0
+        v, top = self.v, T[..., -1]
+        e = jnp.maximum(v["emissivity"], v.get("emissivity_liquid", v["emissivity"]))
+        grey = M.radiation(top, dict(v, emissivity=e, emissivity_liquid=e))  # negative below a hot lid
+        lo = top - (self.loss(top, comp) - M.radiation(top, v) + jnp.maximum(grey, 0.0)) * c  # residual <= 0
+        lo = jnp.maximum(lo, jnp.minimum(top, 100.0))  # a physical temperature: at 100 K the walls are warmer and nothing evaporates
+        hi = jnp.maximum(jnp.minimum(top + (arc - jnp.minimum(grey, 0.0)) * c, M.T_BOIL + 500.0), top)  # residual >= 0 before the cap
 
         def newton(i, b):  # kept inside the bracket
             x, lo, hi = b
@@ -632,16 +682,18 @@ class Pool:
             n = x - r / jnp.maximum(dr, 1.0)
             return jnp.clip(n, lo, hi), lo, hi
 
-        b = tuple(jax.lax.stop_gradient(v) for v in (hi, lo, hi))
-        Tb = jax.lax.stop_gradient(jax.lax.fori_loop(0, iterations, newton, b)[0])
-        r, dr = jax.jvp(res, (Tb,), (jnp.ones_like(Tb),))
-        step = -r / jnp.maximum(dr, 1.0)
-        Ts = Tb + step - jax.lax.stop_gradient(step)  # value: the Newton root; derivative: implicit function theorem
-        self._newton_residual = jnp.max(jnp.where(self.metal[..., -1] > 0, jnp.abs(jax.lax.stop_gradient(r)) / jnp.maximum(jnp.abs(Tb), 1.0), 0.0))
+        # value: the Newton root; derivatives: implicit function theorem. The face outside the metal is discarded below
+        slope = lambda dr: jnp.where(self.metal[..., -1] > 0, dr, jnp.maximum(dr, 1.0))
+        lo, hi = jax.lax.stop_gradient((lo, hi))
+        Ts = jax.lax.custom_root(res, hi, lambda _, x: jax.lax.fori_loop(0, iterations, newton, (x, lo, hi))[0],
+                                 lambda g, b: _divide(b, slope(g(jnp.ones_like(b)))))
+        Tb = jax.lax.stop_gradient(Ts)
+        self._newton_residual = jnp.max(jnp.where(self.metal[..., -1] > 0, jnp.abs(jax.lax.stop_gradient(res(Tb))) / jnp.maximum(jnp.abs(Tb), 1.0), 0.0))
         Ts = jnp.where(self.metal[..., -1] > 0, Ts, T[..., -1])
         # the cell receives what half a cell of conduction carries from the face, (Ts - T_top)/c; the face loses the rest.
-        # This equals loss(Ts) where the balance holds. The cell then never loses more than loss(T_top), the loss it would have
-        # at its own temperature, which keeps coarse top cells positive.
+        # This equals loss(Ts) where the balance holds. While the face cools without an arc, the cell loses at most the
+        # evaporation at T_top plus the radiation there with the larger emissivity, or plus 0 where that is negative. This keeps
+        # coarse top cells positive.
         out = (arc - (Ts - T[..., -1]) / c) * self.metal[..., -1]
         return Ts, arc, out
 
@@ -763,9 +815,35 @@ class Pool:
             out.update(eta=s["eta"] + dt * uf2[2][..., -1] * self.damping(f, dt)[..., -1], ps=ps if self.flow else s["ps"])
         return out if par is None else dict(out, par=par)
 
-    @partial(jax.jit, static_argnums=(0, 3))
-    def advance(self, s, dt, steps):
-        return jax.lax.fori_loop(0, steps, lambda i, x: ssprk3(self.euler, x, dt), s)
+    def advance(self, s, dt, steps, checkpoint=True, ratio=False):
+        """``steps`` SSP-RK3 steps of size ``dt``. Reverse mode keeps the state of every step and recomputes its internals; with
+        ``checkpoint=False`` it keeps the internals too, which takes far more memory and saves the recomputation.
+
+        The step ``timestep`` recommends falls as the metal melts and flows. With ``ratio=True`` the result is the state and the
+        sampled maximum of ``dt`` over that step, taken before steps 1, 11, 21, ... and before the last one: above 1, ``dt``
+        exceeds the recommended step; nan means that at least one sampled limit was invalid; it has no derivative. A plain
+        call and a plain ``jax.grad`` warn in both cases. Inside ``jax.jit`` and ``jax.vmap`` nothing can warn: return the ratio and
+        check it."""
+        s, worst = self._advance(s, dt, steps, checkpoint)
+        if not isinstance(worst, jax.core.Tracer) and not worst <= 1.0:
+            warnings.warn(f"advance: at least one sampled limit of the step was invalid (dt = {float(dt):.3g} s)" if jnp.isnan(worst) else
+                          f"advance: dt = {float(dt):.3g} s exceeds the solver's recommended step, by up to {float(worst):.3g} times (sampled maximum); "
+                          f"the smallest recommended step seen was {float(dt / worst):.3g} s", stacklevel=2)
+        return (s, worst) if ratio else s
+
+    @partial(jax.jit, static_argnums=(0, 3, 4))
+    def _advance(self, s, dt, steps, checkpoint):
+        step = lambda x: ssprk3(self.euler, x, dt)
+        step = jax.checkpoint(step) if checkpoint else step
+
+        def sample(x, worst):
+            limit = self._dt(jax.lax.stop_gradient(x))
+            return jnp.maximum(worst, jnp.where(jnp.isfinite(limit) & (limit > 0), jax.lax.stop_gradient(dt) / limit, jnp.nan))  # keeps a nan
+
+        def body(i, c):
+            x, worst = c
+            return step(x), jax.lax.cond((i % 10 == 0) | (i == steps - 1), sample, lambda x, worst: worst, x, worst)
+        return jax.lax.fori_loop(0, steps, body, (s, jnp.asarray(0.0)))
 
     @partial(jax.jit, static_argnums=(0, 2))
     def march(self, s, steps, end, scale=1.0):
@@ -803,9 +881,10 @@ class Pool:
     def _dt_compiled(self, s, cfl):
         return self._dt(s, cfl)
 
-    def run(self, s, time, chunk=200, log=None):
+    def run(self, s, time, chunk=200, log=None, watch=None):
         """Advance by ``time`` seconds in chunks of ``chunk`` steps, each step sized for the current state.
 
+        ``watch(s)`` is called with the state after every chunk.
         A chunk that ends non-finite is repeated with half the step (up to three times); ``retries`` counts them."""
         end, scale0 = float(s["t"]) + time, self.dt_scale
         import time as clock
@@ -835,6 +914,8 @@ class Pool:
                       f"T_surf_max {d['T_surf_max']:.0f} K (no evaporation to limit the surface temperature?)", flush=True)
             if log is not None:
                 log.append(d)
+            if watch:
+                watch(s)
         return s
 
     def report_bad(self, s, new):

@@ -6,7 +6,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from meltax.arc import Arc, advance, arc_grid, block, fields, initial, linearise, ring, sensitivity, setup, solve, step, uniform, window_gradient, with_par
+from meltax.arc import Arc, _solve_adjoint, advance, arc_grid, block, fields, initial, linearise, ring, sensitivity, setup, solve, step, uniform, window_gradient, with_par
 
 TINY = uniform((16, 16, 14), (0.016, 0.016, 0.014))
 
@@ -142,6 +142,54 @@ def test_steady_sensitivities_by_the_adjoint_match_re_converged_finite_differenc
         assert float(np.ravel(adj[k])[0]) == pytest.approx(float(fd), rel=0.03), (k, q)
 
 
+@pytest.mark.parametrize("limits", [dict(max_iter=20, restart=20), dict(method="fixed", max_iter=5)])
+def test_an_unconverged_adjoint_raises(limits):
+    """GMRES reports the failure itself; the fixed point is judged by its residual."""
+    cfg = Arc(edges=TINY, currents=(100.0,), rtol=1e-10, em_every=10)
+    geo, lin = linearise(cfg, dict(currents=(100.0,)))
+    s, _ = advance(cfg, geo, initial(geo), 200)
+    with pytest.raises(RuntimeError, match="relative residual.*max_iter"):
+        sensitivity(cfg, geo, lin, s, lambda c, g, s: fields(c, g, s.T, s.phi)["volts"], lin[0], **limits)
+
+
+def test_the_adjoint_solve_judges_the_vector_it_returns():
+    """A small step of the fixed point can hide a large residual: here the third entry appears two iterations later."""
+    b, gt = np.array([1.0, 0.0, 0.0]), lambda v: np.array([0.0, 1e-7 * v[0], 1e7 * v[1]])
+    with pytest.raises(RuntimeError, match=r"relative residual of 7.1e-01.* after 2 block vjps"):
+        _solve_adjoint(gt, b, 1e-6, 1, "fixed", 20)
+    lam, vjps = _solve_adjoint(gt, b, 1e-6, 10, "fixed", 20)
+    np.testing.assert_allclose(lam, [1.0, 1e-7, 1.0], rtol=1e-12)
+    assert vjps == 4
+
+
+@pytest.mark.parametrize("size", [1e-310, 1e-200, 1e-150, 1.0, 1e150, 1e200])
+def test_the_adjoint_solve_does_not_depend_on_the_size_of_the_right_hand_side(size):
+    half, b = lambda v: 0.5 * v, np.array([size, 0.0])
+    with pytest.raises(RuntimeError, match="relative residual of 1.4e-01"):  # 1/7
+        _solve_adjoint(half, b, 1e-6, 1, "fixed", 20)
+    for method in ("gmres", "fixed"):
+        lam, vjps = _solve_adjoint(half, b, 1e-6, 100, method, 20)
+        assert vjps > 0 and lam[0] / size == pytest.approx(2.0, rel=2e-6) and lam[1] == 0, method
+
+
+@pytest.mark.parametrize("method", ["gmres", "fixed"])
+def test_the_adjoint_solve_with_a_zero_right_hand_side_and_with_nan(method):
+    lam, _ = _solve_adjoint(lambda v: 0.5 * v, np.zeros(3), 1e-6, 10, method, 20)
+    assert np.all(lam == 0)
+    with pytest.raises(RuntimeError, match="not finite"):
+        _solve_adjoint(lambda v: np.nan * v, np.ones(3), 1e-6, 10, method, 20)
+    with pytest.raises(RuntimeError, match="right-hand side.*not finite"):
+        _solve_adjoint(lambda v: 0.5 * v, np.array([1.0, np.inf]), 1e-6, 10, method, 20)
+
+
+@pytest.mark.parametrize("method", ["gmres", "fixed"])
+def test_the_adjoint_solve_at_the_largest_number(method):
+    largest = np.array([np.finfo(float).max])
+    assert _solve_adjoint(lambda v: 0.0 * v, largest, 1e-6, 100, method, 20)[0] == largest
+    with pytest.raises(RuntimeError, match="too large"):  # 2e308
+        _solve_adjoint(lambda v: 0.5 * v, np.array([1e308]), 1e-6, 100, method, 20)
+
+
 def test_window_gradient_of_a_time_accurate_two_cathode_segment_matches_finite_differences():
     tips, axes = ring(n=2, radius=4e-3, gap=8e-3, tilt=20.0, phase=0.0)
     cfg = Arc(edges=TINY, tips=tips, axes=axes, currents=(100.0, 80.0), rtol=1e-12, pcg_steps=4000, em_every=5)
@@ -232,3 +280,81 @@ def test_reverse_mode_of_a_field_update_keeps_a_state_per_flow_step_not_the_insi
         return grad.lower(s.T).compile().memory_analysis().temp_size_in_bytes
     per_step = (scratch(9) - scratch(1)) / 8 / (16 * 16 * 14)
     assert per_step < 500, per_step  # a state is 9 doubles a cell; the step's internals are thousands of bytes a cell
+
+
+@pytest.mark.parametrize("single_preconditioner", [False, True])
+def test_elliptic_transpose_max_iterations_returns_nan_grad(single_preconditioner):
+    """When primal converges (exact x0) but transpose hits MAX_ITERATIONS, jax.grad returns NaN instead of a finite unconverged cotangent."""
+    from solvax.pcg import CONVERGED
+    from meltax.arc import _elliptic, _volume, widths
+
+    cfg = Arc(edges=TINY, rtol=1e-12, pcg_steps=1, single_preconditioner=single_preconditioner)
+    geo = setup(cfg)
+    vol = _volume(widths(cfg))
+    rng = np.random.default_rng(0)
+    coeff = jnp.asarray(1.0 + 5.0 * rng.random(cfg.shape))
+    x_true = jnp.asarray(rng.standard_normal(cfg.shape))
+    rhs = geo["op_phi"].with_coefficients(conductivity=coeff).apply(x_true)
+    cot = jnp.asarray(rng.standard_normal(cfg.shape))
+
+    _, x, it, status = _elliptic(geo["op_phi"], geo["fd_phi"], coeff, rhs, x_true, cfg, vol, True)
+    assert int(status) == int(CONVERGED)
+    assert int(it) == 0
+    assert bool(jnp.all(jnp.isfinite(x)))
+
+    def loss(b):
+        _, sol, _, _ = _elliptic(geo["op_phi"], geo["fd_phi"], coeff, b, x_true, cfg, vol, True)
+        return jnp.sum(sol * cot)
+
+    g = jax.grad(loss)(rhs)
+    assert bool(jnp.all(jnp.isnan(g)))
+
+
+@pytest.mark.parametrize("scale", [1e-9, 1e-12])
+def test_elliptic_jvp_tiny_tangent_ignores_nonzero_warm_start(scale):
+    """JVP solves from x0=None, so a nonzero primal warm start does not corrupt a scaled tiny tangent."""
+    from solvax.pcg import CONVERGED
+    from meltax.arc import _elliptic, _volume, widths
+
+    cfg = Arc(edges=TINY, rtol=1e-12, pcg_steps=1000)
+    geo = setup(cfg)
+    vol = _volume(widths(cfg))
+    rng = np.random.default_rng(1)
+    coeff = jnp.asarray(1.0 + 0.5 * rng.random(cfg.shape))
+    rhs = jnp.asarray(rng.standard_normal(cfg.shape))
+    d_rhs = scale * jnp.asarray(rng.standard_normal(cfg.shape))
+    x0 = jnp.full(cfg.shape, 1e-4)
+
+    def solve_rhs(b, init):
+        _, x, _, status = _elliptic(geo["op_phi"], geo["fd_phi"], coeff, b, init, cfg, vol, True)
+        return x, status
+
+    (x_warm, status_warm), (dx_warm, _) = jax.jvp(lambda b: solve_rhs(b, x0), (rhs,), (d_rhs,))
+    (x_zero, status_zero), (dx_zero, _) = jax.jvp(lambda b: solve_rhs(b, jnp.zeros_like(x0)), (rhs,), (d_rhs,))
+    assert int(status_warm) == int(CONVERGED) and int(status_zero) == int(CONVERGED)
+    assert float(jnp.linalg.norm(dx_warm - dx_zero)) == 0.0
+
+    # Verify adjoint parity <vjp(cot), d_rhs> == <cot, jvp(d_rhs)> for symmetric A
+    cot = jnp.asarray(rng.standard_normal(cfg.shape))
+    _, vjp_fn = jax.vjp(lambda b: solve_rhs(b, x0)[0], rhs)
+    g_cot = vjp_fn(cot)[0]
+    lhs = float(jnp.sum(g_cot * d_rhs))
+    rhs_ip = float(jnp.sum(cot * dx_warm))
+    assert abs(lhs - rhs_ip) <= 1e-11 * abs(rhs_ip), (lhs, rhs_ip)
+
+
+def test_elliptic_pcg_breakdown_status_propagates_and_guards_solution():
+    """NONFINITE breakdown status propagates and guards x to NaN instead of silently returning x0."""
+    from solvax.pcg import CONVERGED, NONFINITE
+    from meltax.arc import _elliptic, _volume, widths
+
+    cfg = Arc(edges=TINY, rtol=1e-10, pcg_steps=100)
+    geo = setup(cfg)
+    vol = _volume(widths(cfg))
+    coeff = jnp.ones(cfg.shape)
+    rhs = jnp.full(cfg.shape, jnp.nan)
+    x0 = jnp.full(cfg.shape, 7.0)
+
+    _, x, _, status = _elliptic(geo["op_phi"], geo["fd_phi"], coeff, rhs, x0, cfg, vol, True)
+    assert int(status) == int(NONFINITE) and int(status) != int(CONVERGED)
+    assert bool(jnp.all(jnp.isnan(x)))

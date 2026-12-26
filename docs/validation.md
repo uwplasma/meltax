@@ -106,10 +106,24 @@ this model does not have. Their cathode balance is itself out by 77 W, about 11 
 ## Spot weld on 304 stainless steel
 
 `examples/spot_weld.toml`, 100 A, against Zacharia and David (1991), whose model and the measurements of Kraus (1989)
-give a pool 5.8 mm wide and 2.4 to 2.6 mm deep. With molecular properties meltax gives 5.5 to 5.7 mm and a depth of
-0.8 to 1.1 mm; with the enhanced viscosity and conductivity that Zacharia and David used (about eight times the
-molecular values, standing in for turbulence) it gives 5.8 to 6.6 mm and 2.4 to 3.0 mm. The weld time and heat-flux
-radius are not given in the paper and are taken from the authors' companion report.
+give a pool 5.8 mm wide and 2.4 to 2.6 mm deep. With molecular properties meltax gives, after 5 s:
+
+| top cell | cells across | width | depth |
+|---|---|---|---|
+| `top = 16` (the example) | 48 | 5.6 mm | 0.82 mm |
+| | 64 | 6.6 mm | 0.81 mm |
+| `top = 4` | 32 | 5.0 mm | 0.84 mm |
+| | 48 | 5.9 mm | 0.65 mm |
+| | 64 | 6.6 mm | 0.61 mm |
+
+At 5 s the depth with `top = 16` changed from 0.821 to 0.813 mm between 48 and 64 cells, less than its movement of about 0.1 mm during
+the last second; it is about a third of the measured one. The width is not settled. The pool edge sticks near cell faces on both
+sides, which are 1.1 mm apart in width on 48 cells and 0.8 mm on 64. The 1 mm between the two grids is about one such step, and the
+width is not known better than that. Its closeness to 5.8 mm on 48 cells does not validate it.
+
+With the enhanced viscosity and conductivity that Zacharia and David used (about eight times the molecular values,
+standing in for turbulence) meltax gives 5.8 to 6.6 mm and 2.4 to 3.0 mm on 48 cells. The weld time and
+heat-flux radius are not given in the paper and are taken from the authors' companion report.
 
 ## Melting of tin
 
@@ -172,7 +186,17 @@ measured on the melt in question.
   published experiment or calculation of a symmetric set of arcs losing its symmetry was found, and effects of
   the model (equilibrium gas at the cold edges, the prescribed cathode current) have not been ruled out. The
   voltage of each electrode sampled at 100 kHz, or fast imaging, would test it. After the symmetry is lost the
-  voltage swings between 9 and 43 V and the heating wanders; that regime is not to be relied on.
+  voltage swings and the heating wanders, and the column reaches the side of the box; that regime is not to be relied on.
+
+  With `cathode = "plane"` the current is taken from a disc on the plane through each tip (`cutoff_radius`, 3 mm by
+  default), whatever the gas there. In this four-rod field the rim of the disc lies in cold gas at the conductivity
+  floor. For floors of 0.1, 1 and 10 S/m, on one stored temperature field with 0.5 mm cells, the voltage of the cell
+  with the largest current sink is 16.25, 16.22 and 15.95 V and the current-weighted `volts` 14.47, 14.07 and 13.69 V.
+  In coupled runs on 0.75 mm cells, where only differences count, symmetry was lost at all three floors. The sideways
+  displacement of the centroid of the electron and conduction heat into the anode, fitted from 0.3 to 3 mm after a
+  common developed state, grew 9 and 13 % more slowly at 0.1 and 10 S/m than at 1 S/m, and 12 % faster when no current
+  was taken from gas below 100 S/m. From ignition it reached 1 mm at 3.8, 3.1 and 1.1 ms for floors of 0.1, 1 and
+  10 S/m; without current in the cold gas the run from ignition diverged.
 - The arc-pool coupling has not been compared with a published coupled calculation; its tests check only that
   the exchange conserves current, heat and force, keeps symmetry and settles.
 - The free surface is checked against analytic solutions (static shape, standing waves), not yet against a

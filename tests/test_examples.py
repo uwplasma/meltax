@@ -28,9 +28,9 @@ def test_input_reference_lists_every_key():
     spec.loader.exec_module(conf)
     text = conf._inputs()
     keys = {f.name for f in dataclasses.fields(A.Arc)} | config.POOL_KEYS | config._args(A.ring) | config._args(A.arc_grid, ("tip",))
-    keys |= config._args(cli.run_arc, ("cfg", "out")) | config._args(cli.run_pool, ("pool", "out")) | {"currents", "period", "scale"}
+    keys |= config._args(cli.run_arc, ("cfg", "out", "frames", "case")) | config._args(cli.run_pool, ("pool", "out", "frames", "case")) | {"currents", "period", "scale"}
     from meltax.coupled import run
-    keys |= config._args(run, ("arc_cfg", "pool", "log"))
+    keys |= config._args(run, ("arc_cfg", "pool", "log", "watch"))
     missing = sorted(k for k in keys if f"`{k}`" not in text)
     assert not missing, missing
 
@@ -73,8 +73,8 @@ def test_tutorial_case_is_differentiable(monkeypatch):
     import jax
     button = _tutorial("button")
     monkeypatch.setattr(button, "STEPS", 40)
-    value, grad = jax.value_and_grad(button.melted)(button.NOMINAL)
-    assert 0.0 <= float(value) < 1.0 and all(bool(jax.numpy.isfinite(g)) for g in grad.values())
+    (value, ratio), grad = jax.value_and_grad(button.melted, has_aux=True)(button.NOMINAL)
+    assert 0.0 <= float(value) < 1.0 and float(ratio) < 1.0 and all(bool(jax.numpy.isfinite(g)) for g in grad.values())
     e = 1e-4
-    fd = (button.melted(button.NOMINAL | {"current": 1 + e}) - button.melted(button.NOMINAL | {"current": 1 - e})) / (2 * e)
+    fd = (button.melted(button.NOMINAL | {"current": 1 + e})[0] - button.melted(button.NOMINAL | {"current": 1 - e})[0]) / (2 * e)
     assert float(grad["current"]) == pytest.approx(float(fd), rel=1e-4, abs=1e-9)

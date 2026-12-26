@@ -6,12 +6,12 @@ import jax
 
 from button import NOMINAL, melted
 
-TARGET = 0.40
-step = jax.jit(jax.value_and_grad(lambda a: melted(NOMINAL | {"current": a})))
+TARGET = 0.35
+step = jax.jit(jax.value_and_grad(lambda a: melted(NOMINAL | {"current": a}), has_aux=True))
 a = 1.0
 for it in range(5):
-    value, slope = (float(v) for v in step(a))
-    print(f"iteration {it}: current {115 * a:6.1f} A per electrode, melted fraction {value:.4f}")
+    (value, ratio), slope = jax.tree.map(float, step(a))
+    print(f"iteration {it}: current {115 * a:6.1f} A per electrode, melted fraction {value:.4f}, step ratio {ratio:.2f}" + ("" if ratio <= 1 else ": take more steps"))
     if abs(value - TARGET) < 1e-3:
         break
     a -= (value - TARGET) / slope

@@ -84,18 +84,18 @@ def _inputs():
            "### `[ring]`\n\nArguments of `meltax.arc.ring`; set `tips` and `axes`.\n\n", _table(_signature(A.ring, table="ring")),
            "### `[grid]`\n\nArguments of `meltax.arc.arc_grid`; set `edges`. `fine`, `half`, `core` and `top` are required.\n\n",
            _table(_signature(A.arc_grid, ("tip",), "grid")),
-           "### `[run]`\n\nArguments of `meltax.cli.run_arc`.\n\n", _table(_signature(cli.run_arc, ("cfg", "out"), "run_arc")),
+           "### `[run]`\n\nArguments of `meltax.cli.run_arc`.\n\n", _table(_signature(cli.run_arc, ("cfg", "out", "frames", "case"), "run_arc")),
            "## Pool cases\n\n### `[button]`\n\n`radius` and `height` of the cylinder (m), or the `volume` (m³) of a "
            "150° sessile drop.\n\n### `[electrodes]`\n\n`currents` (A, one per electrode, required), `period` (s, steps the "
            "pattern round the electrodes) and `scale`, plus the arguments of `meltax.pool.electrodes`.\n\n",
            _table(_signature(P.electrodes, ("H",), "electrodes")),
            "### `[pool]`\n\nArguments of `meltax.pool.Pool`, and any material property below.\n\n", _table(pool),
            "#### Material properties (Ti-6Al-4V defaults, `meltax.metal.P`)\n\n", _table(props),
-           "### `[run]`\n\nArguments of `meltax.cli.run_pool`.\n\n", _table(_signature(cli.run_pool, ("pool", "out"), "run_pool")),
+           "### `[run]`\n\nArguments of `meltax.cli.run_pool`.\n\n", _table(_signature(cli.run_pool, ("pool", "out", "frames", "case"), "run_pool")),
            "## Coupled cases\n\nThe arc tables (`[arc]`, `[ring]`, `[grid]`) and the pool tables (`[button]`, `[electrodes]`, "
            "`[pool]`) as above, in one file; the `[electrodes]` currents default to the arc's.\n\n### `[run]`\n\nArguments of "
            "`meltax.coupled.run`; `t_end` and `exchange_every` (s) are required.\n\n",
-           _table(_signature(coupled.run, ("arc_cfg", "pool", "log", "arc_state", "pool_state"), "coupled")),
+           _table(_signature(coupled.run, ("arc_cfg", "pool", "log", "arc_state", "pool_state", "watch"), "coupled")),
            "`arc_state` and `pool_state` are for calls from Python.\n\n"]
     return "".join(out)
 

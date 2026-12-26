@@ -169,6 +169,146 @@ def test_surface_gradient_is_finite_and_vanishes_outside_the_metal():
     assert np.isfinite(g).all() and not g[np.asarray(pool.metal) == 0].any() and g[..., -1][np.asarray(m) > 0].all()
 
 
+def _faces(scale, flux, iterations=30):
+    """A button under an even heat flux (W/m^2) whose faces lie below, in and above the melting range, with the conductivity
+    times ``scale``."""
+    H = 12e-3
+    pool = P.Pool(9.5e-3, H, P.electrodes(H), lambda t: jnp.full(4, 115.0), n=12, h_contact=1e4, flow=False)
+    pool.qb = jnp.full_like(pool.qb, flux / (4 * 115.0))
+    metal = np.asarray(pool.metal[..., -1]) > 0
+    T, f = pool.thermo(pool.enthalpy(jnp.full(pool.metal.shape, 1500.0)))
+    k = scale * pool.conductivity(T, f)
+    c = 0.5 * pool.d[2][-1] / jnp.where(k[..., -1] > 0, k[..., -1], 1.0)
+    aim = jnp.asarray(np.linspace(1800.0, 2000.0, metal.size).reshape(metal.shape))  # face temperatures to reach
+    arc = pool.surface(T, k, 0.0)[1]
+    T = T.at[..., -1].set(jnp.where(metal, aim - (arc - pool.loss(aim)) * c, 300.0))
+    par = {"current": 1.0, "arc_efficiency": 1.0}
+    return pool, metal, lambda x, conductivity=1.0: pool.surface(T, conductivity * k, 0.0, iterations=iterations, par=dict(par, arc_efficiency=x))[0], lambda x: jax.jvp(lambda s: s - T[..., -1] - (arc - pool.loss(s)) * c, (x,), (jnp.ones_like(x),))[1]
+
+
+@pytest.mark.parametrize("over, alloy, span", [
+    ({}, None, (1850.0, 1960.0)),
+    (dict(emissivity=0.39, emissivity_liquid=0.351), None, (1850.0, 1960.0)),
+    ({}, ("Ti", "Nb"), (1850.0, 1960.0)),
+    (dict(lid_view=1.0, T_lid=2500.0), None, (1700.0, 2400.0)),
+], ids=["button", "highest loss inside the melting range", "alloy", "lid hotter than the face"])
+def test_the_face_temperature_without_arc_is_the_root_of_the_balance(over, alloy, span):
+    """The emissivity changes in the melting range, so the loss need not rise with temperature: against bisection."""
+    H = 12e-3
+    pool = P.Pool(9.5e-3, H, P.electrodes(H), lambda t: jnp.zeros(4), n=12, flow=False, alloy=alloy, **over)
+    metal = np.asarray(pool.metal[..., -1]) > 0
+    comp = None if alloy is None else jnp.full(pool.metal.shape, 0.3)
+    k = jnp.where(pool.metal > 0, 25.0, 0.0)
+    c = 0.5 * pool.d[2][-1] / 25.0
+    top = jnp.asarray(np.linspace(*span, metal.size).reshape(metal.shape))
+
+    def half(_, bounds):
+        a, b = bounds
+        m = 0.5 * (a + b)
+        high = m - top + pool.loss(m, comp) * c > 0
+        return jnp.where(high, a, m), jnp.where(high, m, b)
+
+    @jax.jit
+    def both():
+        root = jax.lax.fori_loop(0, 60, half, (jnp.full(metal.shape, 300.0), jnp.full(metal.shape, 4500.0)))[0]
+        return pool.surface(jnp.full(pool.metal.shape, 1500.0).at[..., -1].set(top), k, 0.0, c=comp)[0], root
+
+    face, root = both()
+    np.testing.assert_allclose(np.asarray(face)[metal], np.asarray(root)[metal], rtol=0, atol=1e-6)
+
+
+def test_the_face_temperature_has_the_right_derivative_in_the_melting_range():
+    """Between T_sol and T_liq the emissivity falls, the slope of the face balance is below 1 and still sets the derivative."""
+    pool, metal, face, slope = _faces(1.0, 5e6)
+    one, e = jnp.asarray(1.0), 1e-7
+    Ts = np.asarray(face(one))
+    melting = metal & (Ts > pool.v["T_sol"] + 1) & (Ts < pool.v["T_liq"] - 1)
+    away = metal & (abs(Ts - pool.v["T_sol"]) > 1) & (abs(Ts - pool.v["T_liq"]) > 1)
+    assert melting.sum() > 5 and np.all(np.asarray(slope(face(one)))[melting] < 1.0)
+    fd = np.asarray((face(1 + e) - face(1 - e)) / (2 * e))
+    forward = np.asarray(jax.jvp(face, (one,), (one,))[1])
+    np.testing.assert_allclose(forward[away], fd[away], rtol=1e-5, atol=1e-5)
+    reverse = float(jax.grad(lambda x: jnp.sum(jnp.where(melting, face(x), 0.0)))(one))
+    assert reverse == pytest.approx(fd[melting].sum(), rel=1e-5)
+
+
+def test_the_face_temperature_has_the_right_second_derivatives():
+    """In every order of forward and reverse, against central differences of the first derivative."""
+    pool, metal, face, _ = _faces(1.0, 5e6)
+    one, e = jnp.asarray(1.0), 1e-5
+    first = lambda x: jax.jvp(face, (x,), (one,))[1]
+    fd = np.asarray((first(1 + e) - first(1 - e)) / (2 * e))
+    Ts = np.asarray(face(one))
+    away = metal & (abs(Ts - pool.v["T_sol"]) > 1) & (abs(Ts - pool.v["T_liq"]) > 1)
+    assert abs(fd[away]).max() > 5
+    for outer in (jax.jacfwd, jax.jacrev):
+        for inner in (jax.jacfwd, jax.jacrev):
+            np.testing.assert_allclose(np.asarray(outer(inner(face))(one))[away], fd[away], rtol=0, atol=1e-5)
+
+
+def test_the_face_derivative_where_the_slope_is_negative_in_the_melting_range():
+    """With a badly conducting top cell no solved face lies between T_sol and T_liq, and the derivatives of the others are right."""
+    pool, metal, face, slope = _faces(0.005, 2.5e5)
+    one, e = jnp.asarray(1.0), 1e-9
+    assert np.all(np.asarray(slope(jnp.full(metal.shape, 1900.0)))[metal] < 0)
+    Ts = np.asarray(face(one))
+    inside = metal & (Ts > pool.v["T_sol"] + 1) & (Ts < pool.v["T_liq"] - 1)
+    away = metal & (abs(Ts - pool.v["T_sol"]) > 1) & (abs(Ts - pool.v["T_liq"]) > 1)
+    assert np.isfinite(Ts).all() and not inside.any() and away.any()
+    fd = np.asarray((face(1 + e) - face(1 - e)) / (2 * e))
+    np.testing.assert_allclose(np.asarray(jax.jvp(face, (one,), (one,))[1])[away], fd[away], rtol=1e-3)
+
+
+def test_the_guard_on_the_slope_marks_only_entries_that_count():
+    """nan at a slope of 0.5 and below, on both sides of the limit, in a batch, and never from a masked entry."""
+    dr = jnp.array([1.0, 0.98, 0.5 + 1e-9, 0.5, 0.5 - 1e-9, 0.0, -0.5])
+    want = np.array([-1.0, -1 / 0.98, -2.0, np.nan, np.nan, np.nan, np.nan])
+    f = lambda x, dr: P._divide(-x * jnp.ones_like(dr), dr)
+    assert np.all(np.asarray(f(0.0, dr)) == 0)
+    np.testing.assert_allclose(jax.jvp(lambda x: f(x, dr), (0.0,), (1.0,))[1], want, rtol=1e-7)
+    np.testing.assert_allclose(jax.jacrev(lambda x: f(x, dr))(0.0), want, rtol=1e-7)
+    np.testing.assert_allclose(jax.vmap(jax.grad(lambda x, d: f(x, d)[0]))(jnp.zeros(7), dr[:, None]), want, rtol=1e-7)
+    masked = lambda x: jnp.where(dr > 0.5, f(x, dr), 0.0).sum()  # one parameter for all entries
+    assert float(jax.grad(masked)(0.0)) == pytest.approx(want[:3].sum(), rel=1e-7)
+    assert np.isnan(jax.grad(lambda x: f(x, dr).sum())(0.0))
+    bent = lambda x: P._divide(-jnp.sin(x) * jnp.ones_like(dr), dr + x)  # second order, the slope depends on x: -sin x/(dr + x)
+    second = lambda m: jax.grad(jax.grad(lambda x: jnp.where(m, bent(x), 0.0).sum()))(0.0)
+    assert float(second(dr > 0.5)) == pytest.approx(float((2 / dr[:3] ** 2).sum()), rel=1e-7) and np.isnan(second(dr > 0.0))
+
+
+def test_a_guarded_face_gives_nan_only_where_it_enters_the_result():
+    """Ten steps, slopes from 0.2 to 0.4 in the melting range: nan there; the other faces and those outside the metal are not touched."""
+    pool, metal, face, slope = _faces(0.03, 2.5e5, iterations=10)
+    one, e = jnp.asarray(1.0), 1e-9
+    Ts = face(one)
+    low = metal & (np.asarray(slope(Ts)) <= 0.5)
+    assert low.any() and np.asarray(slope(Ts))[low].min() > 0 and np.isfinite(np.asarray(Ts)).all()
+    forward = np.asarray(jax.jvp(face, (one,), (one,))[1])
+    assert np.isnan(forward[low]).all() and np.isfinite(forward[~low]).all()
+    rest = metal & (np.asarray(Ts) > pool.v["T_liq"] + 5)
+    part = lambda m: jax.grad(lambda x: jnp.where(m, face(x), 0.0).sum())(one)
+    fd = np.asarray((face(1 + e) - face(1 - e)) / (2 * e))
+    assert rest.any() and float(part(rest)) == pytest.approx(fd[rest].sum(), rel=1e-3)
+    assert np.isfinite(part(~low)) and np.isnan(part(metal))
+
+
+def test_a_guarded_face_gives_nan_in_every_order_of_second_derivatives_unless_masked():
+    pool, metal, face, slope = _faces(0.03, 2.5e5, iterations=10)
+    one, e = jnp.asarray(1.0), 1e-6
+    low = metal & (np.asarray(slope(face(one))) <= 0.5)
+    part = lambda m: lambda x: jnp.where(m, face(x), 0.0).sum()
+    first = jax.jit(jax.grad(part(metal & ~low)))
+    fd = float((first(1 + e) - first(1 - e)) / (2 * e))
+    assert low.any() and abs(fd) > 100
+    for outer in (jax.jacfwd, jax.jacrev):
+        for inner in (jax.jacfwd, jax.jacrev):
+            assert float(outer(inner(part(metal & ~low)))(one)) == pytest.approx(fd, rel=1e-6)
+            assert np.isnan(outer(inner(part(metal)))(one))
+    by_conductivity = lambda x: jnp.where(metal & ~low, face(one, x), 0.0).sum()  # reverse over forward: see _divide
+    first = jax.jit(jax.grad(by_conductivity))
+    assert float(jax.jacrev(jax.jacfwd(by_conductivity))(one)) == pytest.approx(float((first(1 + e) - first(1 - e)) / (2 * e)), rel=1e-5)
+
+
 def test_hot_face_solves_its_balance_without_pinning():
     # the smooth flux law leaves one root of the face balance at and above boiling: radiation plus latent heat of the
     # evaporated flux equals what the face does not conduct into the melt, to round-off on every face
@@ -375,3 +515,94 @@ def test_reverse_derivatives_of_the_monitors_match_forward_ones(free_surface):
     back = float(jax.grad(lambda par: jnp.sum(weight * monitors(par)))(base)["current"])
     assert np.isfinite(back) and abs(back - np.sum(np.sign(forward))) <= 1e-6, (back, forward)
     assert abs(forward[keys.index("u_max")]) > 1e-3 and abs(forward[keys.index("T_max")]) > 1e-2  # the comparison is not of zeros
+
+
+@pytest.mark.slow
+def test_reverse_mode_through_advance_keeps_states_not_step_internals():
+    pool = P.Pool(5e-3, 5e-3, P.electrodes(5e-3), lambda t: jnp.full(4, 115.0), n=8, h_contact=1e4)
+    s0, steps = pool.init(), 1000
+    par = lambda c: dict(s0, par=dict(current=c, arc_efficiency=1.0, h_contact=1.0, dgamma_dT=1.0))
+    grad = lambda n, **kw: jax.jit(jax.grad(lambda c: pool.advance(par(c), 1e-4, n, **kw)["h"].sum())).lower(1.0).compile()
+    state = sum(x.nbytes for x in jax.tree.leaves(s0))
+    assert grad(steps).memory_analysis().temp_size_in_bytes < 3 * steps * state
+    recomputed, stored = float(grad(20)(1.0)), float(grad(20, checkpoint=False)(1.0))
+    assert np.isfinite(recomputed) and np.isfinite(stored) and recomputed != 0.0 and stored != 0.0
+    assert recomputed == pytest.approx(stored, rel=1e-12)
+
+
+def test_a_step_with_the_identity_keeps_every_leaf():
+    s = dict(single=jnp.array([0.1, 3.0], jnp.float32), double=jnp.array([0.1, 3.0]), integer=jnp.array(3), number=2)
+    out = P.ssprk3(lambda q, dt: q, s, 0.1)
+    assert out["single"].dtype == jnp.float32 and out["double"].dtype == s["double"].dtype
+    for k, x in s.items():
+        np.testing.assert_allclose(out[k], x, rtol=1e-6 if k == "single" else 1e-15)
+    assert P.ssprk3(lambda q, dt: jnp.array(3), jnp.array(3), 0.1) == 3.0  # an Euler step that returns an integer
+
+
+def test_advance_reports_a_step_above_the_recommended_one():
+    import warnings
+    R, H = 5e-3, 5e-3
+    pool = P.Pool(R, H, P.electrodes(H, r_tip=0.6 * R, foot=0.3 * R), lambda t: jnp.full(4, 115.0), n=8, h_contact=1e4)
+    s, limit = pool.init(2300.0), pool.timestep(pool.init(2300.0))
+
+    def plain(s, dt, n):
+        for _ in range(n):
+            s = P.ssprk3(pool.euler, s, dt)
+        return s
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        one, r = pool.advance(s, limit, 1, ratio=True)  # equal to the limit: no warning
+        assert float(r) == pytest.approx(1.0, abs=1e-14)
+        none, r0 = pool.advance(s, limit, 0, ratio=True)
+        assert float(r0) == 0.0 and all(np.array_equal(a, b) for a, b in zip(jax.tree.leaves(none), jax.tree.leaves(s)))
+        jax.jit(lambda s: pool.advance(s, 3 * limit, 1))(s)  # compiled code cannot warn
+    with pytest.warns(UserWarning, match="exceeds the solver's recommended step") as seen:
+        pool.advance(s, 3 * limit, 1)
+    assert len(seen) == 1 and seen[0].filename == __file__
+    dt, n = 0.3 * limit, 13  # sampled before steps 1, 11 and 13
+    end, r = pool.advance(s, dt, n, ratio=True)
+    x, seen = s, []
+    for i in range(n):
+        seen += [dt / pool.timestep(x)] if i in (0, 10, 12) else []
+        x = plain(x, dt, 1)
+    assert float(r) == pytest.approx(max(seen), rel=1e-9)
+    for a, b in zip(jax.tree.leaves(end), jax.tree.leaves(x)):
+        np.testing.assert_allclose(a, b, rtol=1e-9, atol=1e-9 * float(jnp.max(jnp.abs(b))))
+    with pytest.warns(UserWarning, match="at least one sampled limit of the step was invalid"):
+        assert np.isnan(pool.advance(dict(s, h=s["h"] * jnp.nan), dt, 1, ratio=True)[1])
+
+
+def _heat_and_ratio(flow):
+    """A small button, its state at a relative current, a time step, and the heat content and step ratio after three steps."""
+    R, H = 5e-3, 5e-3
+    pool = P.Pool(R, H, P.electrodes(H, r_tip=0.6 * R, foot=0.3 * R), lambda t: jnp.full(4, 115.0), n=8, h_contact=1e4, flow=flow)
+    s, dt = pool.init(2300.0), 0.3 * pool.timestep(pool.init(2300.0))
+    par = lambda c: dict(s, par=dict(current=c, arc_efficiency=1.0, h_contact=1.0, dgamma_dT=1.0))
+    return pool, par, dt, lambda c, keep=True: (lambda out: (out[0]["h"].sum(), out[1]))(pool.advance(par(c), dt, 3, keep, ratio=True))
+
+
+def test_the_step_ratio_has_no_derivative_where_it_depends_on_the_current():
+    """At twice the current the flow sets the step limit of the last step, and the ratio rises with the current."""
+    heat = _heat_and_ratio(True)[-1]
+    both = jax.jit(jax.jacrev(lambda c: (heat(c),) * 2, has_aux=True))
+    (slope, zero), (_, r) = both(2.0)
+    assert float(both(2.2)[1][1]) > 1.05 * float(r)
+    assert np.isfinite(float(slope)) and float(slope) != 0.0 and float(zero) == 0.0
+
+
+@pytest.mark.parametrize("keep", [True, False])
+def test_the_step_ratio_leaves_values_and_slopes_alone(keep):
+    pool, par, dt, run = _heat_and_ratio(False)  # the ratio is taken outside the steps: quicker without flow
+    (value, _), slope = jax.jit(jax.value_and_grad(lambda c: run(c, keep), has_aux=True))(1.0)
+    value0, slope0 = jax.jit(jax.value_and_grad(lambda c: pool.advance(par(c), dt, 3, keep)["h"].sum()))(1.0)
+    assert float(value) == float(value0) and float(slope) == float(slope0) != 0.0
+
+
+def test_the_step_ratio_works_in_batches_and_a_plain_gradient_warns():
+    pool, par, dt, run = _heat_and_ratio(True)
+    ratio = lambda c: run(c)[1]
+    many = jax.jit(jax.vmap(ratio))(jnp.array([1.0, 2.0]))
+    assert many.shape == (2,) and many[1] > many[0] and float(many[0]) == pytest.approx(float(jax.jit(ratio)(1.0)), rel=1e-9)
+    pool, par, dt, _ = _heat_and_ratio(False)
+    with pytest.warns(UserWarning, match="exceeds the solver's recommended step"):
+        jax.grad(lambda c: pool.advance(par(c), 10 * dt, 1)["h"].sum())(1.0)
