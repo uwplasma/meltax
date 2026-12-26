@@ -58,7 +58,7 @@ meltax examples/alloybot/pool_4x115.toml pool.n=24 run.t_end=5.0
 ## Gradients
 
 The pool can be differentiated through its time march. This example heats the furnace button for 0.5 s and
-returns the derivatives of its mean temperature with respect to multipliers of four inputs, in about 30 s on a laptop:
+returns the derivatives of its mean temperature with respect to multipliers of four inputs, in about half a minute on a laptop:
 
 ```python
 import jax, jax.numpy as jnp
@@ -66,15 +66,16 @@ from meltax import pool as P
 
 R, H = 9.5e-3, 12e-3
 pool = P.Pool(R, H, P.electrodes(H), lambda t: jnp.full(4, 115.0), n=12, h_contact=1e4)
-s0, dt, steps = pool.init(), 1e-3, 500
+s0, dt, steps = pool.init(), 5e-4, 1000
 dV = pool.d[0] * pool.d[1] * pool.d[2]
 
 def mean_T(par):
-    s = jax.lax.fori_loop(0, steps, lambda i, x: P.ssprk3(pool.euler, x, dt), dict(s0, par=par))
-    return (pool.thermo(s["h"])[0] * pool.metal * dV).sum() / (pool.metal * dV).sum()
+    s, ratio = pool.advance(dict(s0, par=par), dt, steps, ratio=True)
+    return (pool.thermo(s["h"])[0] * pool.metal * dV).sum() / (pool.metal * dV).sum(), ratio
 
 par = {"current": 1.0, "arc_efficiency": 1.0, "h_contact": 1.0, "dgamma_dT": 1.0}
-value, grad = jax.jit(jax.value_and_grad(mean_T))(par)    # 469 K; d/d(current) = 131 K
+(value, ratio), grad = jax.jit(jax.value_and_grad(mean_T, has_aux=True))(par)    # 469 K; d/d(current) = 132 K
+print(ratio)    # 0.71: largest dt / recommended step; above 1 or nan, take more steps
 ```
 
 ## Examples
@@ -104,8 +105,8 @@ Figures for each case are in the [examples gallery](docs/examples.md).
 | | voltage along the axis | 13.3 V | −12 to −17 % |
 | 200 A, 5 mm arc, thermionic cathode (Lowke et al. 1997) | peak jet speed | 440 m/s | 351 to 364 m/s |
 | tin melting, Ra 2.5 × 10⁵ (Hannoun et al. 2003) | liquid fraction at 2500 s | about 0.60 | 0.588 to 0.599 |
-| 304 steel spot weld, 100 A (Zacharia and David 1991) | pool width | 5.8 mm | 5.5 to 5.7 mm |
-| | pool depth | 2.4 to 2.6 mm | 0.8 to 1.1 mm; 2.4 to 3.0 mm with their enhanced transport |
+| 304 steel spot weld, 100 A (Zacharia and David 1991) | pool width | 5.8 mm | 5.6 mm on 48 cells, 6.6 mm on 64; not settled |
+| | pool depth | 2.4 to 2.6 mm | 0.8 mm; 2.4 to 3.0 mm with their enhanced transport |
 
 - With a thermionic cathode, the jet speed and the pressure under the tip of the 200 A arc are within 10% of
   the reference on three grids. The peak temperature and the voltage are about 12% low.

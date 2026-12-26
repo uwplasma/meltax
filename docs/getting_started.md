@@ -16,7 +16,7 @@ A case is a TOML file. It names the model (`"arc"`, `"pool"` or `"coupled"`) and
 [input reference](inputs.md) lists every key.
 
 ```bash
-meltax examples/spot_weld.toml                               # 304 steel spot weld, a few minutes on a CPU
+meltax examples/spot_weld.toml                               # 304 steel spot weld, tens of minutes on a CPU
 meltax examples/free_arc.toml                                # the 200 A free-burning arc; a GPU is advised
 meltax examples/free_arc.toml "arc.currents=[300.0]" --out hsu300
 ```
