@@ -562,7 +562,8 @@ class Pool:
 
     def melting(self, c, width=50.0):
         """Constants ``v`` with the solidus and liquidus of composition c, for the emissivity and the hearth contact; ``v``
-        itself without ``alloy``. The range is at least ``width`` (K) wide, because a pure metal has none. A narrow range makes
+        itself without ``alloy``. The range is at least ``width`` (K) wide, because a pure metal has none. That is a numerical
+        width, not a property of the alloy: Ti (0 K) and Ti-10Nb (30 K) get the 50 K of the emissivity. A narrow range makes
         the emissivity, and with it the loss of the face, fall steeply: with 50 K the face balance of pure Nb has one root for
         top cells up to 15 mm (k = 25 W/mK), with 10 K only up to 2.3 mm. The heat content (``_phase``) has no least width: a
         pure metal takes up its latent heat at one temperature."""
