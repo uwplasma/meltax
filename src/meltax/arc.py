@@ -1281,36 +1281,64 @@ def block(cfg, geo, s: State):
     return jax.lax.scan(lambda s, _: (flow(s), None), s, None, length=cfg.em_every)[0]
 
 
+def _solve_adjoint(gt, b, rtol, max_iter, method, restart):
+    """lambda with lambda - gt(lambda) = b, and the number of calls of gt; RuntimeError where ``sensitivity`` says so.
+    Entries of lambda below the smallest normal number (2e-308 in double precision) are rounded, which can exceed ``rtol``."""
+    if not np.isfinite(b).all():
+        raise RuntimeError("the right-hand side of the adjoint solve, the gradient of the objective in the state, is not finite")
+    count, tiny = [0], np.finfo(b.dtype).tiny
+    # by a power of two, so that the largest entry is between 1 and 2: the squares in the norms of a tiny or huge b would underflow
+    # or overflow
+    exponent = int(np.frexp(np.abs(b).max(initial=0.0))[1]) - 1 if b.any() else 0
+    b = np.ldexp(b, -exponent)
+
+    def g(v):
+        count[0] += 1
+        return gt(v)
+    if method == "fixed":
+        following, residual = b, np.inf
+        while True:  # the residual is that of lam itself; below the limit, a small one has to be confirmed by that of the next iterate
+            lam, previous = following, residual
+            following = g(lam) + b
+            scale = np.linalg.norm(following)
+            residual = np.linalg.norm(following - lam) / max(scale, tiny) if np.isfinite(scale) else np.nan
+            if not np.isfinite(residual) or max(previous, residual) <= rtol or count[0] > max_iter:
+                break
+        failed, cost, advice = not residual <= rtol, f"{count[0]} block vjps", "raise max_iter, or use method='gmres'"
+    else:
+        import scipy.sparse.linalg as sla
+        op = sla.LinearOperator((b.size, b.size), matvec=lambda v: v - g(v), dtype=b.dtype)
+        lam, info = sla.gmres(op, b, rtol=rtol, restart=restart, maxiter=max_iter // restart + 1)
+        failed, cost, advice = info != 0 or not np.isfinite(lam).all(), f"{count[0]} block vjps and one more for this residual", "raise restart, then max_iter"
+        residual = np.linalg.norm(b - lam + g(lam)) / max(np.linalg.norm(b), tiny) if failed else 0.0
+    if failed:
+        what = f"stopped at a relative residual of {residual:.1e}, above rtol = {rtol:.1e}," if np.isfinite(residual) else "gave a value that is not finite"
+        raise RuntimeError(f"the adjoint solve ({method}) {what} after {cost} (max_iter = {max_iter}, restart = {restart}): {advice}")
+    with np.errstate(over="ignore"):
+        lam = np.ldexp(lam, exponent)
+    if not np.isfinite(lam).all():
+        raise RuntimeError(f"the adjoint solve ({method}) converged to a value that is not finite: too large for {lam.dtype}")
+    return lam, count[0]
+
+
 def sensitivity(cfg: Arc, geo, lin, s: State, objective, par, rtol=1e-6, max_iter=2000, method="gmres", restart=200):
     """d objective(cfg, geo, s) / d par at a steady state s = G(s, par) of block(): J_par + G_par^T lambda with
     (I - G_s^T) lambda = J_s, by GMRES restarted after `restart` vectors (scipy) or, with method="fixed", the fixed point lambda <- G_s^T lambda
     + J_s, which converges only as fast as the march did. Memory is one vjp of one block. Returns (gradient,
-    adjoint iterations = block vjps). The gradient is as accurate as the steady state is tight."""
-    import scipy.sparse.linalg as sla
+    adjoint iterations = block vjps). The gradient is as accurate as the steady state is tight. Raises RuntimeError if the
+    adjoint solve does not reach `rtol` within its limit or is not finite. The limit is about `max_iter` vjps, in whole restarts
+    for GMRES and with one more to check the result for "fixed". The residual is that of the returned lambda, relative to the
+    right-hand side for GMRES and to the next iterate for "fixed"."""
     from jax.flatten_util import ravel_pytree
     J = lambda s, par: objective(*with_par(cfg, geo, lin, par), s)
     j_s, j_p = jax.grad(J, argnums=(0, 1))(s, par)
     _, vjp = jax.vjp(lambda s, par: block(*with_par(cfg, geo, lin, par), s), s, par)
     b, unravel = ravel_pytree(j_s)
-    count = [0]
-
-    def gt(v):  # G_s^T v on flat vectors
-        count[0] += 1
-        return np.asarray(ravel_pytree(vjp_s(unravel(jnp.asarray(v))))[0])
     vjp_s = jax.jit(lambda v: vjp(v)[0])
-    b = np.asarray(b)
-    if method == "fixed":
-        lam = b
-        while count[0] < max_iter:
-            new = gt(lam) + b
-            done, lam = np.linalg.norm(new - lam) <= rtol * np.linalg.norm(new), new
-            if done:
-                break
-    else:
-        op = sla.LinearOperator((b.size, b.size), matvec=lambda v: v - gt(v), dtype=b.dtype)
-        lam = sla.gmres(op, b, rtol=rtol, restart=restart, maxiter=max_iter // restart + 1)[0]
+    gt = lambda v: np.asarray(ravel_pytree(vjp_s(unravel(jnp.asarray(v))))[0])  # G_s^T v on flat vectors
+    lam, count = _solve_adjoint(gt, np.asarray(b), rtol, max_iter, method, restart)
     g_p = jax.jit(lambda v: vjp(v)[1])(unravel(jnp.asarray(lam)))
-    return jax.tree.map(jnp.add, j_p, g_p), count[0]
+    return jax.tree.map(jnp.add, j_p, g_p), count
 
 
 def window_gradient(cfg: Arc, geo, lin, s: State, objective, par, n):
