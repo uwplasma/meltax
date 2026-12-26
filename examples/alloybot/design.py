@@ -384,12 +384,13 @@ KEYS = ("t", "melt", "skull", "T_top", "T_spot", "P_rad", "P_evap", "P_hearth", 
 
 
 def first_crossing(t, x, level):
-    """First time x(t) reaches ``level``, linearly interpolated between steps; inf if it never does."""
+    """First time x(t) reaches ``level``, linearly interpolated between steps; inf if it never does, nan if it does not
+    before a step that was not solved (nan)."""
     above = x >= level
     i = jnp.argmax(above)
     i0 = jnp.maximum(i - 1, 0)
     frac = jnp.clip((level - x[i0]) / jnp.where(x[i] > x[i0], x[i] - x[i0], 1.0), 0.0, 1.0)
-    return jnp.where(jnp.any(above), jnp.where(i > 0, t[i0] + frac * (t[i] - t[i0]), t[0]), jnp.inf)
+    return jnp.where(jnp.any(above), jnp.where(i > 0, t[i0] + frac * (t[i] - t[i0]), t[0]), jnp.where(jnp.any(jnp.isnan(x)), jnp.nan, jnp.inf))
 
 
 def summarize(hist, t_on, volume, qpk, T_boil=None):

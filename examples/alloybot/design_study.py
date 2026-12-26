@@ -599,7 +599,7 @@ def predict_table():
         for k, name, sc_ in OBS:
             x = np.asarray(o[k]) * sc_
             if k == "t_full":
-                x = x[np.isfinite(x)] if np.isfinite(x).any() else np.array([np.inf])
+                x = np.array([np.inf]) if np.isinf(x).all() else x[~np.isinf(x)]  # a run not solved (nan) makes the row nan
             if k == "melts_fully":
                 rows.append([name, "%.2f" % x.mean(), "-", "h", CHANGES.get("melt", "")])
                 continue
