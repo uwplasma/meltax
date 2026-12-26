@@ -6,7 +6,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from meltax.arc import Arc, advance, arc_grid, block, fields, initial, linearise, ring, sensitivity, setup, solve, step, uniform, window_gradient, with_par
+from meltax.arc import Arc, _solve_adjoint, advance, arc_grid, block, fields, initial, linearise, ring, sensitivity, setup, solve, step, uniform, window_gradient, with_par
 
 TINY = uniform((16, 16, 14), (0.016, 0.016, 0.014))
 
@@ -140,6 +140,54 @@ def test_steady_sensitivities_by_the_adjoint_match_re_converged_finite_differenc
     for k, h, q, adj in (("currents", 1.0, "volts", dv), ("radiation_scale", 0.01, "volts", dv), ("t_anode", 50.0, "t_max", dt)):
         fd = _fd(cfg, k, h, steady)[q]
         assert float(np.ravel(adj[k])[0]) == pytest.approx(float(fd), rel=0.03), (k, q)
+
+
+@pytest.mark.parametrize("limits", [dict(max_iter=20, restart=20), dict(method="fixed", max_iter=5)])
+def test_an_unconverged_adjoint_raises(limits):
+    """GMRES reports the failure itself; the fixed point is judged by its residual."""
+    cfg = Arc(edges=TINY, currents=(100.0,), rtol=1e-10, em_every=10)
+    geo, lin = linearise(cfg, dict(currents=(100.0,)))
+    s, _ = advance(cfg, geo, initial(geo), 200)
+    with pytest.raises(RuntimeError, match="relative residual.*max_iter"):
+        sensitivity(cfg, geo, lin, s, lambda c, g, s: fields(c, g, s.T, s.phi)["volts"], lin[0], **limits)
+
+
+def test_the_adjoint_solve_judges_the_vector_it_returns():
+    """A small step of the fixed point can hide a large residual: here the third entry appears two iterations later."""
+    b, gt = np.array([1.0, 0.0, 0.0]), lambda v: np.array([0.0, 1e-7 * v[0], 1e7 * v[1]])
+    with pytest.raises(RuntimeError, match=r"relative residual of 7.1e-01.* after 2 block vjps"):
+        _solve_adjoint(gt, b, 1e-6, 1, "fixed", 20)
+    lam, vjps = _solve_adjoint(gt, b, 1e-6, 10, "fixed", 20)
+    np.testing.assert_allclose(lam, [1.0, 1e-7, 1.0], rtol=1e-12)
+    assert vjps == 4
+
+
+@pytest.mark.parametrize("size", [1e-310, 1e-200, 1e-150, 1.0, 1e150, 1e200])
+def test_the_adjoint_solve_does_not_depend_on_the_size_of_the_right_hand_side(size):
+    half, b = lambda v: 0.5 * v, np.array([size, 0.0])
+    with pytest.raises(RuntimeError, match="relative residual of 1.4e-01"):  # 1/7
+        _solve_adjoint(half, b, 1e-6, 1, "fixed", 20)
+    for method in ("gmres", "fixed"):
+        lam, vjps = _solve_adjoint(half, b, 1e-6, 100, method, 20)
+        assert vjps > 0 and lam[0] / size == pytest.approx(2.0, rel=2e-6) and lam[1] == 0, method
+
+
+@pytest.mark.parametrize("method", ["gmres", "fixed"])
+def test_the_adjoint_solve_with_a_zero_right_hand_side_and_with_nan(method):
+    lam, _ = _solve_adjoint(lambda v: 0.5 * v, np.zeros(3), 1e-6, 10, method, 20)
+    assert np.all(lam == 0)
+    with pytest.raises(RuntimeError, match="not finite"):
+        _solve_adjoint(lambda v: np.nan * v, np.ones(3), 1e-6, 10, method, 20)
+    with pytest.raises(RuntimeError, match="right-hand side.*not finite"):
+        _solve_adjoint(lambda v: 0.5 * v, np.array([1.0, np.inf]), 1e-6, 10, method, 20)
+
+
+@pytest.mark.parametrize("method", ["gmres", "fixed"])
+def test_the_adjoint_solve_at_the_largest_number(method):
+    largest = np.array([np.finfo(float).max])
+    assert _solve_adjoint(lambda v: 0.0 * v, largest, 1e-6, 100, method, 20)[0] == largest
+    with pytest.raises(RuntimeError, match="too large"):  # 2e308
+        _solve_adjoint(lambda v: 0.5 * v, np.array([1e308]), 1e-6, 100, method, 20)
 
 
 def test_window_gradient_of_a_time_accurate_two_cathode_segment_matches_finite_differences():

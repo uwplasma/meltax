@@ -120,7 +120,8 @@ pass through the field update, the conjugate-gradient solves and the time step. 
 - `sensitivity(cfg, geo, lin, s, objective, par)`: the gradient of `objective` at a steady state $s = G(s, p)$ of one
   field update and its flow steps (`block`), from the adjoint equation $(I - G_s^{\mathsf T})\lambda = J_s$, solved by
   restarted GMRES or by the fixed-point iteration, then $\mathrm dJ/\mathrm dp = J_p + G_p^{\mathsf T}\lambda$. Memory is
-  that of one block. The gradient is only as accurate as the steady state is converged.
+  that of one block. The gradient is only as accurate as the steady state is converged. If the adjoint solve
+  stops at its limit before `rtol` is reached or is not finite, the function raises an error with the residual and the limits.
 - `window_gradient(cfg, geo, lin, s, objective, par, n)`: reverse mode through `n` blocks of a time-accurate run, each
   recomputed (`jax.checkpoint`). For an oscillating arc this is the sensitivity of a finite window, meaningful only
   averaged over whole periods; chaotic records would need shadowing methods, which are not implemented.
