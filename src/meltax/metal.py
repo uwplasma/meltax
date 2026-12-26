@@ -252,13 +252,14 @@ def butler(T, x, A, B, iterations=60):
     gamma = gamma_A + (R T/S_A) ln((1 - x_s)/(1 - x)) = gamma_B + (R T/S_B) ln(x_s/x), molar surface area
     S_i = 1.091 N_A^(1/3) V_i^(2/3) (Tanaka, Hack, Iida & Hara 1996, liquid metals). The surface fraction x_s is bisected in
     logit space; its derivative is that of the implicit function theorem. At x = 0 and 1 the derivative is the one-sided
-    one. Works on jax arrays."""
+    one; outside, value and derivative are those of a constant x. Works on jax arrays."""
     import jax
     import jax.numpy as jnp
 
     g = {e: ELEMENTS[e][4] + ELEMENTS[e][5] * (T - ELEMENTS[e][0]) for e in (A, B)}
     S = {e: 1.091 * 6.02214076e23 ** (1 / 3) * (ELEMENTS[e][2] / ELEMENTS[e][3]) ** (2 / 3) for e in (A, B)}
-    x = x + jax.lax.stop_gradient(jnp.clip(x, 1e-12, 1 - 1e-12) - x)
+    held = jnp.clip(x, 1e-12, 1 - 1e-12)
+    x = jnp.where((x >= 0) & (x <= 1), x + jax.lax.stop_gradient(held - x), held)  # held constant outside 0 to 1
     res = lambda s: g[A] + R_GAS * T / S[A] * jnp.log((1 - s) / (1 - x)) - g[B] - R_GAS * T / S[B] * jnp.log(s / x)  # decreasing in s
 
     def step(i, b):
@@ -270,9 +271,9 @@ def butler(T, x, A, B, iterations=60):
         lo, hi = jax.lax.fori_loop(0, iterations, step, (q - 40.0, q + 40.0), unroll=10)
         return 0.5 * (lo + hi)
 
-    def root(q):  # the same balance for the derivative, finite also where 1 - s rounds to zero; an end of the bracket is a constant
+    def root(q):  # the same balance for the derivative; q is a constant where the bisection ends without a root, at -40 or where 1 - s rounds to zero
         r = g[A] - g[B] - R_GAS * T * ((jax.nn.softplus(q) + jnp.log(1 - x)) / S[A] - (jax.nn.softplus(-q) + jnp.log(x)) / S[B])
-        return jnp.where(jnp.abs(q) < 39.9, r, q)
+        return jnp.where((q > -39.9) & (1 / (1 + jnp.exp(-q - 0.1)) < 1), r, q)
 
     s = 1 / (1 + jnp.exp(-jax.lax.custom_root(root, jnp.zeros_like(x * T), bisect, lambda f, y: y / f(jnp.ones_like(y)))))
     # the two sides are equal at the root; take the one whose logarithm is better conditioned

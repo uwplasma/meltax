@@ -495,6 +495,7 @@ def test_butler_derivatives_match_differences(B):
         one = (4 * f(2900.0, x0 + h) - f(2900.0, x0 + 2 * h) - 3 * f(2900.0, x0)) / (2 * h)
         for mode in (jax.jacfwd, jax.grad):
             assert float(mode(f, 1)(2900.0, x0)) == pytest.approx(float(one), rel=1e-3)
+            assert float(mode(f, 1)(2900.0, x0 - 1e3 * h)) == 0.0  # the value is held outside 0 to 1
 
 
 def test_alloy_flow_derivative_includes_the_surface_tension():
@@ -516,13 +517,20 @@ def test_alloy_flow_derivative_includes_the_surface_tension():
     assert float(jax.jit(jax.grad(energy))(1.0)) == pytest.approx(diff, rel=1e-5)
 
 
-def test_butler_derivatives_are_finite_where_the_bisection_ends_at_its_bracket():
+@pytest.mark.parametrize("B", ["Nb", "Al"])
+def test_butler_derivatives_where_the_bisection_ends_without_a_root(B):
     import jax
 
-    for B in ("Nb", "Al"):  # at 60 K the surface of a dilute alloy is purer than the bracket allows
-        for x in (0.0, 1e-9, 1 - 1e-9, 1.0):
-            for mode in (jax.jacfwd, jax.grad):
-                assert np.isfinite(mode(lambda T, x: M.butler(T, x, "Ti", B), (0, 1))(60.0, x)).all()
+    # at 40 K the surface is purer than the bisection can resolve; its fraction is a constant there
+    f = lambda T, x: M.butler(T, x, "Ti", B)
+    for x in (1e-6, 0.3, 0.7):
+        dT, dx = 1e-3, 1e-2 * x
+        diff = (f(40.0 + dT, x) - f(40.0 - dT, x)) / (2 * dT), (f(40.0, x + dx) - f(40.0, x - dx)) / (2 * dx)
+        for mode in (jax.jacfwd, jax.grad):
+            np.testing.assert_allclose(mode(f, (0, 1))(40.0, x), diff, rtol=1e-3)
+    for x in (0.0, 1.0):
+        for mode in (jax.jacfwd, jax.grad):
+            assert np.isfinite(mode(f, (0, 1))(40.0, x)).all()
 
 
 def test_ideal_lens_and_butler_reduce_to_the_pure_elements():
