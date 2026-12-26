@@ -727,3 +727,22 @@ def test_advance_warns_once_of_faces_at_the_temperature_limit():
             pool.advance(s, 1e-4, 1)
     said = [str(w.message) for w in seen if "temperature limit" in str(w.message)]
     assert len(said) == 1 and "of the arc heat" in said[0], said
+
+
+def test_a_face_just_below_the_temperature_limit_keeps_its_derivative():
+    pool, s = _hot_pool(("Ti", "Nb"), 115.0)
+    T, f = pool.thermo(s["h"], s["c"])
+    k = pool.conductivity(T, f, s["U"])
+
+    @jax.jit
+    def hottest(a):
+        par = dict(current=a, arc_efficiency=1.0, h_contact=1.0, conductivity=1.0)
+        return jnp.max(jnp.where(pool.metal[..., -1] > 0, pool.surface(T, k, s["t"], par=par, c=s["c"])[0], 0.0))
+
+    limit = M.T_BOIL + 500.0
+    at = brentq(lambda a: float(hottest(a)) - (limit - 5.0), 0.05, 1.0, xtol=1e-12)  # 5 K below the limit
+    slope = float(hottest(at + 1e-5) - hottest(at - 1e-5)) / 2e-5
+    assert slope > 100.0
+    for diff in (jax.jacfwd, jax.jacrev):
+        assert float(diff(hottest)(at)) == pytest.approx(slope, rel=1e-6)
+        assert float(hottest(1.0)) == limit and float(diff(hottest)(1.0)) == 0.0
