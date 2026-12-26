@@ -1,5 +1,6 @@
 """Verification of meltax.pool against closed-form answers."""
 import gc
+import warnings
 
 import jax
 import jax.numpy as jnp
@@ -672,3 +673,19 @@ def test_the_step_ratio_works_in_batches_and_a_plain_gradient_warns():
     pool, par, dt, _ = _heat_and_ratio(False)
     with pytest.warns(UserWarning, match="exceeds the solver's recommended step"):
         jax.grad(lambda c: pool.advance(par(c), 10 * dt, 1)["h"].sum())(1.0)
+
+
+@pytest.mark.parametrize("alloy, T, warned", [(("Ti", "Nb"), (1800.0, 2400.0), True), (("Ti", "Nb"), (2400.0, 2400.0), False), (None, (1500.0, 2400.0), False)])
+def test_an_alloy_run_with_a_front_warns_that_the_composition_near_it_is_not_reliable(capsys, alloy, T, warned):
+    H = 4e-3
+    pool = P.Pool(4e-3, H, P.electrodes(H, n=1), lambda t: jnp.zeros(1), n=6, flow=False, film=None, alloy=alloy)
+    c = 0.3 * pool.metal if alloy else 0.0 * pool.metal
+    s = pool.init(300.0)
+    s = dict(s, c=c, h=pool.enthalpy(jnp.where(pool.g["Z"] < 0.5 * H, *T), c if alloy else None))
+    with warnings.catch_warnings(record=True) as seen:
+        warnings.simplefilter("always")
+        pool.advance(s, 1e-5, 1)
+    assert any("melting or freezing front" in str(w.message) for w in seen) == warned
+    for _ in range(2):
+        s = pool.run(s, 1e-4)
+    assert capsys.readouterr().out.count("melting or freezing front") == (1 if warned else 0)  # once per pool
