@@ -276,15 +276,24 @@ def time_grid(t_end, dt0=2e-3, growth=1.06, dt_max=0.25, cut=1):
     return np.repeat(d[d > 1e-12] / cut, cut)
 
 
+def arc_steps(t_on, t_end, cut=1):
+    """The steps of ``time_grid`` with one more step end, at ``t_on``: the arc is on for whole steps only, and the state at arc-off is
+    that of a step, continuous in t_on and with its derivative. Step ends closer to t_on than 1e-6 s are moved that far away."""
+    end = jnp.cumsum(jnp.asarray(time_grid(t_end, cut=cut)))
+    x = jnp.clip(t_on, 1e-4, end[-1])
+    end = jnp.where(end < x, jnp.minimum(end, x - 1e-6), jnp.maximum(end, x + 1e-6))
+    return jnp.diff(jnp.sort(jnp.append(end, x)), prepend=0.0)
+
+
 def current_scale(ratios, t_on, exponent, t_end, cut=1):
     """``scale`` of ``column`` for a current with equal pieces over the arc time ``t_on``: ``ratios`` to the reference current,
     raised to ``exponent``, averaged over the part of each step with the arc on. Zero after ``t_on``."""
-    hi = jnp.cumsum(jnp.asarray(time_grid(t_end, cut=cut)))
+    hi = jnp.cumsum(arc_steps(t_on, t_end, cut))
     lo = jnp.concatenate([jnp.zeros(1), hi[:-1]])
     edges = jnp.linspace(0.0, 1.0, len(ratios) + 1) * t_on
     overlap = jnp.maximum(0.0, jnp.minimum(hi[:, None], edges[1:]) - jnp.maximum(lo[:, None], edges[:-1]))
     on = jnp.sum(overlap, axis=1)
-    return jnp.where(on > 0, overlap @ ratios**exponent / jnp.where(on > 0, on, 1.0), 0.0)
+    return jnp.where(on > 1e-9, overlap @ ratios**exponent / jnp.where(on > 1e-9, on, 1.0), 0.0)  # 1e-9 s: rounding of the step ends
 
 
 @partial(jax.jit, static_argnames=("t_end", "n", "cut"))
@@ -297,7 +306,7 @@ def column(R, H, power, q_peak, n_spots, a_spot, t_on, p, t_end=150.0, n=32, T0=
     the Marangoni superheat, pinned at the boiling point where the excess would exceed it (the boiling-limited
     evaporation of metal.evaporation takes the rest); radiation by metal.radiation with the liquid emittance p["emissivity"]; the side radiates per
     cell; the base sees h, rising to p["h_liquid"] (default h) where the bottom is molten, plus the seat resistance. ``scale`` (one number or
-    one per step of time_grid(t_end, cut=cut)) multiplies power and q_peak, for a current that changes in time; steps with ``scale == 0`` have zero spot
+    one per step of arc_steps(t_on, t_end, cut)) multiplies power and q_peak, for a current that changes in time; steps with ``scale == 0`` have zero spot
     superheat (dTs = 0). Returns one row per step (KEYS)."""
     nu = NU if nu is None else nu
     dz, A, rho, Tw = H / n, jnp.pi * R**2, V["rho"], V["T_water"]
@@ -375,7 +384,7 @@ def column(R, H, power, q_peak, n_spots, a_spot, t_on, p, t_end=150.0, n=32, T0=
                          jnp.sum(f * T) / jnp.maximum(jnp.sum(f), 1e-9), on, err, rho * dz * A * jnp.sum(enthalpy(T))])
         return (T, t + dt), out
 
-    steps = jnp.asarray(time_grid(t_end, cut=cut))
+    steps = arc_steps(t_on, t_end, cut)
     _, hist = jax.lax.scan(step, (jnp.full(n, T0), jnp.zeros(())), (steps, jnp.broadcast_to(scale, steps.shape)))
     return hist
 
@@ -399,7 +408,7 @@ def summarize(hist, t_on, volume, qpk, T_boil=None):
     step of the column was not solved."""
     H = dict(zip(KEYS, hist.T))
     dt = jnp.diff(jnp.concatenate([jnp.zeros(1), H["t"]]))
-    i_on = jnp.argmin(jnp.abs(H["t"] - t_on))
+    i_on = jnp.maximum(jnp.sum(H["on"] > 0.5) - 1, 0)  # "at arc-off": the step that ends there (arc_steps)
     at = lambda k: H[k][i_on]
     mass, w_al = V["rho"] * volume, WT_AL
     lost = jnp.minimum(jnp.sum(H["mass_rate"] * dt), mass)
@@ -409,8 +418,7 @@ def summarize(hist, t_on, volume, qpk, T_boil=None):
     t_liq = jnp.sum(dt * H["on"] * H["melt"])
     tmix = jnp.where(uM > 0, TH.mixing_time(jnp.maximum(at("melt") * volume ** (1 / 3), 1e-4), jnp.maximum(uM, 1e-9), 5e-9), jnp.inf)
     mixed = jnp.clip(at("melt") * (1 - jnp.exp(-t_liq / tmix)), 1e-3, 0.999)
-    i10 = jnp.argmin(jnp.abs(H["t"] - (t_on + 10.0)))
-    i30 = jnp.argmin(jnp.abs(H["t"] - (t_on + 30.0)))
+    cool = lambda s: jnp.interp(t_on + s, H["t"], H["T_top"])  # top temperature s seconds after arc-off
     t_full = first_crossing(H["t"], -H["skull"], -FULL)  # first time the skull is FULL thin
     Tb = jnp.inf if T_boil is None else T_boil
     out = dict(melt=at("melt"), melt_max=jnp.max(H["melt"]), skull_min=jnp.min(H["skull"]), t_full=t_full, melts_fully=jnp.isfinite(t_full).astype(float),
@@ -419,7 +427,7 @@ def summarize(hist, t_on, volume, qpk, T_boil=None):
                 P_rad=at("P_rad"), P_evap=at("P_evap"), P_hearth=at("P_hearth"), P_side=at("P_side"), al_mg=al * 1e6, mass_mg=lost * 1e6,
                 d_al_wt=100 * (al - w_al * lost) / jnp.maximum(mass - lost, 1e-12), loss_capped=(jnp.sum(H["mass_rate"] * dt) >= mass).astype(float),
                 u_M=uM * hot, t_mix=tmix, efolds=t_liq / tmix, flips=jnp.where(jnp.log(0.01) / jnp.log1p(-mixed) > FLIP_CAP, jnp.inf, jnp.log(0.01) / jnp.log1p(-mixed)),
-                T_cool10=jnp.minimum(H["T_top"][i10], Tb), T_cool30=jnp.minimum(H["T_top"][i30], Tb), residual=jnp.max(H["residual"]),
+                T_cool10=jnp.minimum(cool(10.0), Tb), T_cool30=jnp.minimum(cool(30.0), Tb), residual=jnp.max(H["residual"]),
                 T_top_raw=jnp.max(H["T_top"]))
     solved = jnp.all(jnp.isfinite(hist))
     return {k: jnp.where(solved, v, jnp.nan) for k, v in out.items()}

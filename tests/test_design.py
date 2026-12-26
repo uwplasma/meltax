@@ -164,3 +164,36 @@ def test_a_crossing_counts_only_before_an_unsolved_step():
     t, nan = jnp.arange(4.0), jnp.nan
     cross = lambda *x: float(D.first_crossing(t, jnp.array(x), 1.0))
     assert cross(0.0, 0.5, 1.5, nan) == 1.5 and np.isnan(cross(0.0, 0.5, nan, nan)) and cross(0.0, 0.2, 0.4, 0.6) == np.inf
+
+
+def test_values_at_arc_off_do_not_jump_with_the_arc_time():
+    """A step ends at arc-off; read after a step with the arc on for a part, the hearth power is too low."""
+    out = [D.predict(NOM, volume=3.4e-6, t_on=t, t_end=40.0, n=16) for t in (19.8, 19.9, 20.0, 20.1)]
+    for k in ("P_hearth", "T_top", "T_spot", "melt"):
+        v = np.array([float(o[k]) for o in out])
+        assert np.ptp(v) < 1e-3 * v.mean(), (k, v)
+
+
+@pytest.mark.parametrize("t_on", [3.93, 6.9])
+def test_values_at_arc_off_have_their_derivative_in_the_arc_time(t_on):
+    f = lambda t: jnp.stack([D.predict(NOM, volume=3.4e-6, t_on=t, t_end=40.0, n=16)[k] for k in ("melt", "P_hearth", "T_top", "T_cool10")])
+    slope, h = np.asarray(jax.jvp(f, (t_on,), (1.0,))[1]), 1e-5
+    assert slope == pytest.approx(np.asarray(f(t_on + h) - f(t_on - h)) / (2 * h), rel=1e-3) and (np.abs(slope) > 0).all()
+
+
+def test_values_at_arc_off_are_continuous_across_the_step_ends():
+    """The state is. The hearth power takes the conductivity at the start of the step, so it jumps by that time error (0.5 W
+    here), which falls with the step; read after a step cut by arc-off it was hundreds of watts off."""
+    f = jax.jit(jax.vmap(lambda t: jnp.stack([D.predict(NOM, volume=3.4e-6, t_on=t, t_end=40.0, n=16)[k] for k in ("melt", "T_top", "P_hearth")])))
+    ends = np.cumsum(D.time_grid(40.0))
+    ends = ends[(ends > 6.0) & (ends < 8.0)]
+    assert (np.abs(f(ends + 3e-6) - f(ends - 3e-6)).max(0) < [1e-4, 0.1, 5.0]).all()
+
+
+@pytest.mark.parametrize("t_on", [0.0, 1e-5, 2e-3, 12.0, 40.0 - 1e-9, 40.0, 1e9])
+def test_every_step_has_a_length(t_on):
+    d = np.asarray(D.arc_steps(t_on, 40.0))
+    assert d.min() > 0.9e-6 and d.sum() == pytest.approx(40.0, abs=2e-6)
+    ends = np.cumsum(d)
+    assert not 1e-4 <= t_on <= 40.0 or np.abs(ends - t_on).min() < 1e-9
+    assert all(np.isfinite(float(v)) for k, v in D.predict(NOM, volume=3.4e-6, t_on=t_on, t_end=40.0, n=16).items() if k in ("melt", "P_hearth", "T_top", "T_cool10"))
