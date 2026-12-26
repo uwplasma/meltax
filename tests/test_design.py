@@ -126,3 +126,41 @@ def test_current_for_full_melt_falls_with_arc_time_and_is_inside_the_bracket():
         assert float(D.predict(NOM, currents=(hi,) * 4, volume=vol, t_on=5.0, t_end=35.0, n=16)["skull_min"]) > D.FULL
     skull = lambda c: float(D.predict(NOM, currents=(c,) * 4, volume=vol, t_on=30.0, t_end=60.0, n=16)["skull_min"])
     assert skull(I[1] * 1.01) <= D.FULL < skull(I[1] * 0.95)
+
+
+# Two inputs from inside the prior at which the bottom cell melts within one step. Plain Newton steps go back and forth across
+# the melting range without end (first) or need more than 6 sweeps (second); 6 of them leave 1730 K and 122 K
+STIFF = [(189.5, 4, 5.51e-7, dict(h=551.0, qa=1.25, width=1.06, eta=0.854, emissivity=0.299, tilt=44.7, gap=0.00493, r_tip=0.00544, pressure=63600.0,
+                                  film=0.00265, spot=1.0, h_liquid=73700.0, nu=11.2, chi=0.406)),
+         (173.3, 3, 5.35e-7, dict(h=2670.0, qa=0.728, width=1.24, eta=0.885, emissivity=0.268, tilt=39.4, gap=0.00748, r_tip=0.00406, pressure=88400.0,
+                                  film=0.000393, spot=0.812, h_liquid=80000.0, nu=15.9, chi=0.602))]
+
+
+@pytest.mark.parametrize("amps,electrodes,volume,p", STIFF)
+def test_every_step_is_solved_when_the_bottom_cell_melts_within_one(amps, electrodes, volume, p):
+    f = lambda x: D.predict(dict(p, h_liquid=p["h_liquid"] * jnp.exp(x)), currents=(amps,) * electrodes + (0.0,) * (4 - electrodes), volume=volume, **KW)
+    assert float(f(0.0)["residual"]) < 1e-6
+    hearth = lambda x: f(x)["P_hearth"]
+    fd = (hearth(1e-5) - hearth(-1e-5)) / 2e-5
+    assert np.isclose(float(jax.grad(hearth)(0.0)), float(fd), rtol=1e-4)
+
+
+def test_an_unsolved_step_gives_nan_and_no_number(monkeypatch):
+    """No input of the prior is known to need it, so the cap on the sweeps is lowered."""
+    from alloybot import schedule as S
+
+    monkeypatch.setattr(D, "NEWTON", 1)
+    jax.clear_caches()  # the cap is fixed when the column is compiled
+    out = D.predict(NOM, t_on=5.0, t_end=7.0, n=16)
+    assert all(np.isnan(float(out[k])) for k in ("melt", "skull_min", "t_full", "t_full_or_ton", "melts_fully", "T_top", "P_hearth", "al_mg", "boils"))
+    times = S.arc_times({k: jnp.stack([v, v]) for k, v in NOM.items()}, 3.4e-6, 115.0)
+    monkeypatch.undo()
+    jax.clear_caches()
+    assert np.isnan(times).all() and np.isnan(S.quantile(times, 0.5))
+    assert np.isnan(float(D.edge(lambda x: jnp.nan, 1.0, 2.0)))
+
+
+def test_a_crossing_counts_only_before_an_unsolved_step():
+    t, nan = jnp.arange(4.0), jnp.nan
+    cross = lambda *x: float(D.first_crossing(t, jnp.array(x), 1.0))
+    assert cross(0.0, 0.5, 1.5, nan) == 1.5 and np.isnan(cross(0.0, 0.5, nan, nan)) and cross(0.0, 0.2, 0.4, 0.6) == np.inf

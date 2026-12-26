@@ -46,7 +46,8 @@ FULL = 1.0e-3  # m: the button counts as melted through once its solid skull is 
 # the hearth. With two-state contact the bottom cell settles part-molten, so the skull of the column shrinks with the cell
 # toward the thin steady value; a threshold on the melt fraction (formerly 0.965) moved with the grid, 1 mm is resolved by
 # the 16-cell column (cells 0.67-0.77 mm for 3.4-25 cm3). Mirrored in web.js (D.dsn.FULL).
-NEWTON = 6  # Newton sweeps per implicit step; the residual left, in kelvin, is the 'residual' column of the history
+NEWTON = 50  # cap on the Newton sweeps of an implicit step, which stops after a Newton step below 1e-6 K (3 sweeps on average, 9 at most in 1000 random runs)
+UNSOLVED = 1e-3  # K: a step with a larger residual (the 'residual' column of the history) gives nan from there on
 NU_FILE = RES / "design" / "nu.json"  # liquid conductivity multiplier standing in for convection, fitted by examples/alloybot/design_study.py
 NU = json.loads(NU_FILE.read_text())["nu"] if NU_FILE.exists() else 3.0  # 3.0: the fit of 2026-12
 DROP_VOLUMES = np.array([0.5, 1.0, 2.0, 3.4, 5.0, 7.0, 10.0, 14.0, 20.0, 25.0, 35.0, 50.0]) * 1e-6
@@ -291,7 +292,7 @@ def column(R, H, power, q_peak, n_spots, a_spot, t_on, p, t_end=150.0, n=32, T0=
     """Transient 1-D balance of a cylinder button (radius R, height H) under ``power`` W landed while t < t_on.
 
     Cells in height, temperature as the unknown with the enthalpy of ``enthalpy``; implicit Euler, conductivity taken at
-    the start of each step, NEWTON damped Newton sweeps on the tridiagonal Jacobian. Liquid conductivity is nu * k_liq
+    the start of each step, Newton on the tridiagonal Jacobian, differentiated at the solution (``jax.lax.custom_root``). Liquid conductivity is nu * k_liq
     (convection); the top radiates and evaporates at the cell temperature, and the ``n_spots`` spots of radius a_spot at
     the Marangoni superheat, pinned at the boiling point where the excess would exceed it (the boiling-limited
     evaporation of metal.evaporation takes the rest); radiation by metal.radiation with the liquid emittance p["emissivity"]; the side radiates per
@@ -346,15 +347,26 @@ def column(R, H, power, q_peak, n_spots, a_spot, t_on, p, t_end=150.0, n=32, T0=
         on = jnp.clip((t_on - t) / dt, 0.0, 1.0)  # share of the step with the arc on (differentiable in t_on)
         k, h0, sp = kcell(T0_), enthalpy(T0_), spots(T0_, dTs)
         res = lambda T: rho * dz * (enthalpy(T) - h0) / dt - rhs(T, k, on, sp, s)[0]
-        def newton(_, T):  # one Newton sweep with a three-point backtracking on the largest residual
-            cols = jnp.stack([jax.jvp(res, (T,), ((idx % 3 == c).astype(float),))[1] for c in range(3)])
+        def solve(f, y):  # x of f(x) = y for a linear tridiagonal f
+            cols = jnp.stack([f((idx % 3 == c).astype(float)) for c in range(3)])
             pick = lambda off: cols[(idx + off) % 3, idx]  # J[i, i+off] sits in the column coloured (i+off) % 3
-            dT = zsolve(res(T), pick(-1), pick(0), pick(1))
-            trial = T[None] - jnp.array([1.0, 0.5, 0.25])[:, None] * jnp.clip(dT, -500.0, 500.0)[None]
-            return trial[jnp.argmin(jax.vmap(lambda x: jnp.max(jnp.abs(res(x))))(trial))]
+            return zsolve(y, pick(-1), pick(0), pick(1))
 
-        T = jax.lax.fori_loop(0, NEWTON, newton, T0_)
+        def newton(f, T):
+            """The enthalpy and the hearth contact of a cell are steep between T_sol and T_liq and flat outside. A plain step
+            from one flat side lands on the other and back, without end; so a cell stops at each of the two on its way."""
+            def sweep(c):
+                T, _, i = c
+                r, J = jax.linearize(f, T)
+                dT = -solve(J, r)
+                lo = jnp.where(T > V["T_liq"], V["T_liq"], jnp.where(T > V["T_sol"], V["T_sol"], -jnp.inf))
+                hi = jnp.where(T < V["T_sol"], V["T_sol"], jnp.where(T < V["T_liq"], V["T_liq"], jnp.inf))
+                return jnp.clip(T + jnp.clip(dT, -500.0, 500.0), lo, hi), jnp.max(jnp.abs(dT)), i + 1
+            return jax.lax.while_loop(lambda c: (c[1] > 1e-6) & (c[2] < NEWTON), sweep, (T, jnp.inf, 0))[0]
+
+        T = jax.lax.custom_root(res, T0_, newton, solve)
         err = jnp.max(jnp.abs(res(T))) * dt / (rho * dz * V["cp_liq"])  # left-over residual in kelvin
+        T = jnp.where(err < UNSOLVED, T, jnp.nan)
         f = jnp.clip(melt_fraction(T), 0, 1)
         _, base, side = rhs(T, k, on, sp, s)
         rad, ev, al, mt, _ = losses(T, sp)
@@ -372,17 +384,19 @@ KEYS = ("t", "melt", "skull", "T_top", "T_spot", "P_rad", "P_evap", "P_hearth", 
 
 
 def first_crossing(t, x, level):
-    """First time x(t) reaches ``level``, linearly interpolated between steps; inf if it never does."""
+    """First time x(t) reaches ``level``, linearly interpolated between steps; inf if it never does, nan if it does not
+    before a step that was not solved (nan)."""
     above = x >= level
     i = jnp.argmax(above)
     i0 = jnp.maximum(i - 1, 0)
     frac = jnp.clip((level - x[i0]) / jnp.where(x[i] > x[i0], x[i] - x[i0], 1.0), 0.0, 1.0)
-    return jnp.where(jnp.any(above), jnp.where(i > 0, t[i0] + frac * (t[i] - t[i0]), t[0]), jnp.inf)
+    return jnp.where(jnp.any(above), jnp.where(i > 0, t[i0] + frac * (t[i] - t[i0]), t[0]), jnp.where(jnp.any(jnp.isnan(x)), jnp.nan, jnp.inf))
 
 
 def summarize(hist, t_on, volume, qpk, T_boil=None):
     """Scalar outputs of one cycle from a ``column`` history. Losses are capped at what the button holds, surface
-    temperatures at the boiling point (``boils`` flags where the cap acts), superheat is zero without liquid."""
+    temperatures at the boiling point (``boils`` flags where the cap acts), superheat is zero without liquid. All are nan if a
+    step of the column was not solved."""
     H = dict(zip(KEYS, hist.T))
     dt = jnp.diff(jnp.concatenate([jnp.zeros(1), H["t"]]))
     i_on = jnp.argmin(jnp.abs(H["t"] - t_on))
@@ -399,7 +413,7 @@ def summarize(hist, t_on, volume, qpk, T_boil=None):
     i30 = jnp.argmin(jnp.abs(H["t"] - (t_on + 30.0)))
     t_full = first_crossing(H["t"], -H["skull"], -FULL)  # first time the skull is FULL thin
     Tb = jnp.inf if T_boil is None else T_boil
-    return dict(melt=at("melt"), melt_max=jnp.max(H["melt"]), skull_min=jnp.min(H["skull"]), t_full=t_full, melts_fully=jnp.isfinite(t_full).astype(float),
+    out = dict(melt=at("melt"), melt_max=jnp.max(H["melt"]), skull_min=jnp.min(H["skull"]), t_full=t_full, melts_fully=jnp.isfinite(t_full).astype(float),
                 t_full_or_ton=jnp.where(jnp.isfinite(t_full), t_full, t_on), skull=at("skull"), T_top=jnp.minimum(at("T_top"), Tb),
                 T_spot=jnp.minimum(at("T_spot"), Tb), superheat=jnp.where(at("melt") > 0.01, jnp.maximum(at("T_liquid") - V["T_liq"], 0.0), 0.0),
                 P_rad=at("P_rad"), P_evap=at("P_evap"), P_hearth=at("P_hearth"), P_side=at("P_side"), al_mg=al * 1e6, mass_mg=lost * 1e6,
@@ -407,6 +421,8 @@ def summarize(hist, t_on, volume, qpk, T_boil=None):
                 u_M=uM * hot, t_mix=tmix, efolds=t_liq / tmix, flips=jnp.where(jnp.log(0.01) / jnp.log1p(-mixed) > FLIP_CAP, jnp.inf, jnp.log(0.01) / jnp.log1p(-mixed)),
                 T_cool10=jnp.minimum(H["T_top"][i10], Tb), T_cool30=jnp.minimum(H["T_top"][i30], Tb), residual=jnp.max(H["residual"]),
                 T_top_raw=jnp.max(H["T_top"]))
+    solved = jnp.all(jnp.isfinite(hist))
+    return {k: jnp.where(solved, v, jnp.nan) for k, v in out.items()}
 
 
 @partial(jax.jit, static_argnames=("t_end", "n"))
@@ -425,7 +441,7 @@ def predict(p, currents=(115.0,) * 4, t_on=120.0, volume=3.4e-6, t_end=150.0, n=
     u_L = jnp.maximum(TH.lorentz_speed_ring(jnp.sum(I), ns, V.get("sigma_j"), a["foot"], V["rho"]), TH.lorentz_speed(jnp.sum(I) / ns, V.get("sigma_j"), V["rho"]))
     return dict(out, landed=a["landed"], capture=a["capture"], P_anode=jnp.sum(a["Q"]), volts=jnp.sum(a["volts"] * I) / jnp.maximum(jnp.sum(I), 1e-9),
                 P_electrode=a["electrode"], q_peak=jnp.max(a["q_peak"]), u_L=u_L,
-                boils=(jnp.maximum(out["T_top_raw"], out["T_spot"]) >= Tb - 1.5).astype(float), T_boil=Tb)
+                boils=(jnp.maximum(out["T_top_raw"], out["T_spot"]) >= Tb - 1.5).astype(float) + 0 * out["residual"], T_boil=Tb)
 
 
 I_BOUNDS = (20.0, 800.0)  # bisection bracket of the current per electrode (A) in current_for_full_melt
@@ -435,8 +451,9 @@ def edge(fun, lo, hi, it=14, up=True):
     """Edge of full melt by bisection; ``up``: full melt below the edge (volume), else above it (current)."""
     for _ in range(it):
         mid = 0.5 * (lo + hi)
-        ok = (fun(mid) <= FULL) == up  # fun: the thinnest skull of the cycle
-        lo, hi = jnp.where(ok, mid, lo), jnp.where(ok, hi, mid)
+        skull = fun(mid)  # the thinnest of the cycle; nan (a step not solved) makes the edge nan
+        ok = (skull <= FULL) == up
+        lo, hi = jnp.where(ok, mid, lo) + 0 * skull, jnp.where(ok, hi, mid) + 0 * skull
     return 0.5 * (lo + hi)
 
 
