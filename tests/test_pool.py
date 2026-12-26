@@ -186,6 +186,22 @@ def _faces(scale, flux, iterations=30):
     return pool, metal, lambda x, conductivity=1.0: pool.surface(T, conductivity * k, 0.0, iterations=iterations, par=dict(par, arc_efficiency=x))[0], lambda x: jax.jvp(lambda s: s - T[..., -1] - (arc - pool.loss(s)) * c, (x,), (jnp.ones_like(x),))[1]
 
 
+def test_the_face_temperature_without_arc_is_the_root_in_the_melting_range():
+    """A cooling face radiates more as it solidifies: its temperature against bisection on [300 K, T_top]."""
+    pool, metal, _, _ = _faces(1.0, 0.0)
+    T, f = pool.thermo(pool.enthalpy(jnp.full(pool.metal.shape, 1500.0)))
+    k = pool.conductivity(T, f)
+    c = 0.5 * pool.d[2][-1] / jnp.where(k[..., -1] > 0, k[..., -1], 1.0)
+    top = jnp.asarray(np.linspace(1850.0, 1960.0, metal.size).reshape(metal.shape))
+    a, b = jnp.full(metal.shape, 300.0), top
+    for _ in range(60):
+        m = 0.5 * (a + b)
+        high = m - top + pool.loss(m) * c > 0
+        a, b = jnp.where(high, a, m), jnp.where(high, m, b)
+    Ts = pool.surface(T.at[..., -1].set(jnp.where(metal, top, 300.0)), k, 0.0)[0]
+    np.testing.assert_allclose(np.asarray(Ts)[metal], np.asarray(a)[metal], rtol=0, atol=1e-3)
+
+
 def test_the_face_temperature_has_the_right_derivative_in_the_melting_range():
     """Between T_sol and T_liq the emissivity falls, the slope of the face balance is below 1 and still sets the derivative."""
     pool, metal, face, slope = _faces(1.0, 5e6)
