@@ -689,3 +689,41 @@ def test_an_alloy_run_with_a_front_warns_that_the_composition_near_it_is_not_rel
     for _ in range(2):
         s = pool.run(s, 1e-4)
     assert capsys.readouterr().out.count("melting or freezing front") == (1 if warned else 0)  # once per pool
+
+
+def _hot_pool(alloy, amperes):
+    H = 8e-3
+    pool = P.Pool(8e-3, H, P.electrodes(H), lambda t: jnp.full(4, amperes), n=8, flow=False, film=1e-3, alloy=alloy, h_contact=1e3, h_liquid=3e4)
+    c = 0.97 * pool.metal  # nearly pure niobium hardly evaporates, so a strong arc takes the face to the limit
+    s = dict(pool.init(1900.0), c=c, h=pool.enthalpy(2900.0 + 400.0 * (pool.g["Z"] / H) ** 2, c if alloy else None))
+    return pool, s
+
+
+@pytest.mark.parametrize("alloy, amperes, limited", [(("Ti", "Nb"), 115.0, True), (("Ti", "Nb"), 30.0, False), (None, 115.0, False)])
+@pytest.mark.parametrize("steps", [1, pytest.param(100, marks=pytest.mark.slow)])
+def test_derivatives_hold_with_faces_at_the_temperature_limit(alloy, amperes, limited, steps):
+    pool, s = _hot_pool(alloy, amperes)
+    dt, dV = 0.4 * float(pool.timestep(s)), pool.d[0] * pool.d[1] * pool.d[2] * pool.metal
+
+    @jax.jit
+    def out(a):
+        e = dict(s, par=dict(current=a, arc_efficiency=1.0, h_contact=1.0, conductivity=1.0))
+        e = jax.lax.fori_loop(0, steps, lambda i, x: P.ssprk3(pool.euler, x, dt), e)
+        return jnp.stack([(e["h"] * dV).sum() / dV.sum(), (pool.thermo(e["h"], e["c"])[0] * dV).sum() / dV.sum()])
+
+    faces = int(pool.at_limit(s)[0])
+    print("faces at the limit", faces)
+    assert (faces > 0) == limited
+    slope = (np.asarray(out(1 + 1e-4)) - np.asarray(out(1 - 1e-4))) / 2e-4
+    np.testing.assert_allclose(jax.jacfwd(out)(1.0), slope, rtol=1e-5)
+    np.testing.assert_allclose(jax.jacrev(out)(1.0), slope, rtol=1e-5)
+
+
+def test_advance_warns_once_of_faces_at_the_temperature_limit():
+    pool, s = _hot_pool(("Ti", "Nb"), 115.0)
+    with warnings.catch_warnings(record=True) as seen:
+        warnings.simplefilter("always")
+        for _ in range(2):
+            pool.advance(s, 1e-4, 1)
+    said = [str(w.message) for w in seen if "temperature limit" in str(w.message)]
+    assert len(said) == 1 and "of the arc heat" in said[0], said

@@ -57,6 +57,13 @@ map, and $\mathbf B$ from all currents, including the electrode rods, by Biot-Sa
   front even where it is at rest: in a uniform Ti-30Nb column with a resting front, the solid beside the melt reaches 0.53 Nb
   by weight in 60 s on 0.125 mm cells, although 0.40 is the most that can freeze from that melt. A run prints a warning
   when it holds both solid metal and melt. Runs without `alloy` are not affected.
+- The surface temperature is limited to 500 K above the boiling point of Ti-6Al-4V (4085 K). At a face that reaches the limit the
+  heat balance is not met: heat the face neither conducts nor loses by radiation and evaporation drops out of the metal. The values
+  there are not reliable. In a Ti-30Nb button on 8 cells at 115 A without flow, 40 % of the arc heat drops out this way after 33 s.
+  `Pool.run` and `Pool.advance` warn with the number of faces and the share of the arc heat. Derivatives
+  take the limit as a constant; where a face reaches or leaves it, only one-sided derivatives exist.
+- Without flow nothing mixes the top cells of an alloy. In the same button titanium evaporates until the hottest cell is 99 % niobium,
+  which hardly evaporates at the limit, so the surface loses its cooling. Alloy runs of many seconds need the flow.
 
 ## Free surface
 
