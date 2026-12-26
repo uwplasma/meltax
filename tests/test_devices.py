@@ -1,5 +1,5 @@
-"""One case split over devices (Arc.devices) and several cases side by side (sweep), on emulated CPU devices: 2, and 4 for
-what only shows when the mesh is split more ways than it divides."""
+"""One case split over devices (Arc.devices) and several cases side by side (sweep), on 4 emulated CPU devices, which
+do not divide the mesh."""
 import os
 import subprocess
 import sys
@@ -24,22 +24,12 @@ from meltax.coupled import _arc_maps
 
 assert len(jax.devices()) == 4
 one = Arc(edges=uniform((15, 14, 12), (0.024, 0.024, 0.018)), rtol=1e-10, em_every=5)
-two = replace(one, devices=2)  # an uneven split: 15 cells along x
-par = {"currents": jnp.asarray(one.currents)}
-geo, lin = linearise(one, par)
-s = initial(geo)
 
 def close(x, y):
     return np.allclose(x, y, rtol=0, atol=1e-9 * float(np.abs(x).max()))
 
-assert "all-to-all" in advance.lower(two, geo, s, 2).compile().as_text()  # it is split
-for x, y in zip(*(jax.tree.leaves(advance(c, geo, s, 2)[0]) for c in (one, two))):
-    assert close(x, y)
-
 def objective(c, g, s):
     return jnp.mean(s.T) + jnp.mean(s.p**2) + 1e3 * jnp.mean(s.phi)
-
-assert close(*(window_gradient(c, geo, lin, s, objective, par, 2)[1]["currents"] for c in (one, two)))
 
 def run(c):
     g = setup(c)
@@ -61,10 +51,11 @@ geo, lin = linearise(one, par)
 out = []
 for c in (one, four):
     s = advance(c, geo, advance(c, geo, initial(geo), 1)[0], 1)[0]
-    g = window_gradient(c, geo, lin, s, lambda c, g, s: jnp.mean(s.T), par, 1)[1]["currents"]
+    g = window_gradient(c, geo, lin, s, objective, par, 1)[1]["currents"]
     maps = _arc_maps(c, geo, s)
     assert all(m.sharding.is_fully_replicated for m in maps.values())
-    out.append((s.T, s.u, g, fields(c, geo, s.T, s.phi)["phi"], *maps.values()))
+    out.append((*jax.tree.leaves(s), g, fields(c, geo, s.T, s.phi)["phi"], *maps.values()))
+assert "all-to-all" in advance.lower(four, geo, s, 1).compile().as_text()  # it is split
 for x, y in zip(*out):
     assert close(x, y)
 
