@@ -7,6 +7,7 @@ from alloybot import schedule as S
 def test_a_case_that_does_not_melt_counts_as_longer_than_any_time():
     times = np.array([8.0, np.inf, 6.0, 7.0])
     assert S.quantile(times, 0.5) == 7.0 and S.quantile(times, 0.9) == np.inf
+    assert np.isnan(S.quantile(np.array([8.0, np.nan, 6.0, 7.0]), 0.5))  # a case that was not solved
 
 
 def test_a_quantile_among_the_last_cases_that_melt_is_not_determined():

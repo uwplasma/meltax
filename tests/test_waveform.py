@@ -23,20 +23,20 @@ def rows(currents, t_on, exponent=1.257, **kw):
 
 
 def test_a_constant_current_gives_the_plain_column_while_the_arc_is_on():
-    on = np.cumsum(D.time_grid(T_END)) - D.time_grid(T_END) < 12.37  # later the plain column keeps its spot superheat
+    on = np.cumsum(D.arc_steps(12.37, T_END)) < 12.37 + 1e-9  # later the plain column keeps its spot superheat
     np.testing.assert_allclose(rows(jnp.full(10, S.I_MAX), 12.37)[on], rows(None, 12.37, scale=1.0)[on], rtol=1e-10, atol=1e-10)
 
 
 def test_the_steps_carry_the_energy_of_the_segments():
     ratios, t_on = jnp.array([115.0] * 4 + [80.0] + [115.0] * 4 + [80.0]) / 115.0, 12.0
-    hi = np.cumsum(D.time_grid(T_END))
-    on = np.clip(t_on - (hi - D.time_grid(T_END)), 0.0, D.time_grid(T_END))
+    steps = np.asarray(D.arc_steps(t_on, T_END))
+    on = np.clip(t_on - (np.cumsum(steps) - steps), 0.0, steps)
     np.testing.assert_allclose(on @ D.current_scale(ratios, t_on, 1.257, T_END), t_on * np.mean(ratios**1.257), rtol=1e-12)
 
 
 def test_no_spot_superheat_after_switch_off():
     r = np.asarray(rows(jnp.linspace(115.0, 80.0, 10), 12.0))
-    off = np.cumsum(D.time_grid(T_END)) - D.time_grid(T_END) >= 12.0
+    off = np.cumsum(D.arc_steps(12.0, T_END)) > 12.0 + 1e-9
     assert np.all(r[off, D.KEYS.index("T_spot")] <= r[off, D.KEYS.index("T_top")] + 1e-6)
 
 

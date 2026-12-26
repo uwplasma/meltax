@@ -475,6 +475,11 @@ def rotate_maps(m, k):
 
 
 # ---------------------------------------------------------------- the pool
+FRONT_WARNING = ("the alloy has a melting or freezing front, and the composition near it is not reliable: diffusion moves the elements "
+                 "across the front even where it is at rest. Melting temperature and liquid fraction there follow the composition. "
+                 "Runs without `alloy` are not affected.")
+
+
 class Pool:
     """Button of radius R and height H under ``currents(t)`` amperes in the electrodes ``el``.
 
@@ -542,7 +547,7 @@ class Pool:
         self.side = jnp.asarray(edge * (np.pi / 4) / g["d"][0])  # area per volume; pi/4 undoes the staircase
         self.hs = v["cp_sol"] * v["T_sol"]
         self.hl = self.hs + v["latent"] + 0.5 * (v["cp_sol"] + v["cp_liq"]) * (v["T_liq"] - v["T_sol"])
-        self.alloy, self.les = alloy, bool(les)
+        self.alloy, self.les, self.front_said, self.limit_said = alloy, bool(les), False, False
         if alloy:  # lens tabulated in temperature between the two melting points, as mass fractions of B
             Tt = np.linspace(*sorted(M.ELEMENTS[e][0] for e in alloy), 801)[1:-1]
             mass = lambda x: x * M.ELEMENTS[alloy[1]][2] / (x * M.ELEMENTS[alloy[1]][2] + (1 - x) * M.ELEMENTS[alloy[0]][2])
@@ -559,6 +564,18 @@ class Pool:
         hs = v["cp_sol"] * Tsol
         L = sum(w * M.ELEMENTS[e][1] / M.ELEMENTS[e][2] for w, e in ((1 - c, self.alloy[0]), (c, self.alloy[1])))
         return hs, hs + L + 0.5 * (v["cp_sol"] + v["cp_liq"]) * (Tliq - Tsol), Tsol, Tliq
+
+    def melting(self, c, width=50.0):
+        """Constants ``v`` with the solidus and liquidus of composition c, for the emissivity and the hearth contact; ``v``
+        itself without ``alloy``. The range is at least ``width`` (K) wide, because a pure metal has none: 50 K for the emissivity
+        and 10 K for the contact. Both are choices of the model, not properties: Ti (0 K) and Ti-10Nb (30 K) get the 50 K. A
+        narrow range makes the emissivity, and with it the loss of the face, fall steeply. With k = 25 W/mK, emissivities 0.39 and
+        0.32 and no lid, the face balance of pure Nb has one root for top cells up to 15 mm at 50 K and up to 2.3 mm at 10 K.
+        The heat content (``_phase``) has no least width: a pure metal takes up its latent heat at one temperature."""
+        if not self.alloy or c is None:
+            return self.v
+        _, _, Tsol, Tliq = self._phase(c)
+        return dict(self.v, T_sol=Tsol, T_liq=jnp.maximum(Tliq, Tsol + width))
 
     def phase(self, t):
         """Index of the quarter turn of the anode maps at time t (0 when they do not turn)."""
@@ -638,7 +655,7 @@ class Pool:
 
     def loss(self, Ts, c=None):
         """Radiation plus evaporation from a surface at Ts, W/m^2."""
-        out = M.radiation(Ts, self.v)
+        out = M.radiation(Ts, self.melting(None if c is None else c[..., -1]))
         return out if self.film is None else out + M.evaporation(Ts, self.film or None, species=self.vapour(c))[1]
 
     def evaporated(self, T, k, t, par=None, c=None):
@@ -662,13 +679,15 @@ class Pool:
         upper end is capped at T_boil + 500 K. The derivative is that of the implicit function theorem with the true slope dr
         of the residual, about 0.98 in the melting range of a 12-cell furnace button and at least 1 elsewhere. A thicker or
         less conducting top cell lowers dr there; the ten steps then converge slowly, and the derivative is nan for dr <= 0.5
-        (``_divide``). ``diagnose`` reports the relative residual.
+        (``_divide``). A face at the upper limit does not meet the balance: its temperature is that constant and its derivative
+        is zero. Where a face reaches or leaves the limit only one-sided derivatives exist. ``diagnose`` reports the relative
+        residual, ``at_limit`` the faces and the heat concerned.
         """
         arc = jnp.tensordot(self.currents(t), self.qb[self.phase(t)], 1) * (1.0 if par is None else par["current"] * par["arc_efficiency"])
         # outside the metal k = 0 and Ts = T_top: evaluate there at k = 1 so the discarded branch has a finite gradient
         c, comp = 0.5 * self.d[2][-1] / jnp.maximum(jnp.where(self.metal[..., -1] > 0, k[..., -1], 1.0), 1e-9), c
         res = lambda x: x - T[..., -1] - (arc - self.loss(x, comp)) * c
-        v, top = self.v, T[..., -1]
+        v, top = self.melting(None if comp is None else comp[..., -1]), T[..., -1]
         e = jnp.maximum(v["emissivity"], v.get("emissivity_liquid", v["emissivity"]))
         grey = M.radiation(top, dict(v, emissivity=e, emissivity_liquid=e))  # negative below a hot lid
         lo = top - (self.loss(top, comp) - M.radiation(top, v) + jnp.maximum(grey, 0.0)) * c  # residual <= 0
@@ -685,8 +704,12 @@ class Pool:
         # value: the Newton root; derivatives: implicit function theorem. The face outside the metal is discarded below
         slope = lambda dr: jnp.where(self.metal[..., -1] > 0, dr, jnp.maximum(dr, 1.0))
         lo, hi = jax.lax.stop_gradient((lo, hi))
-        Ts = jax.lax.custom_root(res, hi, lambda _, x: jax.lax.fori_loop(0, iterations, newton, (x, lo, hi))[0],
-                                 lambda g, b: _divide(b, slope(g(jnp.ones_like(b)))))
+        Ts, below = jax.lax.custom_root(res, hi, lambda _, x: jax.lax.fori_loop(0, iterations, newton, (x, lo, hi))[:2],
+                                        lambda g, b: _divide(b, slope(g(jnp.ones_like(b)))), has_aux=True)
+        # Newton starts at ``hi`` and raises its lower end to it if the residual is negative there. At the limit this means that
+        # the balance has no root below: the face is at the limit, a constant and not a root (or at T_top, if hotter)
+        limit = jnp.maximum(M.T_BOIL + 500.0, top)
+        Ts = jnp.where((hi >= limit) & (below >= hi), limit, Ts)
         Tb = jax.lax.stop_gradient(Ts)
         self._newton_residual = jnp.max(jnp.where(self.metal[..., -1] > 0, jnp.abs(jax.lax.stop_gradient(res(Tb))) / jnp.maximum(jnp.abs(Tb), 1.0), 0.0))
         Ts = jnp.where(self.metal[..., -1] > 0, Ts, T[..., -1])
@@ -697,10 +720,24 @@ class Pool:
         out = (arc - (Ts - T[..., -1]) / c) * self.metal[..., -1]
         return Ts, arc, out
 
+    @partial(jax.jit, static_argnums=(0,))
+    def at_limit(self, s):
+        """Top faces at the temperature limit whose heat balance is not met, all top faces, and the share of the arc heat that
+        these faces take as a loss without a loss law for it."""
+        T, f = self.thermo(s["h"], s["c"])
+        Ts, arc, lost = self.surface(T, self.conductivity(T, f, s["U"]), s["t"], par=s.get("par"), c=s["c"])
+        top, gap = self.metal[..., -1] > 0, lost - self.loss(Ts, s["c"])
+        bad = top & (Ts >= M.T_BOIL + 500.0) & (gap > 1e-3 * jnp.max(jnp.abs(arc) * top))
+        return bad.sum(), top.sum(), jnp.sum(bad * gap) / jnp.maximum(jnp.sum(jnp.abs(arc) * top), 1e-30)
+
+    def limit_text(self, n, m, share):
+        return (f"{int(n)} of {int(m)} surface faces are at the temperature limit of {M.T_BOIL + 500.0:.0f} K and do not balance their heat; "
+                f"{100 * float(share):.2g} % of the arc heat is lost there without a loss law for it, and the results are not reliable")
+
     def fluxes(self, T, k, t, par=None, slopes=False, c=None):
         """Arc heating, radiation plus evaporation, and hearth loss, W/m^2, on the top and base faces. With ``slopes``
         also the derivatives of the top-cell gain arc - rad and of the base loss with respect to the end-cell temperatures."""
-        v = self.v
+        v = self.melting(None if c is None else c[..., 0], 10.0)  # the contact follows the melting range of the bottom cells
         Ts, arc, rad = self.surface(T, k, t, par=par, c=c)
         # contact conductance: the solid-contact value, rising to ``h_liquid`` where the bottom cell is molten; in series
         # with the crucible seat (``R_seat`` m2K/W) and half the bottom cell
@@ -747,7 +784,7 @@ class Pool:
         q = diffuse(T, k, d, df, (0, 1))  # vertical conduction and the top and base fluxes: implicit, conduct_z
         if self.walls is not None:  # walls x = -L, +L held at the given temperatures (side-heated cavity)
             q = q.at[0].add(k[0] * (self.walls[0] - T[0]) / (0.5 * d[0] ** 2)).at[-1].add(k[-1] * (self.walls[1] - T[-1]) / (0.5 * d[0] ** 2))
-        q = q - self.side * M.radiation(T, v)
+        q = q - self.side * M.radiation(T, self.melting(s["c"]))
         U, uf, p = s["U"], s["uf"], s["p"]
         if self.flow:
             F, _ = self.force(T, f, s["t"], par, s["c"], U)
@@ -823,13 +860,27 @@ class Pool:
         sampled maximum of ``dt`` over that step, taken before steps 1, 11, 21, ... and before the last one: above 1, ``dt``
         exceeds the recommended step; nan means that at least one sampled limit was invalid; it has no derivative. A plain
         call and a plain ``jax.grad`` warn in both cases. Inside ``jax.jit`` and ``jax.vmap`` nothing can warn: return the ratio and
-        check it."""
+        check it.
+
+        For ``alloy`` runs with a melting front, and once per pool for faces at the surface temperature limit (``at_limit``), it
+        warns too. Both look only at the state at the end of the call. No warning is given inside ``jax.jit`` or ``jax.grad``."""
         s, worst = self._advance(s, dt, steps, checkpoint)
         if not isinstance(worst, jax.core.Tracer) and not worst <= 1.0:
             warnings.warn(f"advance: at least one sampled limit of the step was invalid (dt = {float(dt):.3g} s)" if jnp.isnan(worst) else
                           f"advance: dt = {float(dt):.3g} s exceeds the solver's recommended step, by up to {float(worst):.3g} times (sampled maximum); "
                           f"the smallest recommended step seen was {float(dt / worst):.3g} s", stacklevel=2)
+        if not any(isinstance(x, jax.core.Tracer) for x in jax.tree.leaves(s)):
+            if self.alloy and self.front(s):
+                warnings.warn("advance: " + FRONT_WARNING, stacklevel=2)
+            if not self.limit_said and (hot := self.at_limit(s))[0] > 0:
+                self.limit_said = True  # once per pool
+                warnings.warn("advance: " + self.limit_text(*hot), stacklevel=2)
         return (s, worst) if ratio else s
+
+    def front(self, s):
+        """True where an ``alloy`` run holds both wholly solid metal and melt, with diffusion of composition switched on."""
+        f, m = self.thermo(s["h"], s["c"])[1], self.metal > 0
+        return bool(self.alloy) and bool(jnp.any(jnp.asarray(self.D) > 0) & jnp.any(m & (f <= 0)) & jnp.any(m & (f > 0)))
 
     @partial(jax.jit, static_argnums=(0, 3, 4))
     def _advance(self, s, dt, steps, checkpoint):
@@ -912,6 +963,12 @@ class Pool:
                 capped = True  # said once; `surface_residual` in the log carries it from here on
                 print(f"warning: surface balance not met from t = {d['t']:.6g} s: relative residual {d['surface_residual']:.3g}, "
                       f"T_surf_max {d['T_surf_max']:.0f} K (no evaporation to limit the surface temperature?)", flush=True)
+            if not self.limit_said and d["surface_residual"] > 1e-3 and (hot := self.at_limit(s))[0] > 0:
+                self.limit_said = True  # once per pool
+                print(f"warning: from t = {d['t']:.6g} s: " + self.limit_text(*hot), flush=True)
+            if self.alloy and not self.front_said and self.front(s):
+                self.front_said = True  # once per pool
+                print(f"warning: from t = {d['t']:.6g} s: " + FRONT_WARNING, flush=True)
             if log is not None:
                 log.append(d)
             if watch:
@@ -950,7 +1007,7 @@ class Pool:
         Ts, J = self.evaporated(T, self.conductivity(T, f, s["U"]), s["t"], par=s.get("par"), c=s["c"])
         newton_residual = self._newton_residual  # relative residual of the face balance before the last Newton step
         dV = self.d[0] * self.d[1] * self.d[2]
-        P_side = ((self.side * M.radiation(T, self.v) * dV).sum())
+        P_side = ((self.side * M.radiation(T, self.melting(s["c"])) * dV).sum())
         top = self.metal[..., -1] > 0
         al = J.get("Al", 0.0) if self.film is not None else 0.0
         boil = M.vapour_pressure(Ts, self.vapour(s["c"])) >= 101325.0  # face at or above the boiling point

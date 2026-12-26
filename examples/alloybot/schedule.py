@@ -86,7 +86,10 @@ def provenance():
 
 
 def quantile(times, q):
-    """Time by which the share q of all cases is melted; inf (not melted) counts as longer than any time; nan: not determined."""
+    """Time by which the share q of all cases is melted; inf (not melted) counts as longer than any time; nan: not determined,
+    also when a case was not solved (nan)."""
+    if np.isnan(times).any():
+        return float("nan")
     rank, melted = int(np.ceil(q * len(times))), np.isfinite(times).sum()
     return float("nan") if rank <= melted < min(rank + MARGIN * len(times), len(times)) else float(np.sort(times)[rank - 1])
 
