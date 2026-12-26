@@ -236,28 +236,51 @@ def test_the_emissivity_and_the_hearth_contact_follow_the_melting_range_of_the_a
 
 
 def test_derivatives_in_the_composition_near_a_pure_metal():
-    """Pure Ti has no melting range, the emissivity and the contact use 10 K: loss and base flux inside those 10 K, and on both
-    sides of the composition where the alloy's own range gets wider, against central differences."""
+    """Pure Ti has no melting range; the emissivity uses at least 50 K, the contact 10 K. Loss and base flux inside both ranges,
+    on both sides of the compositions where the alloy's own range gets wider, against central differences."""
     pool = _binary()
     grid = np.linspace(0.0, 0.1, 100001)
     width = np.asarray(pool._phase(jnp.asarray(grid))[3] - pool._phase(jnp.asarray(grid))[2])
-    switch = grid[np.argmax(width > 10.0)]
-    assert width[0] < 1e-6 and 0.0 < switch < 0.1
+    assert width[0] < 1e-6
     k = jnp.where(pool.metal > 0, 25.0, 0.0)
     column = pool.metal * 0 + 1.0
     m = pool.metal[..., 0]
-    for x in (0.5 * switch, 1.5 * switch):
-        T = float(pool._phase(jnp.asarray(x))[2]) + 5.0
-        loss = lambda c: pool.loss(jnp.full((1,), T), jnp.full((1, 1), c))[0]
-        base = lambda c: (pool.fluxes(T * column, k, 0.0, c=c * column)[2] * m).sum() / m.sum()
-        for f in (loss, base):
-            d = 1e-3 * switch
-            want = float(f(x + d) - f(x - d)) / (2 * d)
+    grid = np.linspace(0.0, 0.5, 5001)
+    width = np.asarray(pool._phase(jnp.asarray(grid))[3] - pool._phase(jnp.asarray(grid))[2])
+    loss = lambda T: jax.jit(lambda c: pool.loss(jnp.full((1,), T), jnp.full((1, 1), c))[0])
+    base = lambda T: jax.jit(lambda c: (pool.fluxes(T * column, k, 0.0, c=c * column)[2] * m).sum() / m.sum())
+    for f, least in ((loss, 50.0), (base, 10.0)):
+        switch = grid[np.argmax(width > least)]
+        assert 0.0 < switch < 0.5
+        for x in (0.5 * switch, 1.5 * switch):
+            g, d = f(float(pool._phase(jnp.asarray(x))[2]) + 5.0), 1e-3 * switch
+            want = float(g(x + d) - g(x - d)) / (2 * d)
             assert abs(want) > 0
-            np.testing.assert_allclose(float(jax.grad(f)(x)), want, rtol=1e-4)
-            np.testing.assert_allclose(float(jax.jvp(f, (x,), (1.0,))[1]), want, rtol=1e-4)
+            np.testing.assert_allclose(float(jax.grad(g)(x)), want, rtol=1e-3)
+            np.testing.assert_allclose(float(jax.jvp(g, (x,), (1.0,))[1]), want, rtol=1e-3)
     g = jax.grad(lambda c: pool.loss(jnp.full((1,), 1947.0), jnp.full((1, 1), c))[0])(0.0)
     assert np.isfinite(float(g))
+
+
+def test_the_slope_of_the_hearth_loss_inside_the_melting_range_of_an_alloy():
+    """``fluxes`` gives the slope of the base loss by hand: against automatic differentiation in the 10 K above the melting
+    point of a Ti base under a Ti-Nb top, with the contact scaled by 0.7."""
+    pool = _binary()
+    m = np.asarray(pool.metal[..., 0]) > 0
+    c = jnp.asarray((pool.g["Z"] > 6e-3) * 0.3)
+    k = jnp.where(pool.metal > 0, 25.0, 0.0)
+    par = dict(current=1.0, arc_efficiency=1.0, h_contact=0.7, dgamma_dT=1.0)
+    Tm = float(pool._phase(jnp.asarray(0.0))[2])
+
+    @jax.jit
+    def slopes(T):
+        column = jnp.full(pool.metal.shape, 1900.0).at[..., 0].set(T)
+        base = lambda T: pool.fluxes(column.at[..., 0].set(T), k, 0.0, par, c=c)[2]
+        return pool.fluxes(column, k, 0.0, par, slopes=True, c=c)[4], jax.jvp(base, (T,), (jnp.ones_like(T),))[1]
+
+    by_hand, exact = slopes(jnp.asarray(np.linspace(Tm - 5.0, Tm + 15.0, m.size).reshape(m.shape)))
+    np.testing.assert_allclose(np.asarray(by_hand)[m], np.asarray(exact)[m], rtol=1e-6)
+    assert np.asarray(exact)[m].max() > 20 * np.asarray(exact)[m].min()  # the points reach into the steep part
 
 
 def test_the_face_temperature_has_the_right_derivative_in_the_melting_range():

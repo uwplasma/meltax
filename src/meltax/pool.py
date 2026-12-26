@@ -560,15 +560,16 @@ class Pool:
         L = sum(w * M.ELEMENTS[e][1] / M.ELEMENTS[e][2] for w, e in ((1 - c, self.alloy[0]), (c, self.alloy[1])))
         return hs, hs + L + 0.5 * (v["cp_sol"] + v["cp_liq"]) * (Tliq - Tsol), Tsol, Tliq
 
-    def melting(self, c):
+    def melting(self, c, width=50.0):
         """Constants ``v`` with the solidus and liquidus of composition c, for the emissivity and the hearth contact; ``v``
-        itself without ``alloy``. The range is at least 10 K wide: a pure metal has none, and a jump of the emissivity would
-        give the face balance several roots. The heat content (``_phase``) has no such minimum: a pure metal takes up its
-        latent heat at one temperature, and the emissivity and the contact change over the 10 K above it."""
+        itself without ``alloy``. The range is at least ``width`` (K) wide, because a pure metal has none. A narrow range makes
+        the emissivity, and with it the loss of the face, fall steeply: with 50 K the face balance of pure Nb has one root for
+        top cells up to 15 mm (k = 25 W/mK), with 10 K only up to 2.3 mm. The heat content (``_phase``) has no least width: a
+        pure metal takes up its latent heat at one temperature."""
         if not self.alloy or c is None:
             return self.v
         _, _, Tsol, Tliq = self._phase(c)
-        return dict(self.v, T_sol=Tsol, T_liq=jnp.maximum(Tliq, Tsol + 10.0))
+        return dict(self.v, T_sol=Tsol, T_liq=jnp.maximum(Tliq, Tsol + width))
 
     def phase(self, t):
         """Index of the quarter turn of the anode maps at time t (0 when they do not turn)."""
@@ -708,7 +709,7 @@ class Pool:
     def fluxes(self, T, k, t, par=None, slopes=False, c=None):
         """Arc heating, radiation plus evaporation, and hearth loss, W/m^2, on the top and base faces. With ``slopes``
         also the derivatives of the top-cell gain arc - rad and of the base loss with respect to the end-cell temperatures."""
-        v = self.melting(None if c is None else c[..., 0])  # the contact follows the melting range of the bottom cells
+        v = self.melting(None if c is None else c[..., 0], 10.0)  # the contact follows the melting range of the bottom cells
         Ts, arc, rad = self.surface(T, k, t, par=par, c=c)
         # contact conductance: the solid-contact value, rising to ``h_liquid`` where the bottom cell is molten; in series
         # with the crucible seat (``R_seat`` m2K/W) and half the bottom cell
