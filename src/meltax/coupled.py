@@ -85,7 +85,7 @@ def arc_maps(cfg, geo, s):
         return jnp.einsum("ab,abij->ij", power[:, :, k], z / (4 * jnp.pi * (dx2 + z**2) ** 1.5))
     q = q + jnp.sum(jax.lax.map(layer, jnp.arange(len(zc))), 0)
     shear = jnp.stack([2 * pr["mu"][:, :, 0] * s.u[i][:, :, 0] / w[2][0] for i in range(2)])
-    return dict(jz=jz, q=q, shear=shear, pressure=s.p[:, :, 0], volts=em["volts"])
+    return A._whole(cfg, dict(jz=jz, q=q, shear=shear, pressure=s.p[:, :, 0], volts=em["volts"]))
 
 
 _arc_maps = A._jit(arc_maps, static_argnums=0)

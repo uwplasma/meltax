@@ -222,6 +222,8 @@ def _cut(q, ax, a, b):
 
 
 def _sharding(cfg, *axes):
+    if not 1 <= cfg.devices <= len(jax.devices()):
+        raise ValueError(f"devices = {cfg.devices}: {len(jax.devices())} available")
     return NamedSharding(Mesh(np.array(jax.devices()[: cfg.devices]), ("x",)), PartitionSpec(*axes))
 
 
@@ -264,7 +266,7 @@ def _jit(f, static_argnums):
     def lower(cfg, *args, **kwargs):
         a, k = placed(cfg, args, kwargs)
         return compiled.lower(*a, **k)
-    call.lower = lower
+    call.lower, call.clear_cache = lower, compiled.clear_cache
     return call
 
 
@@ -513,8 +515,7 @@ def setup(cfg: Arc):
     """Grid, cathode geometry, current sinks, rod fields and elliptic operators for `cfg`."""
     if cfg.sheath and (cfg.cathode != "thermionic" or not 0.0 < cfg.sheath_floor < 60.0 or cfg.emit_width <= 0.0):
         raise ValueError("sheath needs cathode = 'thermionic', 0 < sheath_floor < 60 V and emit_width > 0")
-    if not 1 <= cfg.devices <= len(jax.devices()):
-        raise ValueError(f"devices = {cfg.devices}: {len(jax.devices())} available")
+    _sharding(cfg)  # checks cfg.devices
     if any(a[2] <= 0 for a in cfg.axes):
         raise ValueError("every rod axis needs a positive z component (pointing up, away from the anode)")
     n, w = cfg.shape, widths(cfg)

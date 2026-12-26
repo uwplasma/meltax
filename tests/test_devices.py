@@ -19,6 +19,7 @@ import jax, jax.numpy as jnp, numpy as np
 from meltax.arc import Arc, advance, fields, initial, linearise, setup, sweep, uniform, window_gradient
 
 from meltax import config
+from meltax.coupled import _arc_maps
 
 assert len(jax.devices()) == 4
 one = Arc(edges=uniform((15, 14, 12), (0.024, 0.024, 0.018)), rtol=1e-10, em_every=5)
@@ -60,9 +61,19 @@ out = []
 for c in (one, four):
     s = advance(c, geo, advance(c, geo, initial(geo), 1)[0], 1)[0]
     g = window_gradient(c, geo, lin, s, lambda c, g, s: jnp.mean(s.T), par, 1)[1]["currents"]
-    out.append((s.T, s.u, g, fields(c, geo, s.T, s.phi)["phi"]))
+    maps = _arc_maps(c, geo, s)
+    assert all(m.sharding.is_fully_replicated for m in maps.values())
+    out.append((s.T, s.u, g, fields(c, geo, s.T, s.phi)["phi"], *maps.values()))
 for x, y in zip(*out):
     assert close(x, y)
+
+for n in (0, 5):  # also when `devices` is changed after setup
+    try:
+        advance(replace(one, devices=n), geo, s, 1)
+    except ValueError as e:
+        assert "4 available" in str(e)
+    else:
+        raise AssertionError(n)
 """
 
 
@@ -74,6 +85,7 @@ def test_the_march_takes_its_arguments_by_name():
     for x, y in zip(ref, jax.tree.leaves(advance(cfg=cfg, geo=geo, s=s, n=1)[0])):
         assert np.array_equal(x, y)
     assert advance.lower(cfg, geo=geo, s=s, n=1) is not None
+    advance.clear_cache()
 
 
 def test_split_case_and_sweep_match_one_device():
