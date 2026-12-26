@@ -19,6 +19,7 @@ import jax, jax.numpy as jnp, numpy as np
 from meltax.arc import Arc, advance, fields, initial, linearise, setup, sweep, uniform, window_gradient
 
 from meltax import config
+from meltax import coupled, pool
 from meltax.coupled import _arc_maps
 
 assert len(jax.devices()) == 4
@@ -66,6 +67,13 @@ for c in (one, four):
     out.append((s.T, s.u, g, fields(c, geo, s.T, s.phi)["phi"], *maps.values()))
 for x, y in zip(*out):
     assert close(x, y)
+
+# an arc on 4 devices over a pool on one
+melt = pool.Pool(12e-3, 4e-3, pool.electrodes(4e-3, n=1, gap=5e-3), lambda t: jnp.ones(1), n=8, flow=False, film=None)
+arc = Arc(edges=uniform((10, 10, 9), (0.012, 0.012, 0.009)), tips=((0.0, 0.0, 5e-3),), currents=(150.0,), em_every=2, rtol=1e-10)
+(_, _, x, _), (_, _, y, _) = (coupled.run(c, melt, t_end=0.02, exchange_every=0.01, arc_updates=4, samples=2, log=None)
+                              for c in (arc, replace(arc, devices=4)))
+assert close(x["h"], y["h"]) and len(y["h"].devices()) == 1
 
 for n in (0, 5):  # also when `devices` is changed after setup
     try:

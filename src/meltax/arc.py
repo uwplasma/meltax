@@ -159,7 +159,7 @@ class Arc:
     rtol: float = 1e-6  # of the pressure solve; the potential solve, scaled by its coefficient, stops at a third of it
     pcg_steps: int = 2000  # iteration cap of those solves
     single_preconditioner: bool = False  # apply their preconditioner in single precision (the iteration and all derivatives stay in double): for GPUs with slow double precision, at rtol near 1e-6
-    devices: int = 1  # > 1: the updates of this one case run on that many of jax.devices(), in slabs along x (see sweep for one case per device)
+    devices: int = 1  # > 1: the updates of this one case run on that many of jax.devices(), in slabs along x (see sweep for one case per device); sensitivity() still runs on one
     radiation_scale: float = 1.0  # multiplies the net emission; other than 1 only in sensitivity studies
     electron_enthalpy: float = 1.0  # multiplies the electron enthalpy terms, in the gas and 2.5 k T / e at the anode (0: Lowke and Tanaka 2006)
     sheath: bool = False  # thermionic cathode: a near-cathode layer (meltax.sheath) carries current and heat across every tungsten face

@@ -194,6 +194,8 @@ def run(arc_cfg, pool, t_end, exchange_every, arc_updates=100, samples=4, relax=
             a, mon = A.advance(arc_cfg, geo, a, max(1, arc_updates // samples))
             acc.append(_arc_maps(arc_cfg, geo, a))
         m = {k: sum(x[k] for x in acc) / len(acc) for k in acc[0]}
+        if arc_cfg.devices > 1:  # the pool runs on one device
+            m = jax.device_put(m, jax.devices()[0])
         ld = loads(pool, ex.to_pool(m))
         s = advance_pool(pool, s, ld, float(s["t"]) + exchange_every, watch=watch)
         row = dict(t=float(s["t"]), volts=float(m["volts"]), current_arc=float(jnp.sum(m["jz"] * ex.arc_area)),
