@@ -217,6 +217,49 @@ def test_the_face_temperature_without_arc_is_the_root_of_the_balance(over, alloy
     np.testing.assert_allclose(np.asarray(face)[metal], np.asarray(root)[metal], rtol=0, atol=1e-6)
 
 
+def _binary(alloy=("Ti", "Nb")):
+    H = 12e-3
+    return P.Pool(9.5e-3, H, P.electrodes(H), lambda t: jnp.zeros(4), n=8, flow=False, film=None, alloy=alloy, h_contact=1e3, h_liquid=3e4)
+
+
+def test_the_emissivity_and_the_hearth_contact_follow_the_melting_range_of_the_alloy():
+    """Ti with 30 % Nb is solid at 2000 K, above the melting range of Ti-6Al-4V, and liquid at 2300 K."""
+    pool, plain = _binary(), _binary(None)
+    metal = np.asarray(pool.metal[..., 0]) > 0
+    c, k = jnp.full(pool.metal.shape, 0.3), jnp.where(pool.metal > 0, 25.0, 0.0)
+    half, v = 0.5 * float(pool.d[2][0]) / 25.0, pool.v
+    for T, e, h in ((2000.0, v["emissivity"], 1e3), (2300.0, v["emissivity_liquid"], 3e4)):
+        np.testing.assert_allclose(float(pool.loss(jnp.full((1,), T), jnp.full((1, 1), 0.3))[0]), e * M.SB * (T**4 - v["T_water"] ** 4), rtol=1e-6)
+        base = np.asarray(pool.fluxes(jnp.full(pool.metal.shape, T), k, 0.0, c=c)[2])[metal]
+        np.testing.assert_allclose(base, (T - v["T_water"]) / (1 / h + half), rtol=1e-5)
+    assert plain.melting(c) is plain.v and pool.melting(None) is pool.v  # nothing changes without ``alloy``
+
+
+def test_derivatives_in_the_composition_near_a_pure_metal():
+    """Pure Ti has no melting range, the emissivity and the contact use 10 K: loss and base flux inside those 10 K, and on both
+    sides of the composition where the alloy's own range gets wider, against central differences."""
+    pool = _binary()
+    grid = np.linspace(0.0, 0.1, 100001)
+    width = np.asarray(pool._phase(jnp.asarray(grid))[3] - pool._phase(jnp.asarray(grid))[2])
+    switch = grid[np.argmax(width > 10.0)]
+    assert width[0] < 1e-6 and 0.0 < switch < 0.1
+    k = jnp.where(pool.metal > 0, 25.0, 0.0)
+    column = pool.metal * 0 + 1.0
+    m = pool.metal[..., 0]
+    for x in (0.5 * switch, 1.5 * switch):
+        T = float(pool._phase(jnp.asarray(x))[2]) + 5.0
+        loss = lambda c: pool.loss(jnp.full((1,), T), jnp.full((1, 1), c))[0]
+        base = lambda c: (pool.fluxes(T * column, k, 0.0, c=c * column)[2] * m).sum() / m.sum()
+        for f in (loss, base):
+            d = 1e-3 * switch
+            want = float(f(x + d) - f(x - d)) / (2 * d)
+            assert abs(want) > 0
+            np.testing.assert_allclose(float(jax.grad(f)(x)), want, rtol=1e-4)
+            np.testing.assert_allclose(float(jax.jvp(f, (x,), (1.0,))[1]), want, rtol=1e-4)
+    g = jax.grad(lambda c: pool.loss(jnp.full((1,), 1947.0), jnp.full((1, 1), c))[0])(0.0)
+    assert np.isfinite(float(g))
+
+
 def test_the_face_temperature_has_the_right_derivative_in_the_melting_range():
     """Between T_sol and T_liq the emissivity falls, the slope of the face balance is below 1 and still sets the derivative."""
     pool, metal, face, slope = _faces(1.0, 5e6)

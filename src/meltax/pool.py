@@ -561,8 +561,10 @@ class Pool:
         return hs, hs + L + 0.5 * (v["cp_sol"] + v["cp_liq"]) * (Tliq - Tsol), Tsol, Tliq
 
     def melting(self, c):
-        """Constants ``v`` with the solidus and liquidus of composition c, for the emissivity and the hearth contact. The range
-        is at least 10 K wide: a pure metal has none, and a jump of the emissivity would give the face balance several roots."""
+        """Constants ``v`` with the solidus and liquidus of composition c, for the emissivity and the hearth contact; ``v``
+        itself without ``alloy``. The range is at least 10 K wide: a pure metal has none, and a jump of the emissivity would
+        give the face balance several roots. The heat content (``_phase``) has no such minimum: a pure metal takes up its
+        latent heat at one temperature, and the emissivity and the contact change over the 10 K above it."""
         if not self.alloy or c is None:
             return self.v
         _, _, Tsol, Tliq = self._phase(c)
