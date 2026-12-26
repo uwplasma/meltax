@@ -474,6 +474,57 @@ def test_evaporation_derivatives_are_finite_from_room_temperature_to_above_boili
         assert np.isfinite(np.asarray(jax.vmap(jax.grad(lambda x: M.evaporation(x, film)[1]))(T))).all()
 
 
+@pytest.mark.parametrize("B", ["Nb", "Al"])
+def test_butler_derivatives_match_differences(B):
+    import jax
+
+    f = lambda T, x: M.butler(T, x, "Ti", B)
+    T, x = (a.ravel() for a in jnp.meshgrid(jnp.array([1950.0, 2900.0, 4085.0]), jnp.array([1e-6, 1e-3, 0.05, 0.3, 0.499, 0.501, 0.7, 0.95, 0.999, 1 - 1e-6])))
+    dT, dx = 1e-2, 1e-3 * jnp.minimum(x, 1 - x)
+    diff = (f(T + dT, x) - f(T - dT, x)) / (2 * dT), (f(T, x + dx) - f(T, x - dx)) / (2 * dx)
+    for mode in (jax.jacfwd, jax.grad):
+        for d, ref, tol in zip(jax.vmap(mode(f, (0, 1)))(T, x), diff, (1e-7, 1e-5)):
+            np.testing.assert_allclose(d, ref, rtol=tol)
+    T, x, dx = (a[(x > 1e-4) & (x < 1 - 1e-4)] for a in (T, x, dx))  # closer to the ends the difference of slopes is rounding
+    second = jax.vmap(jax.hessian(f, (0, 1)))(T, x)
+    slope = jax.vmap(jax.grad(f, 1))
+    np.testing.assert_allclose(second[1][1], (slope(T, x + dx) - slope(T, x - dx)) / (2 * dx), rtol=1e-5)
+    np.testing.assert_allclose(second[1][0], (slope(T + dT, x) - slope(T - dT, x)) / (2 * dT), rtol=1e-4)
+    # one-sided at the pure elements
+    for x0, h in ((0.0, 1e-6), (1.0, -1e-6)):
+        one = (4 * f(2900.0, x0 + h) - f(2900.0, x0 + 2 * h) - 3 * f(2900.0, x0)) / (2 * h)
+        for mode in (jax.jacfwd, jax.grad):
+            assert float(mode(f, 1)(2900.0, x0)) == pytest.approx(float(one), rel=1e-3)
+
+
+def test_alloy_flow_derivative_includes_the_surface_tension():
+    import jax
+
+    H = 8e-3
+    p = P.Pool(8e-3, H, P.electrodes(H), lambda t: jnp.full(4, 60.0), n=8, film=1e-3, alloy=("Ti", "Nb"), forces=("marangoni",))
+    x = jnp.linspace(-1.0, 1.0, p.metal.shape[0])[:, None, None]
+
+    def energy(a):  # kinetic energy after one Euler step of a melt whose composition, scaled by a, varies along x
+        c = (0.3 + 0.1 * a * x) * p.metal
+        s = dict(p.init(2900.0), c=c, h=p.enthalpy(2900.0 + 0 * c, c))
+        return 1e6 * (p.euler(s, 2e-4)["U"] ** 2).sum()
+
+    f, d = jax.jit(energy), 1e-4
+    diff = float(f(1 + d) - f(1 - d)) / (2 * d)
+    assert abs(diff) > 1e-6
+    assert float(jax.jit(jax.jacfwd(energy))(1.0)) == pytest.approx(diff, rel=1e-5)
+    assert float(jax.jit(jax.grad(energy))(1.0)) == pytest.approx(diff, rel=1e-5)
+
+
+def test_butler_derivatives_are_finite_where_the_bisection_ends_at_its_bracket():
+    import jax
+
+    for B in ("Nb", "Al"):  # at 60 K the surface of a dilute alloy is purer than the bracket allows
+        for x in (0.0, 1e-9, 1 - 1e-9, 1.0):
+            for mode in (jax.jacfwd, jax.grad):
+                assert np.isfinite(mode(lambda T, x: M.butler(T, x, "Ti", B), (0, 1))(60.0, x)).all()
+
+
 def test_ideal_lens_and_butler_reduce_to_the_pure_elements():
     for B in ("Al", "Nb", "Ta"):
         xl, xs = M.lens(jnp.asarray(M.ELEMENTS["Ti"][0]), "Ti", B)
