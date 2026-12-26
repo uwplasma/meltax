@@ -126,3 +126,74 @@ def test_current_for_full_melt_falls_with_arc_time_and_is_inside_the_bracket():
         assert float(D.predict(NOM, currents=(hi,) * 4, volume=vol, t_on=5.0, t_end=35.0, n=16)["skull_min"]) > D.FULL
     skull = lambda c: float(D.predict(NOM, currents=(c,) * 4, volume=vol, t_on=30.0, t_end=60.0, n=16)["skull_min"])
     assert skull(I[1] * 1.01) <= D.FULL < skull(I[1] * 0.95)
+
+
+# Two inputs from inside the prior at which the bottom cell melts within one step. Plain Newton steps go back and forth across
+# the melting range without end (first) or need more than 6 sweeps (second); 6 of them leave 1730 K and 122 K
+STIFF = [(189.5, 4, 5.51e-7, dict(h=551.0, qa=1.25, width=1.06, eta=0.854, emissivity=0.299, tilt=44.7, gap=0.00493, r_tip=0.00544, pressure=63600.0,
+                                  film=0.00265, spot=1.0, h_liquid=73700.0, nu=11.2, chi=0.406)),
+         (173.3, 3, 5.35e-7, dict(h=2670.0, qa=0.728, width=1.24, eta=0.885, emissivity=0.268, tilt=39.4, gap=0.00748, r_tip=0.00406, pressure=88400.0,
+                                  film=0.000393, spot=0.812, h_liquid=80000.0, nu=15.9, chi=0.602))]
+
+
+@pytest.mark.parametrize("amps,electrodes,volume,p", STIFF)
+def test_every_step_is_solved_when_the_bottom_cell_melts_within_one(amps, electrodes, volume, p):
+    f = lambda x: D.predict(dict(p, h_liquid=p["h_liquid"] * jnp.exp(x)), currents=(amps,) * electrodes + (0.0,) * (4 - electrodes), volume=volume, **KW)
+    assert float(f(0.0)["residual"]) < 1e-6
+    hearth = lambda x: f(x)["P_hearth"]
+    fd = (hearth(1e-5) - hearth(-1e-5)) / 2e-5
+    assert np.isclose(float(jax.grad(hearth)(0.0)), float(fd), rtol=1e-4)
+
+
+def test_an_unsolved_step_gives_nan_and_no_number(monkeypatch):
+    """No input of the prior is known to need it, so the cap on the sweeps is lowered."""
+    from alloybot import schedule as S
+
+    monkeypatch.setattr(D, "NEWTON", 1)
+    jax.clear_caches()  # the cap is fixed when the column is compiled
+    out = D.predict(NOM, t_on=5.0, t_end=7.0, n=16)
+    assert all(np.isnan(float(out[k])) for k in ("melt", "skull_min", "t_full", "t_full_or_ton", "melts_fully", "T_top", "P_hearth", "al_mg", "boils"))
+    times = S.arc_times({k: jnp.stack([v, v]) for k, v in NOM.items()}, 3.4e-6, 115.0)
+    monkeypatch.undo()
+    jax.clear_caches()
+    assert np.isnan(times).all() and np.isnan(S.quantile(times, 0.5))
+    assert np.isnan(float(D.edge(lambda x: jnp.nan, 1.0, 2.0)))
+
+
+def test_a_crossing_counts_only_before_an_unsolved_step():
+    t, nan = jnp.arange(4.0), jnp.nan
+    cross = lambda *x: float(D.first_crossing(t, jnp.array(x), 1.0))
+    assert cross(0.0, 0.5, 1.5, nan) == 1.5 and np.isnan(cross(0.0, 0.5, nan, nan)) and cross(0.0, 0.2, 0.4, 0.6) == np.inf
+
+
+def test_values_at_arc_off_do_not_jump_with_the_arc_time():
+    """A step ends at arc-off; read after a step with the arc on for a part, the hearth power is too low."""
+    out = [D.predict(NOM, volume=3.4e-6, t_on=t, t_end=40.0, n=16) for t in (19.8, 19.9, 20.0, 20.1)]
+    for k in ("P_hearth", "T_top", "T_spot", "melt"):
+        v = np.array([float(o[k]) for o in out])
+        assert np.ptp(v) < 1e-3 * v.mean(), (k, v)
+
+
+@pytest.mark.parametrize("t_on", [3.93, 6.9])
+def test_values_at_arc_off_have_their_derivative_in_the_arc_time(t_on):
+    f = lambda t: jnp.stack([D.predict(NOM, volume=3.4e-6, t_on=t, t_end=40.0, n=16)[k] for k in ("melt", "P_hearth", "T_top", "T_cool10")])
+    slope, h = np.asarray(jax.jvp(f, (t_on,), (1.0,))[1]), 1e-5
+    assert slope == pytest.approx(np.asarray(f(t_on + h) - f(t_on - h)) / (2 * h), rel=1e-3) and (np.abs(slope) > 0).all()
+
+
+def test_values_at_arc_off_are_continuous_across_the_step_ends():
+    """The state is. The hearth power takes the conductivity at the start of the step, so it jumps by that time error (0.5 W
+    here), which falls with the step; read after a step cut by arc-off it was hundreds of watts off."""
+    f = jax.jit(jax.vmap(lambda t: jnp.stack([D.predict(NOM, volume=3.4e-6, t_on=t, t_end=40.0, n=16)[k] for k in ("melt", "T_top", "P_hearth")])))
+    ends = np.cumsum(D.time_grid(40.0))
+    ends = ends[(ends > 6.0) & (ends < 8.0)]
+    assert (np.abs(f(ends + 3e-6) - f(ends - 3e-6)).max(0) < [1e-4, 0.1, 5.0]).all()
+
+
+@pytest.mark.parametrize("t_on", [0.0, 1e-5, 2e-3, 12.0, 40.0 - 1e-9, 40.0, 1e9])
+def test_every_step_has_a_length(t_on):
+    d = np.asarray(D.arc_steps(t_on, 40.0))
+    assert d.min() > 0.9e-6 and d.sum() == pytest.approx(40.0, abs=2e-6)
+    ends = np.cumsum(d)
+    assert not 1e-4 <= t_on <= 40.0 or np.abs(ends - t_on).min() < 1e-9
+    assert all(np.isfinite(float(v)) for k, v in D.predict(NOM, volume=3.4e-6, t_on=t_on, t_end=40.0, n=16).items() if k in ("melt", "P_hearth", "T_top", "T_cool10"))

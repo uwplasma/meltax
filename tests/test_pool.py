@@ -1,5 +1,6 @@
 """Verification of meltax.pool against closed-form answers."""
 import gc
+import warnings
 
 import jax
 import jax.numpy as jnp
@@ -473,6 +474,65 @@ def test_evaporation_derivatives_are_finite_from_room_temperature_to_above_boili
         assert np.isfinite(np.asarray(jax.vmap(jax.grad(lambda x: M.evaporation(x, film)[1]))(T))).all()
 
 
+@pytest.mark.parametrize("B", ["Nb", "Al"])
+def test_butler_derivatives_match_differences(B):
+    import jax
+
+    f = lambda T, x: M.butler(T, x, "Ti", B)
+    T, x = (a.ravel() for a in jnp.meshgrid(jnp.array([1950.0, 2900.0, 4085.0]), jnp.array([1e-6, 1e-3, 0.05, 0.3, 0.499, 0.501, 0.7, 0.95, 0.999, 1 - 1e-6])))
+    dT, dx = 1e-2, 1e-3 * jnp.minimum(x, 1 - x)
+    diff = (f(T + dT, x) - f(T - dT, x)) / (2 * dT), (f(T, x + dx) - f(T, x - dx)) / (2 * dx)
+    for mode in (jax.jacfwd, jax.grad):
+        for d, ref, tol in zip(jax.vmap(mode(f, (0, 1)))(T, x), diff, (1e-7, 1e-5)):
+            np.testing.assert_allclose(d, ref, rtol=tol)
+    T, x, dx = (a[(x > 1e-4) & (x < 1 - 1e-4)] for a in (T, x, dx))  # closer to the ends the difference of slopes is rounding
+    second = jax.vmap(jax.hessian(f, (0, 1)))(T, x)
+    slope = jax.vmap(jax.grad(f, 1))
+    np.testing.assert_allclose(second[1][1], (slope(T, x + dx) - slope(T, x - dx)) / (2 * dx), rtol=1e-5)
+    np.testing.assert_allclose(second[1][0], (slope(T + dT, x) - slope(T - dT, x)) / (2 * dT), rtol=1e-4)
+    # one-sided at the pure elements
+    for x0, h in ((0.0, 1e-6), (1.0, -1e-6)):
+        one = (4 * f(2900.0, x0 + h) - f(2900.0, x0 + 2 * h) - 3 * f(2900.0, x0)) / (2 * h)
+        for mode in (jax.jacfwd, jax.grad):
+            assert float(mode(f, 1)(2900.0, x0)) == pytest.approx(float(one), rel=1e-3)
+            assert float(mode(f, 1)(2900.0, x0 - 1e3 * h)) == 0.0  # the value is held outside 0 to 1
+
+
+def test_alloy_flow_derivative_includes_the_surface_tension():
+    import jax
+
+    H = 8e-3
+    p = P.Pool(8e-3, H, P.electrodes(H), lambda t: jnp.full(4, 60.0), n=8, film=1e-3, alloy=("Ti", "Nb"), forces=("marangoni",))
+    x = jnp.linspace(-1.0, 1.0, p.metal.shape[0])[:, None, None]
+
+    def energy(a):  # kinetic energy after one Euler step of a melt whose composition, scaled by a, varies along x
+        c = (0.3 + 0.1 * a * x) * p.metal
+        s = dict(p.init(2900.0), c=c, h=p.enthalpy(2900.0 + 0 * c, c))
+        return 1e6 * (p.euler(s, 2e-4)["U"] ** 2).sum()
+
+    f, d = jax.jit(energy), 1e-4
+    diff = float(f(1 + d) - f(1 - d)) / (2 * d)
+    assert abs(diff) > 1e-6
+    assert float(jax.jit(jax.jacfwd(energy))(1.0)) == pytest.approx(diff, rel=1e-5)
+    assert float(jax.jit(jax.grad(energy))(1.0)) == pytest.approx(diff, rel=1e-5)
+
+
+@pytest.mark.parametrize("B", ["Nb", "Al"])
+def test_butler_derivatives_where_the_bisection_ends_without_a_root(B):
+    import jax
+
+    # at 40 K the surface is purer than the bisection can resolve; its fraction is a constant there
+    f = lambda T, x: M.butler(T, x, "Ti", B)
+    for x in (1e-6, 0.3, 0.7):
+        dT, dx = 1e-3, 1e-2 * x
+        diff = (f(40.0 + dT, x) - f(40.0 - dT, x)) / (2 * dT), (f(40.0, x + dx) - f(40.0, x - dx)) / (2 * dx)
+        for mode in (jax.jacfwd, jax.grad):
+            np.testing.assert_allclose(mode(f, (0, 1))(40.0, x), diff, rtol=1e-3)
+    for x in (0.0, 1.0):
+        for mode in (jax.jacfwd, jax.grad):
+            assert np.isfinite(mode(f, (0, 1))(40.0, x)).all()
+
+
 def test_ideal_lens_and_butler_reduce_to_the_pure_elements():
     for B in ("Al", "Nb", "Ta"):
         xl, xs = M.lens(jnp.asarray(M.ELEMENTS["Ti"][0]), "Ti", B)
@@ -672,3 +732,120 @@ def test_the_step_ratio_works_in_batches_and_a_plain_gradient_warns():
     pool, par, dt, _ = _heat_and_ratio(False)
     with pytest.warns(UserWarning, match="exceeds the solver's recommended step"):
         jax.grad(lambda c: pool.advance(par(c), 10 * dt, 1)["h"].sum())(1.0)
+
+
+@pytest.mark.parametrize("alloy, T, warned", [(("Ti", "Nb"), (1800.0, 2400.0), True), (("Ti", "Nb"), (2400.0, 2400.0), False), (None, (1500.0, 2400.0), False)])
+def test_an_alloy_run_with_a_front_warns_that_the_composition_near_it_is_not_reliable(capsys, alloy, T, warned):
+    H = 4e-3
+    pool = P.Pool(4e-3, H, P.electrodes(H, n=1), lambda t: jnp.zeros(1), n=6, flow=False, film=None, alloy=alloy)
+    c = 0.3 * pool.metal if alloy else 0.0 * pool.metal
+    s = pool.init(300.0)
+    s = dict(s, c=c, h=pool.enthalpy(jnp.where(pool.g["Z"] < 0.5 * H, *T), c if alloy else None))
+    with warnings.catch_warnings(record=True) as seen:
+        warnings.simplefilter("always")
+        pool.advance(s, 1e-5, 1)
+    assert any("melting or freezing front" in str(w.message) for w in seen) == warned
+    for _ in range(2):
+        s = pool.run(s, 1e-4)
+    assert capsys.readouterr().out.count("melting or freezing front") == (1 if warned else 0)  # once per pool
+
+
+def _hot_pool(alloy, amperes):
+    H = 8e-3
+    pool = P.Pool(8e-3, H, P.electrodes(H), lambda t: jnp.full(4, amperes), n=8, flow=False, film=1e-3, alloy=alloy, h_contact=1e3, h_liquid=3e4)
+    c = 0.97 * pool.metal  # nearly pure niobium hardly evaporates, so a strong arc takes the face to the limit
+    s = dict(pool.init(1900.0), c=c, h=pool.enthalpy(2900.0 + 400.0 * (pool.g["Z"] / H) ** 2, c if alloy else None))
+    return pool, s
+
+
+@pytest.mark.parametrize("alloy, amperes, limited", [(("Ti", "Nb"), 115.0, True), (("Ti", "Nb"), 30.0, False), (None, 115.0, False)])
+@pytest.mark.parametrize("steps", [1, pytest.param(100, marks=pytest.mark.slow)])
+def test_derivatives_hold_with_faces_at_the_temperature_limit(alloy, amperes, limited, steps):
+    pool, s = _hot_pool(alloy, amperes)
+    dt, dV = 0.4 * float(pool.timestep(s)), pool.d[0] * pool.d[1] * pool.d[2] * pool.metal
+
+    @jax.jit
+    def out(a):
+        e = dict(s, par=dict(current=a, arc_efficiency=1.0, h_contact=1.0, conductivity=1.0))
+        e = jax.lax.fori_loop(0, steps, lambda i, x: P.ssprk3(pool.euler, x, dt), e)
+        return jnp.stack([(e["h"] * dV).sum() / dV.sum(), (pool.thermo(e["h"], e["c"])[0] * dV).sum() / dV.sum()])
+
+    faces = int(pool.at_limit(s)[0])
+    print("faces at the limit", faces)
+    assert (faces > 0) == limited
+    slope = (np.asarray(out(1 + 1e-4)) - np.asarray(out(1 - 1e-4))) / 2e-4
+    np.testing.assert_allclose(jax.jacfwd(out)(1.0), slope, rtol=1e-5)
+    np.testing.assert_allclose(jax.jacrev(out)(1.0), slope, rtol=1e-5)
+
+
+def test_advance_warns_once_of_faces_at_the_temperature_limit():
+    pool, s = _hot_pool(("Ti", "Nb"), 115.0)
+    with warnings.catch_warnings(record=True) as seen:
+        warnings.simplefilter("always")
+        for _ in range(2):
+            pool.advance(s, 1e-4, 1)
+    said = [str(w.message) for w in seen if "temperature limit" in str(w.message)]
+    assert len(said) == 1 and "of the arc heat" in said[0], said
+
+
+def test_a_face_just_below_the_temperature_limit_keeps_its_derivative():
+    pool, s = _hot_pool(("Ti", "Nb"), 115.0)
+    T, f = pool.thermo(s["h"], s["c"])
+    k = pool.conductivity(T, f, s["U"])
+
+    @jax.jit
+    def hottest(a):
+        par = dict(current=a, arc_efficiency=1.0, h_contact=1.0, conductivity=1.0)
+        return jnp.max(jnp.where(pool.metal[..., -1] > 0, pool.surface(T, k, s["t"], par=par, c=s["c"])[0], 0.0))
+
+    limit = M.T_BOIL + 500.0
+    at = brentq(lambda a: float(hottest(a)) - (limit - 5.0), 0.05, 1.0, xtol=1e-12)  # 5 K below the limit
+    slope = float(hottest(at + 1e-5) - hottest(at - 1e-5)) / 2e-5
+    assert slope > 100.0
+    for diff in (jax.jacfwd, jax.jacrev):
+        assert float(diff(hottest)(at)) == pytest.approx(slope, rel=1e-6)
+        assert float(hottest(1.0)) == limit and float(diff(hottest)(1.0)) == 0.0
+
+
+@pytest.mark.parametrize("slope", [0.3, -0.5])
+def test_a_limited_face_with_a_small_slope_leaves_the_reverse_gradient_finite(monkeypatch, slope):
+    """The root is not used at the limit, so its derivative, nan for slopes of the balance up to 0.5, must not reach the result."""
+    H = 8e-3
+    pool = P.Pool(8e-3, H, P.electrodes(H), lambda t: jnp.full(4, 115.0), n=8, flow=False, film=None, emissivity=0.9, emissivity_liquid=0.05)
+    v, top = pool.melting(None), pool.metal[..., -1] > 0
+    limit = 0.5 * (v["T_sol"] + v["T_liq"])  # the loss falls with the temperature inside the melting range
+    monkeypatch.setattr(P.M, "T_BOIL", limit - 500.0)
+    falls = float(jax.grad(lambda x: pool.loss(jnp.full(top.shape, x))[4, 4])(limit))
+    k = jnp.full(pool.metal.shape, 0.5 * float(pool.d[2][-1]) * falls / (slope - 1.0))
+    assert float(1 + falls * 0.5 * pool.d[2][-1] / k[0, 0, -1]) == pytest.approx(slope)
+    weight = top * jnp.arange(1.0, top.size + 1).reshape(top.shape)
+
+    def out(a, t):
+        par = dict(current=a, arc_efficiency=1.0, h_contact=1.0, conductivity=1.0)
+        Ts, _, lost = pool.surface(limit - 60.0 + t + 0 * pool.metal, k, 0.0, par=par)
+        return (weight * (Ts + 1e-6 * lost)).sum()
+
+    par = dict(current=1.0, arc_efficiency=1.0, h_contact=1.0, conductivity=1.0)
+    assert bool(jnp.all((pool.surface(limit - 60.0 + 0 * pool.metal, k, 0.0, par=par)[0] == limit) | ~top))
+    reverse, forward = (np.asarray(d(out, (0, 1))(1.0, 0.0)) for d in (jax.jacrev, jax.jacfwd))
+    slopes = [(out(1 + 1e-4, 0.0) - out(1 - 1e-4, 0.0)) / 2e-4, (out(1.0, 1e-2) - out(1.0, -1e-2)) / 2e-2]
+    np.testing.assert_allclose(reverse, forward, rtol=1e-12)
+    np.testing.assert_allclose(reverse, slopes, rtol=1e-6)
+
+
+def test_run_speaks_of_the_temperature_limit_only_when_a_face_is_there(capsys):
+    make = lambda amperes: P.Pool(4e-3, 4e-3, P.electrodes(4e-3, n=1), lambda t: jnp.full(1, amperes), n=8, flow=False, film=None)
+    pool = make(0.0)  # an unmet balance in a pool far below the limit
+    diagnose = pool.diagnose
+    pool.diagnose = lambda state: dict(diagnose(state), surface_residual=0.01)
+    pool.run(pool.init(2000.0), 1e-4)
+    said = capsys.readouterr().out
+    assert "surface balance not met" in said and "temperature limit" not in said and not pool.limit_said
+    pool = make(2e4)
+    s = pool.run(pool.init(2000.0), 3e-4, chunk=1)
+    said = capsys.readouterr().out
+    assert said.count("temperature limit") == 1 and " 0 of" not in said
+    with warnings.catch_warnings(record=True) as seen:  # said once per pool: advance does not repeat it
+        warnings.simplefilter("always")
+        pool.advance(s, 1e-6, 1)
+    assert not [w for w in seen if "temperature limit" in str(w.message)]
