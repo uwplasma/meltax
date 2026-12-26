@@ -656,12 +656,13 @@ class Pool:
         The face lies half a cell above the top cell centre: Ts = T_top + (q_arc - loss(Ts)) dz/(2 k). The residual is
         increasing and convex in Ts (``metal.evaporation``) except between T_sol and T_liq, where a lower emissivity of the
         liquid makes the loss fall with Ts. Safeguarded Newton starts at the upper end of a bracket and stays inside it. The
-        bracket takes the radiation at T_top with the larger of the two emissivities: no face colder than T_top loses more,
-        and none hotter gains more from a lid hotter than T_top. This holds for an arc flux of at least 0 and evaporation that
-        rises with Ts. The upper end is capped at T_boil + 500 K. The derivative is that of the implicit function theorem with
-        the true slope dr of the residual, about 0.98 in the melting range of a 12-cell furnace button and at least 1
-        elsewhere. A thicker or less conducting top cell lowers dr there; the ten steps then converge slowly, and the
-        derivative is nan for dr <= 0.5 (``_divide``). ``diagnose`` reports the relative residual.
+        bracket takes the radiation at T_top with the larger of the two emissivities. A face colder than T_top loses at most
+        the evaporation at T_top plus this radiation, or plus 0 where a hotter lid makes it negative. A face hotter than T_top
+        gains at most this radiation from the lid. Both need an arc flux of at least 0 and evaporation that rises with Ts. The
+        upper end is capped at T_boil + 500 K. The derivative is that of the implicit function theorem with the true slope dr
+        of the residual, about 0.98 in the melting range of a 12-cell furnace button and at least 1 elsewhere. A thicker or
+        less conducting top cell lowers dr there; the ten steps then converge slowly, and the derivative is nan for dr <= 0.5
+        (``_divide``). ``diagnose`` reports the relative residual.
         """
         arc = jnp.tensordot(self.currents(t), self.qb[self.phase(t)], 1) * (1.0 if par is None else par["current"] * par["arc_efficiency"])
         # outside the metal k = 0 and Ts = T_top: evaluate there at k = 1 so the discarded branch has a finite gradient
@@ -690,8 +691,9 @@ class Pool:
         self._newton_residual = jnp.max(jnp.where(self.metal[..., -1] > 0, jnp.abs(jax.lax.stop_gradient(res(Tb))) / jnp.maximum(jnp.abs(Tb), 1.0), 0.0))
         Ts = jnp.where(self.metal[..., -1] > 0, Ts, T[..., -1])
         # the cell receives what half a cell of conduction carries from the face, (Ts - T_top)/c; the face loses the rest.
-        # This equals loss(Ts) where the balance holds. The cell then never loses more than the loss at its own temperature with
-        # the larger emissivity, which keeps coarse top cells positive.
+        # This equals loss(Ts) where the balance holds. While the face cools without an arc, the cell loses at most the
+        # evaporation at T_top plus the radiation there with the larger emissivity, or plus 0 where that is negative. This keeps
+        # coarse top cells positive.
         out = (arc - (Ts - T[..., -1]) / c) * self.metal[..., -1]
         return Ts, arc, out
 
