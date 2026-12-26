@@ -164,3 +164,11 @@ def test_a_crossing_counts_only_before_an_unsolved_step():
     t, nan = jnp.arange(4.0), jnp.nan
     cross = lambda *x: float(D.first_crossing(t, jnp.array(x), 1.0))
     assert cross(0.0, 0.5, 1.5, nan) == 1.5 and np.isnan(cross(0.0, 0.5, nan, nan)) and cross(0.0, 0.2, 0.4, 0.6) == np.inf
+
+
+def test_values_at_arc_off_do_not_jump_with_the_arc_time():
+    """They are read where the arc was on for the whole step; in a step with the arc on for a part the hearth power is too low."""
+    out = [D.predict(NOM, volume=3.4e-6, t_on=t, t_end=40.0, n=16) for t in (19.8, 19.9, 20.0, 20.1)]
+    for k in ("P_hearth", "T_top", "T_spot", "melt"):
+        v = np.array([float(o[k]) for o in out])
+        assert np.ptp(v) < 1e-3 * v.mean(), (k, v)

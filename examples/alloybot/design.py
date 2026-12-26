@@ -399,7 +399,7 @@ def summarize(hist, t_on, volume, qpk, T_boil=None):
     step of the column was not solved."""
     H = dict(zip(KEYS, hist.T))
     dt = jnp.diff(jnp.concatenate([jnp.zeros(1), H["t"]]))
-    i_on = jnp.argmin(jnp.abs(H["t"] - t_on))
+    i_on = jnp.maximum(jnp.sum(H["on"] > 1.0 - 1e-6) - 1, 0)  # "at arc-off": the last step with the arc on from start to end
     at = lambda k: H[k][i_on]
     mass, w_al = V["rho"] * volume, WT_AL
     lost = jnp.minimum(jnp.sum(H["mass_rate"] * dt), mass)
@@ -409,8 +409,7 @@ def summarize(hist, t_on, volume, qpk, T_boil=None):
     t_liq = jnp.sum(dt * H["on"] * H["melt"])
     tmix = jnp.where(uM > 0, TH.mixing_time(jnp.maximum(at("melt") * volume ** (1 / 3), 1e-4), jnp.maximum(uM, 1e-9), 5e-9), jnp.inf)
     mixed = jnp.clip(at("melt") * (1 - jnp.exp(-t_liq / tmix)), 1e-3, 0.999)
-    i10 = jnp.argmin(jnp.abs(H["t"] - (t_on + 10.0)))
-    i30 = jnp.argmin(jnp.abs(H["t"] - (t_on + 30.0)))
+    cool = lambda s: jnp.interp(t_on + s, H["t"], H["T_top"])  # top temperature s seconds after arc-off
     t_full = first_crossing(H["t"], -H["skull"], -FULL)  # first time the skull is FULL thin
     Tb = jnp.inf if T_boil is None else T_boil
     out = dict(melt=at("melt"), melt_max=jnp.max(H["melt"]), skull_min=jnp.min(H["skull"]), t_full=t_full, melts_fully=jnp.isfinite(t_full).astype(float),
@@ -419,7 +418,7 @@ def summarize(hist, t_on, volume, qpk, T_boil=None):
                 P_rad=at("P_rad"), P_evap=at("P_evap"), P_hearth=at("P_hearth"), P_side=at("P_side"), al_mg=al * 1e6, mass_mg=lost * 1e6,
                 d_al_wt=100 * (al - w_al * lost) / jnp.maximum(mass - lost, 1e-12), loss_capped=(jnp.sum(H["mass_rate"] * dt) >= mass).astype(float),
                 u_M=uM * hot, t_mix=tmix, efolds=t_liq / tmix, flips=jnp.where(jnp.log(0.01) / jnp.log1p(-mixed) > FLIP_CAP, jnp.inf, jnp.log(0.01) / jnp.log1p(-mixed)),
-                T_cool10=jnp.minimum(H["T_top"][i10], Tb), T_cool30=jnp.minimum(H["T_top"][i30], Tb), residual=jnp.max(H["residual"]),
+                T_cool10=jnp.minimum(cool(10.0), Tb), T_cool30=jnp.minimum(cool(30.0), Tb), residual=jnp.max(H["residual"]),
                 T_top_raw=jnp.max(H["T_top"]))
     solved = jnp.all(jnp.isfinite(hist))
     return {k: jnp.where(solved, v, jnp.nan) for k, v in out.items()}
