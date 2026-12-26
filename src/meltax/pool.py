@@ -475,6 +475,11 @@ def rotate_maps(m, k):
 
 
 # ---------------------------------------------------------------- the pool
+FRONT_WARNING = ("the alloy has a melting or freezing front, and the composition near it is not reliable: diffusion moves the elements "
+                 "across the front even where it is at rest. Melting temperature and liquid fraction there follow the composition. "
+                 "Runs without `alloy` are not affected.")
+
+
 class Pool:
     """Button of radius R and height H under ``currents(t)`` amperes in the electrodes ``el``.
 
@@ -542,7 +547,7 @@ class Pool:
         self.side = jnp.asarray(edge * (np.pi / 4) / g["d"][0])  # area per volume; pi/4 undoes the staircase
         self.hs = v["cp_sol"] * v["T_sol"]
         self.hl = self.hs + v["latent"] + 0.5 * (v["cp_sol"] + v["cp_liq"]) * (v["T_liq"] - v["T_sol"])
-        self.alloy, self.les = alloy, bool(les)
+        self.alloy, self.les, self.front_said = alloy, bool(les), False
         if alloy:  # lens tabulated in temperature between the two melting points, as mass fractions of B
             Tt = np.linspace(*sorted(M.ELEMENTS[e][0] for e in alloy), 801)[1:-1]
             mass = lambda x: x * M.ELEMENTS[alloy[1]][2] / (x * M.ELEMENTS[alloy[1]][2] + (1 - x) * M.ELEMENTS[alloy[0]][2])
@@ -841,7 +846,14 @@ class Pool:
             warnings.warn(f"advance: at least one sampled limit of the step was invalid (dt = {float(dt):.3g} s)" if jnp.isnan(worst) else
                           f"advance: dt = {float(dt):.3g} s exceeds the solver's recommended step, by up to {float(worst):.3g} times (sampled maximum); "
                           f"the smallest recommended step seen was {float(dt / worst):.3g} s", stacklevel=2)
+        if self.alloy and not any(isinstance(x, jax.core.Tracer) for x in jax.tree.leaves(s)) and self.front(s):
+            warnings.warn("advance: " + FRONT_WARNING, stacklevel=2)
         return (s, worst) if ratio else s
+
+    def front(self, s):
+        """True where an ``alloy`` run holds both wholly solid metal and melt, with diffusion of composition switched on."""
+        f, m = self.thermo(s["h"], s["c"])[1], self.metal > 0
+        return bool(self.alloy) and bool(jnp.any(jnp.asarray(self.D) > 0) & jnp.any(m & (f <= 0)) & jnp.any(m & (f > 0)))
 
     @partial(jax.jit, static_argnums=(0, 3, 4))
     def _advance(self, s, dt, steps, checkpoint):
@@ -924,6 +936,9 @@ class Pool:
                 capped = True  # said once; `surface_residual` in the log carries it from here on
                 print(f"warning: surface balance not met from t = {d['t']:.6g} s: relative residual {d['surface_residual']:.3g}, "
                       f"T_surf_max {d['T_surf_max']:.0f} K (no evaporation to limit the surface temperature?)", flush=True)
+            if self.alloy and not self.front_said and self.front(s):
+                self.front_said = True  # once per pool
+                print(f"warning: from t = {d['t']:.6g} s: " + FRONT_WARNING, flush=True)
             if log is not None:
                 log.append(d)
             if watch:

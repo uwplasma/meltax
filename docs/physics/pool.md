@@ -53,6 +53,10 @@ map, and $\mathbf B$ from all currents, including the electrode rods, by Biot-Sa
   [input reference](../inputs.md)); other metals by overriding them in `[pool]`.
 - With `alloy=(A, B)` the scalar $c$ is a mass fraction with an ideal-solution solidus and liquidus, solutal
   buoyancy and species evaporation; otherwise it is a passive tracer used to measure mixing.
+- With `alloy`, the composition near a melting or freezing front is not reliable. Diffusion moves the elements across the
+  front even where it is at rest: in a uniform Ti-30Nb column with a resting front, the solid beside the melt reaches 0.53 Nb
+  by weight in 60 s on 0.125 mm cells, although 0.40 is the most that can freeze from that melt. A run prints a warning
+  when it holds both solid metal and melt. Runs without `alloy` are not affected.
 
 ## Free surface
 
