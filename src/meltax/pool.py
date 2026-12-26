@@ -560,6 +560,18 @@ class Pool:
         L = sum(w * M.ELEMENTS[e][1] / M.ELEMENTS[e][2] for w, e in ((1 - c, self.alloy[0]), (c, self.alloy[1])))
         return hs, hs + L + 0.5 * (v["cp_sol"] + v["cp_liq"]) * (Tliq - Tsol), Tsol, Tliq
 
+    def melting(self, c, width=50.0):
+        """Constants ``v`` with the solidus and liquidus of composition c, for the emissivity and the hearth contact; ``v``
+        itself without ``alloy``. The range is at least ``width`` (K) wide, because a pure metal has none: 50 K for the emissivity
+        and 10 K for the contact. Both are choices of the model, not properties: Ti (0 K) and Ti-10Nb (30 K) get the 50 K. A
+        narrow range makes the emissivity, and with it the loss of the face, fall steeply. With k = 25 W/mK, emissivities 0.39 and
+        0.32 and no lid, the face balance of pure Nb has one root for top cells up to 15 mm at 50 K and up to 2.3 mm at 10 K.
+        The heat content (``_phase``) has no least width: a pure metal takes up its latent heat at one temperature."""
+        if not self.alloy or c is None:
+            return self.v
+        _, _, Tsol, Tliq = self._phase(c)
+        return dict(self.v, T_sol=Tsol, T_liq=jnp.maximum(Tliq, Tsol + width))
+
     def phase(self, t):
         """Index of the quarter turn of the anode maps at time t (0 when they do not turn)."""
         return 0 if not self.period else (jnp.floor(4 * t / self.period).astype(int) % 4)
@@ -638,7 +650,7 @@ class Pool:
 
     def loss(self, Ts, c=None):
         """Radiation plus evaporation from a surface at Ts, W/m^2."""
-        out = M.radiation(Ts, self.v)
+        out = M.radiation(Ts, self.melting(None if c is None else c[..., -1]))
         return out if self.film is None else out + M.evaporation(Ts, self.film or None, species=self.vapour(c))[1]
 
     def evaporated(self, T, k, t, par=None, c=None):
@@ -668,7 +680,7 @@ class Pool:
         # outside the metal k = 0 and Ts = T_top: evaluate there at k = 1 so the discarded branch has a finite gradient
         c, comp = 0.5 * self.d[2][-1] / jnp.maximum(jnp.where(self.metal[..., -1] > 0, k[..., -1], 1.0), 1e-9), c
         res = lambda x: x - T[..., -1] - (arc - self.loss(x, comp)) * c
-        v, top = self.v, T[..., -1]
+        v, top = self.melting(None if comp is None else comp[..., -1]), T[..., -1]
         e = jnp.maximum(v["emissivity"], v.get("emissivity_liquid", v["emissivity"]))
         grey = M.radiation(top, dict(v, emissivity=e, emissivity_liquid=e))  # negative below a hot lid
         lo = top - (self.loss(top, comp) - M.radiation(top, v) + jnp.maximum(grey, 0.0)) * c  # residual <= 0
@@ -700,7 +712,7 @@ class Pool:
     def fluxes(self, T, k, t, par=None, slopes=False, c=None):
         """Arc heating, radiation plus evaporation, and hearth loss, W/m^2, on the top and base faces. With ``slopes``
         also the derivatives of the top-cell gain arc - rad and of the base loss with respect to the end-cell temperatures."""
-        v = self.v
+        v = self.melting(None if c is None else c[..., 0], 10.0)  # the contact follows the melting range of the bottom cells
         Ts, arc, rad = self.surface(T, k, t, par=par, c=c)
         # contact conductance: the solid-contact value, rising to ``h_liquid`` where the bottom cell is molten; in series
         # with the crucible seat (``R_seat`` m2K/W) and half the bottom cell
@@ -747,7 +759,7 @@ class Pool:
         q = diffuse(T, k, d, df, (0, 1))  # vertical conduction and the top and base fluxes: implicit, conduct_z
         if self.walls is not None:  # walls x = -L, +L held at the given temperatures (side-heated cavity)
             q = q.at[0].add(k[0] * (self.walls[0] - T[0]) / (0.5 * d[0] ** 2)).at[-1].add(k[-1] * (self.walls[1] - T[-1]) / (0.5 * d[0] ** 2))
-        q = q - self.side * M.radiation(T, v)
+        q = q - self.side * M.radiation(T, self.melting(s["c"]))
         U, uf, p = s["U"], s["uf"], s["p"]
         if self.flow:
             F, _ = self.force(T, f, s["t"], par, s["c"], U)
@@ -950,7 +962,7 @@ class Pool:
         Ts, J = self.evaporated(T, self.conductivity(T, f, s["U"]), s["t"], par=s.get("par"), c=s["c"])
         newton_residual = self._newton_residual  # relative residual of the face balance before the last Newton step
         dV = self.d[0] * self.d[1] * self.d[2]
-        P_side = ((self.side * M.radiation(T, self.v) * dV).sum())
+        P_side = ((self.side * M.radiation(T, self.melting(s["c"])) * dV).sum())
         top = self.metal[..., -1] > 0
         al = J.get("Al", 0.0) if self.film is not None else 0.0
         boil = M.vapour_pressure(Ts, self.vapour(s["c"])) >= 101325.0  # face at or above the boiling point
