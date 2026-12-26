@@ -532,6 +532,8 @@ def optimise():
     I, t_on = (np.asarray(a) for a in unpack(x))
     full, o = robust(P, I, t_on, 3.4e-6)[1]
     out["i_gradient"] = dict(currents=I.tolist(), t_on=float(t_on), al_mean=float(np.mean(o["al_mg"])), p_full=float(full), history=hist)
+    rows.append(["(i) 3.4 cm3, full melt, least Al (gradient, where the 20 steps end)", "/".join("%.0f" % i for i in I), "%.0f" % t_on, "%.2f" % float(full),
+                 "%.2f +- %.2f" % (np.mean(o["al_mg"]), np.std(o["al_mg"]))])
     # verification scan: equal currents x arc time
     scan = []
     for Ie in (60.0, 75.0, 90.0, 105.0, 115.0):
@@ -541,10 +543,8 @@ def optimise():
     out["i_scan"] = scan
     feas = [s for s in scan if s[3] >= 0.9]
     best = min(feas, key=lambda s: s[2]) if feas else None
-    rows.append(["(i) 3.4 cm3, full melt, least Al (gradient)", "/".join("%.0f" % i for i in I), "%.0f" % t_on, "%.2f" % float(full),
-                 "%.0f +- %.0f" % (np.mean(o["al_mg"]), np.std(o["al_mg"]))])
     if best:
-        rows.append(["(i) same, best point of the scan", "%g x 4" % best[0], "%g" % best[1], "%.2f" % best[3], "%.0f +- %.0f" % (best[4], best[5])])
+        rows.append(["(i) same, best point of the scan", "%g x 4" % best[0], "%g" % best[1], "%.2f" % best[3], "%.2f +- %.2f" % (best[4], best[5])])
     # (ii) homogenisation per cycle: mixed fraction = melt x (1 - exp(-efolds)); unequal vs equal currents at the same total
     hom = []
     for lab, cur in (("4 x 115", (115.0,) * 4), ("50/20/30/40 x 460/140", tuple(np.array([50, 20, 30, 40]) * 460 / 140)), ("3 x 153 + 0", (153.3, 153.3, 153.3, 0.0)),
@@ -552,7 +552,7 @@ def optimise():
         cur = tuple(min(c, 400.0) for c in cur)
         o = jax.jit(jax.vmap(lambda p: D.predict(p, currents=cur, t_on=120.0, volume=10e-6)))(P)
         mixed = np.asarray(o["melt"]) * (1 - np.exp(-np.asarray(o["efolds"])))
-        hom.append([lab, "%.2f [%.2f, %.2f]" % (np.mean(mixed), *np.percentile(mixed, [16, 84])), "%.2g" % np.median(o["t_mix"]), "%.0f" % np.mean(o["al_mg"])])
+        hom.append([lab, "%.2f [%.2f, %.2f]" % (np.mean(mixed), *np.percentile(mixed, [16, 84])), "%.2g" % np.median(o["t_mix"]), "%.2f" % np.mean(o["al_mg"])])
     out["ii"] = hom
     out["iii"], size_lines = size_limits(P)
     json.dump(out, open(OUT / "optimise.json", "w"), indent=1)
@@ -564,7 +564,7 @@ def optimise():
         "melt-up time and the superheat, which are better founded. The chance constraint is flat between members (each member either "
         "melts or not), so the gradient path stalls; the scan, not the gradient, gives the recommendation.", "",
         table(["case", "currents (A)", "arc time (s)", "P(full melt)", "Al loss per cycle (mg, mean +- std)"], rows), "",
-        "Scan (equal currents): " + "; ".join("%g A %g s: P=%.2f Al %.0f mg superheat %.0f K" % (s[0], s[1], s[3], s[4], s[6]) for s in scan), "",
+        "Scan (equal currents): " + "; ".join("%g A %g s: P=%.2f Al %.2f mg superheat %.0f K" % (s[0], s[1], s[3], s[4], s[6]) for s in scan), "",
         "## (ii) Homogenisation per cycle, 10 cm3, 120 s", "",
         "Mixed fraction = melt fraction x (1 - exp(-t_liquid/t_mix)) with t_mix the chaotic-stirring estimate of theory.mixing_time at the Marangoni "
         "speed. Mean [16, 84 %] over the ensemble.", "",

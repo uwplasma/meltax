@@ -507,18 +507,37 @@ def test_advance_reports_a_step_above_the_recommended_one():
         assert np.isnan(pool.advance(dict(s, h=s["h"] * jnp.nan), dt, 1, ratio=True)[1])
 
 
-def test_the_step_ratio_has_no_derivative_and_works_in_batches():
+def _heat_and_ratio(flow):
+    """A small button, its state at a relative current, a time step, and the heat content and step ratio after three steps."""
     R, H = 5e-3, 5e-3
-    pool = P.Pool(R, H, P.electrodes(H, r_tip=0.6 * R, foot=0.3 * R), lambda t: jnp.full(4, 115.0), n=8, h_contact=1e4)
+    pool = P.Pool(R, H, P.electrodes(H, r_tip=0.6 * R, foot=0.3 * R), lambda t: jnp.full(4, 115.0), n=8, h_contact=1e4, flow=flow)
     s, dt = pool.init(2300.0), 0.3 * pool.timestep(pool.init(2300.0))
     par = lambda c: dict(s, par=dict(current=c, arc_efficiency=1.0, h_contact=1.0, dgamma_dT=1.0))
-    for keep in (True, False):
-        heat = lambda c: (lambda out: (out[0]["h"].sum(), out[1]))(pool.advance(par(c), dt, 3, keep, ratio=True))
-        (value, r), slope = jax.jit(jax.value_and_grad(heat, has_aux=True))(1.0)
-        value0, slope0 = jax.jit(jax.value_and_grad(lambda c: pool.advance(par(c), dt, 3, keep)["h"].sum()))(1.0)
-        assert float(value) == float(value0) and float(slope) == float(slope0) != 0.0
-        assert float(jax.jit(jax.grad(lambda c: heat(c)[1]))(1.0)) == 0.0
-    many = jax.jit(jax.vmap(lambda c: heat(c)[1]))(jnp.array([1.0, 2.0]))
+    return pool, par, dt, lambda c, keep=True: (lambda out: (out[0]["h"].sum(), out[1]))(pool.advance(par(c), dt, 3, keep, ratio=True))
+
+
+def test_the_step_ratio_has_no_derivative_where_it_depends_on_the_current():
+    """At twice the current the flow sets the step limit of the last step, and the ratio rises with the current."""
+    heat = _heat_and_ratio(True)[-1]
+    both = jax.jit(jax.jacrev(lambda c: (heat(c),) * 2, has_aux=True))
+    (slope, zero), (_, r) = both(2.0)
+    assert float(both(2.2)[1][1]) > 1.05 * float(r)
+    assert np.isfinite(float(slope)) and float(slope) != 0.0 and float(zero) == 0.0
+
+
+@pytest.mark.parametrize("keep", [True, False])
+def test_the_step_ratio_leaves_values_and_slopes_alone(keep):
+    pool, par, dt, run = _heat_and_ratio(False)  # the ratio is taken outside the steps: quicker without flow
+    (value, _), slope = jax.jit(jax.value_and_grad(lambda c: run(c, keep), has_aux=True))(1.0)
+    value0, slope0 = jax.jit(jax.value_and_grad(lambda c: pool.advance(par(c), dt, 3, keep)["h"].sum()))(1.0)
+    assert float(value) == float(value0) and float(slope) == float(slope0) != 0.0
+
+
+def test_the_step_ratio_works_in_batches_and_a_plain_gradient_warns():
+    pool, par, dt, run = _heat_and_ratio(True)
+    ratio = lambda c: run(c)[1]
+    many = jax.jit(jax.vmap(ratio))(jnp.array([1.0, 2.0]))
+    assert many.shape == (2,) and many[1] > many[0] and float(many[0]) == pytest.approx(float(jax.jit(ratio)(1.0)), rel=1e-9)
+    pool, par, dt, _ = _heat_and_ratio(False)
     with pytest.warns(UserWarning, match="exceeds the solver's recommended step"):
-        jax.grad(lambda c: pool.advance(par(c), 10 * dt, 1)["h"].sum())(1.0)  # a plain gradient warns, too
-    assert many.shape == (2,) and float(many[0]) == pytest.approx(float(r), rel=1e-9) and many[1] >= many[0]
+        jax.grad(lambda c: pool.advance(par(c), 10 * dt, 1)["h"].sum())(1.0)
