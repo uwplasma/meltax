@@ -772,3 +772,21 @@ def test_a_limited_face_with_a_small_slope_leaves_the_reverse_gradient_finite(mo
     slopes = [(out(1 + 1e-4, 0.0) - out(1 - 1e-4, 0.0)) / 2e-4, (out(1.0, 1e-2) - out(1.0, -1e-2)) / 2e-2]
     np.testing.assert_allclose(reverse, forward, rtol=1e-12)
     np.testing.assert_allclose(reverse, slopes, rtol=1e-6)
+
+
+def test_run_speaks_of_the_temperature_limit_only_when_a_face_is_there(capsys):
+    make = lambda amperes: P.Pool(4e-3, 4e-3, P.electrodes(4e-3, n=1), lambda t: jnp.full(1, amperes), n=8, flow=False, film=None)
+    pool = make(0.0)  # an unmet balance in a pool far below the limit
+    diagnose = pool.diagnose
+    pool.diagnose = lambda state: dict(diagnose(state), surface_residual=0.01)
+    pool.run(pool.init(2000.0), 1e-4)
+    said = capsys.readouterr().out
+    assert "surface balance not met" in said and "temperature limit" not in said and not pool.limit_said
+    pool = make(2e4)
+    s = pool.run(pool.init(2000.0), 3e-4, chunk=1)
+    said = capsys.readouterr().out
+    assert said.count("temperature limit") == 1 and " 0 of" not in said
+    with warnings.catch_warnings(record=True) as seen:  # said once per pool: advance does not repeat it
+        warnings.simplefilter("always")
+        pool.advance(s, 1e-6, 1)
+    assert not [w for w in seen if "temperature limit" in str(w.message)]

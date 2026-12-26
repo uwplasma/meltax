@@ -704,11 +704,12 @@ class Pool:
         # value: the Newton root; derivatives: implicit function theorem. The face outside the metal is discarded below
         slope = lambda dr: jnp.where(self.metal[..., -1] > 0, dr, jnp.maximum(dr, 1.0))
         lo, hi = jax.lax.stop_gradient((lo, hi))
-        Ts = jax.lax.custom_root(res, hi, lambda _, x: jax.lax.fori_loop(0, iterations, newton, (x, lo, hi))[0],
-                                 lambda g, b: _divide(b, slope(g(jnp.ones_like(b)))))
-        # where the balance has no root below the limit, the face is at the limit: a constant, not a root (or T_top, if hotter)
+        Ts, below = jax.lax.custom_root(res, hi, lambda _, x: jax.lax.fori_loop(0, iterations, newton, (x, lo, hi))[:2],
+                                        lambda g, b: _divide(b, slope(g(jnp.ones_like(b)))), has_aux=True)
+        # Newton starts at ``hi`` and raises its lower end to it if the residual is negative there. At the limit this means that
+        # the balance has no root below: the face is at the limit, a constant and not a root (or at T_top, if hotter)
         limit = jnp.maximum(M.T_BOIL + 500.0, top)
-        Ts = jnp.where((hi >= limit) & (res(hi) < 0), limit, Ts)
+        Ts = jnp.where((hi >= limit) & (below >= hi), limit, Ts)
         Tb = jax.lax.stop_gradient(Ts)
         self._newton_residual = jnp.max(jnp.where(self.metal[..., -1] > 0, jnp.abs(jax.lax.stop_gradient(res(Tb))) / jnp.maximum(jnp.abs(Tb), 1.0), 0.0))
         Ts = jnp.where(self.metal[..., -1] > 0, Ts, T[..., -1])
@@ -726,7 +727,7 @@ class Pool:
         T, f = self.thermo(s["h"], s["c"])
         Ts, arc, lost = self.surface(T, self.conductivity(T, f, s["U"]), s["t"], par=s.get("par"), c=s["c"])
         top, gap = self.metal[..., -1] > 0, lost - self.loss(Ts, s["c"])
-        bad = top & (Ts >= M.T_BOIL + 500.0) & (gap > 1e-3 * jnp.max(jnp.abs(arc)))
+        bad = top & (Ts >= M.T_BOIL + 500.0) & (gap > 1e-3 * jnp.max(jnp.abs(arc) * top))
         return bad.sum(), top.sum(), jnp.sum(bad * gap) / jnp.maximum(jnp.sum(jnp.abs(arc) * top), 1e-30)
 
     def limit_text(self, n, m, share):
@@ -961,7 +962,10 @@ class Pool:
             if not capped and d["surface_residual"] > 1e-3:  # the surface temperature is at the T_boil + 500 K cap of its bracket
                 capped = True  # said once; `surface_residual` in the log carries it from here on
                 print(f"warning: surface balance not met from t = {d['t']:.6g} s: relative residual {d['surface_residual']:.3g}, "
-                      f"T_surf_max {d['T_surf_max']:.0f} K (no evaporation to limit the surface temperature?); " + self.limit_text(*self.at_limit(s)), flush=True)
+                      f"T_surf_max {d['T_surf_max']:.0f} K (no evaporation to limit the surface temperature?)", flush=True)
+            if not self.limit_said and d["surface_residual"] > 1e-3 and (hot := self.at_limit(s))[0] > 0:
+                self.limit_said = True  # once per pool
+                print(f"warning: from t = {d['t']:.6g} s: " + self.limit_text(*hot), flush=True)
             if self.alloy and not self.front_said and self.front(s):
                 self.front_said = True  # once per pool
                 print(f"warning: from t = {d['t']:.6g} s: " + FRONT_WARNING, flush=True)
