@@ -20,19 +20,46 @@ jobs:
       fail-fast: false
       matrix:
         python-version: ["3.10", "3.12"]
+        part: [pool, rest]  # test_pool.py takes about half of the time
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
           cache: pip
-      - if: matrix.python-version == '3.12'  # the movies are tested here; 3.10 runs without ffmpeg
+      - if: matrix.python-version == '3.12' && matrix.part == 'rest'  # the movies are tested here; 3.10 runs without ffmpeg
         run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ffmpeg
       - run: pip install -e '.[dev]'
       - run: ruff check src tests examples
-      - run: pytest -q -m "not slow" -n 2 --durations=25 --cov --cov-report=term-missing --cov-report=xml
+      - run: pytest -q -m "not slow" -n 2 --durations=25 ${{ matrix.part == 'pool' && 'tests/test_pool.py' || '--ignore=tests/test_pool.py' }} --cov --cov-report= --cov-fail-under=0
         env:
           JAX_PLATFORMS: cpu
+          COVERAGE_FILE: .coverage.${{ matrix.part }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: coverage-${{ matrix.python-version }}-${{ matrix.part }}
+          path: .coverage.${{ matrix.part }}
+          include-hidden-files: true
+          retention-days: 1
+  coverage:  # both parts together have to reach the limit in pyproject.toml
+    needs: fast
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: coverage-${{ matrix.python-version }}-*
+          merge-multiple: true
+      - run: pip install 'coverage[toml]'
+      - run: coverage combine && coverage xml --fail-under=0 && coverage report
       - uses: codecov/codecov-action@v5
         with:
           files: coverage.xml
