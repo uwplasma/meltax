@@ -47,6 +47,8 @@ FULL = 1.0e-3  # m: the button counts as melted through once its solid skull is 
 # the hearth. The skull is measured from the base face up (``skull_face``); a threshold on the melt fraction (formerly 0.965) moved with the grid, 1 mm is resolved by
 # the 16-cell column (cells 0.67-0.77 mm for 3.4-25 cm3). Mirrored in web.js (D.dsn.FULL).
 NEWTON = 50  # cap on the Newton sweeps of an implicit step, which stops after a Newton step below 1e-6 K (3 sweeps on average, 9 at most in 1000 random runs)
+CUT = 4  # parts of each time step of ``time_grid``. Uncut steps make the time to melt 3.4 cm3 through 3 % longer (median of 64 draws of the
+# priors at 115 A, against 16 parts), 4 parts 0.4 % or less
 UNSOLVED = 1e-3  # K: a step with a larger residual (the 'residual' column of the history) gives nan from there on
 NU_FILE = RES / "design" / "nu.json"  # liquid conductivity multiplier standing in for convection, fitted by examples/alloybot/design_study.py
 NU = json.loads(NU_FILE.read_text())["nu"] if NU_FILE.exists() else 3.0  # 3.0: the fit of 2026-12
@@ -266,7 +268,7 @@ def enthalpy(T):
     return V["cp_sol"] * T + (hl - V["cp_sol"] * V["T_liq"]) * melt_fraction(T) + (V["cp_liq"] - V["cp_sol"]) * _sp(T - V["T_liq"])
 
 
-def time_grid(t_end, dt0=2e-3, growth=1.06, dt_max=0.25, cut=1):
+def time_grid(t_end, dt0=2e-3, growth=1.06, dt_max=0.25, cut=CUT):
     """Steps growing geometrically from dt0 to dt_max, then constant, summing to t_end; each is divided into ``cut`` equal ones."""
     d = [dt0]
     while sum(d) < t_end:
@@ -276,7 +278,7 @@ def time_grid(t_end, dt0=2e-3, growth=1.06, dt_max=0.25, cut=1):
     return np.repeat(d[d > 1e-12] / cut, cut)
 
 
-def arc_steps(t_on, t_end, cut=1):
+def arc_steps(t_on, t_end, cut=CUT):
     """The steps of ``time_grid`` with one more step end, at ``t_on``: the arc is on for whole steps only, and the state at arc-off is
     that of a step, continuous in t_on and with its derivative. Step ends closer to t_on than 1e-6 s are moved that far away."""
     end = jnp.cumsum(jnp.asarray(time_grid(t_end, cut=cut)))
@@ -285,7 +287,7 @@ def arc_steps(t_on, t_end, cut=1):
     return jnp.diff(jnp.sort(jnp.append(end, x)), prepend=0.0)
 
 
-def current_scale(ratios, t_on, exponent, t_end, cut=1):
+def current_scale(ratios, t_on, exponent, t_end, cut=CUT):
     """``scale`` of ``column`` for a current with equal pieces over the arc time ``t_on``: ``ratios`` to the reference current,
     raised to ``exponent``, averaged over the part of each step with the arc on. Zero after ``t_on``."""
     hi = jnp.cumsum(arc_steps(t_on, t_end, cut))
@@ -297,7 +299,7 @@ def current_scale(ratios, t_on, exponent, t_end, cut=1):
 
 
 @partial(jax.jit, static_argnames=("t_end", "n", "cut"))
-def column(R, H, power, q_peak, n_spots, a_spot, t_on, p, t_end=150.0, n=32, T0=300.0, nu=None, scale=1.0, cut=1):
+def column(R, H, power, q_peak, n_spots, a_spot, t_on, p, t_end=150.0, n=32, T0=300.0, nu=None, scale=1.0, cut=CUT):
     """Transient 1-D balance of a cylinder button (radius R, height H) under ``power`` W landed while t < t_on.
 
     Cells in height, temperature as the unknown with the enthalpy of ``enthalpy``; implicit Euler, conductivity taken at
@@ -448,14 +450,14 @@ def summarize(hist, t_on, volume, qpk, T_boil=None):
     return {k: jnp.where(solved, v, jnp.nan) for k, v in out.items()}
 
 
-@partial(jax.jit, static_argnames=("t_end", "n"))
-def predict(p, currents=(115.0,) * 4, t_on=120.0, volume=3.4e-6, t_end=150.0, n=32, geometry=None):
+@partial(jax.jit, static_argnames=("t_end", "n", "cut"))
+def predict(p, currents=(115.0,) * 4, t_on=120.0, volume=3.4e-6, t_end=150.0, n=32, geometry=None, cut=CUT):
     """All outputs of one melting cycle for parameters ``p`` (dict), per-electrode ``currents`` (A), arc time ``t_on`` (s) and
-    button ``volume`` (m3); ``geometry`` = (R, H) replaces the drop. Measurement-model outputs included."""
+    button ``volume`` (m3); ``geometry`` = (R, H) replaces the drop; ``cut`` parts of each time step. Measurement-model outputs included."""
     R, Hh = button(volume) if geometry is None else geometry
     a = arc(currents, p, R)
     n_spots = jnp.sum(jnp.asarray(currents) > 0.5)
-    hist = column(R, Hh, a["landed"], a["q_peak"], n_spots, spread_fit()["s1"] * p.get("width", 1.0), t_on, p, t_end=t_end, n=n, nu=p.get("nu"))
+    hist = column(R, Hh, a["landed"], a["q_peak"], n_spots, spread_fit()["s1"] * p.get("width", 1.0), t_on, p, t_end=t_end, n=n, nu=p.get("nu"), cut=cut)
     Tb = t_boil(p["pressure"])
     out = summarize(hist, t_on, volume if geometry is None else jnp.pi * R**2 * Hh, a["q_peak"], Tb)
     I = jnp.asarray(currents, float)

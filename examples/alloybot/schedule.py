@@ -36,7 +36,7 @@ CELLS = 32  # column cells, 0.33 mm high for 3.4 cm3; melt-through times need 0.
 # Not determined: fewer than this share of the sample melts within the simulated time beyond the rank that sets a quantile, unless
 # all melt. With 256 draws a share of 90 % is itself known to 1.9 percentage points only (one standard deviation).
 MARGIN = 0.03
-CUT = 4  # parts of each time step of design.time_grid
+CUT = D.CUT  # parts of each time step of design.time_grid
 OUT = D.RES / "design"
 LAWS = {  # what each changes in design.arc: V of anode heat per ampere at 115 A, its exponent in current, narrow-spot share
     "newer": {},  # design.arc_fit and spread_fit: 11.41, -0.23, 0.18
