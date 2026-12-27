@@ -496,6 +496,26 @@ def contact_face(T0, g, hs, hl, R, Tsol, D, Tw):
     return tuple(jnp.where(H < 0, jnp.nan, x) for x in (f, T, u * (T - Tw), slope))
 
 
+def solid_layer(T, Tb, dz, df, Tsol, D, v, k_liq):
+    """Thickness of solid in columns of cells (last axis of T, heights dz, centres df apart) from the base face at Tb up, m. The heat
+    flux is taken as constant between the face and the first centre and between centres, so the solid share of a segment is the mean
+    of 1 - f over it, weighted with the molecular conductivity: exact for a column at rest. f rises from Tsol to Tsol + D."""
+    Tsol, D = jnp.broadcast_to(Tsol, T.shape), jnp.broadcast_to(D, T.shape)
+    a = jnp.concatenate([Tb[..., None], T[..., :-1]], -1)
+    lo, wide = (jnp.concatenate([x[..., :1], x[..., :-1]], -1) for x in (Tsol, D))  # of the cell below; first half: of the lowest cell
+    rise = T - a
+    knots = jnp.stack([(x - a) / jnp.where(rise == 0, 1.0, rise) for x in (300.0 + 0 * lo, v["T_sol"] + 0 * lo, lo, lo + wide)])
+    x = jnp.sort(jnp.clip(jnp.concatenate([knots, 0 * a[None], 1 + 0 * a[None]]), 0.0, 1.0), axis=0)  # k and f are linear between these
+    mid, w = 0.5 * (x[1:] + x[:-1]), 0.5 * jnp.diff(x, axis=0)
+    t = a + jnp.concatenate([mid - w / np.sqrt(3), mid + w / np.sqrt(3)]) * rise  # two Gauss points: exact up to a cubic
+    f = jnp.clip((t - lo) / wide, 0.0, 1.0)
+    ks = v["k_300"] + (v["k_sol"] - v["k_300"]) * jnp.clip((t - 300) / (v["T_sol"] - 300), 0, 1)
+    kw = (ks + f * (k_liq - ks)) * jnp.concatenate([w, w])
+    share = jnp.sum((1 - f) * kw, 0) / jnp.sum(kw, 0)
+    top = 1 - jnp.clip((T[..., -1] - Tsol[..., -1]) / D[..., -1], 0.0, 1.0)
+    return jnp.sum(share * jnp.concatenate([0.5 * dz[:1], df]), -1) + top * 0.5 * dz[-1]
+
+
 FRONT_WARNING = ("the alloy has a melting or freezing front, and the composition near it is not reliable: diffusion moves the elements "
                  "across the front even where it is at rest. Melting temperature and liquid fraction there follow the composition. "
                  "Runs without `alloy` are not affected.")
@@ -773,26 +793,9 @@ class Pool:
         return jnp.clip((Tb - v["T_sol"]) / (v["T_liq"] - v["T_sol"]), 0.0, 1.0), Tb, base, 1 / Rb
 
     def solid_layer(self, T, Tb, c=None):
-        """Thickness of solid in each column, m, from the base face at Tb up. Between the face and the cell centres the heat flux is taken
-        as constant, so the solid share of a segment is the mean of 1 - f over it, weighted with the molecular conductivity: exact
-        for a column at rest. Melting ranges below 10 K count as 10 K (``melting``)."""
-        v, m = self.v, self.melting(c, 10.0)
-        lo, D = (jnp.broadcast_to(x, T.shape) for x in (m["T_sol"], m["T_liq"] - m["T_sol"]))
-        a = jnp.concatenate([Tb[..., None], T[..., :-1]], -1)
-        lo, D = (jnp.concatenate([x[..., :1], x[..., :-1]], -1) for x in (lo, D))  # of the cell below; of the lowest cell for the first half
-        rise = T - a
-        knots = jnp.stack([(x - a) / jnp.where(rise == 0, 1.0, rise) for x in (300.0 + 0 * lo, v["T_sol"] + 0 * lo, lo, lo + D)])
-        x = jnp.sort(jnp.clip(jnp.concatenate([knots, 0 * a[None], 1 + 0 * a[None]]), 0.0, 1.0), axis=0)  # k and f are linear between these
-        mid, w = 0.5 * (x[1:] + x[:-1]), 0.5 * jnp.diff(x, axis=0)
-        at = jnp.concatenate([mid - w / np.sqrt(3), mid + w / np.sqrt(3)])  # two Gauss points: exact up to a cubic
-        t = a + at * rise
-        f = jnp.clip((t - lo) / D, 0.0, 1.0)
-        ks = v["k_300"] + (v["k_sol"] - v["k_300"]) * jnp.clip((t - 300) / (v["T_sol"] - 300), 0, 1)
-        kw = (ks + f * (v["k_liq"] - ks)) * jnp.concatenate([w, w])
-        share = jnp.sum((1 - f) * kw, 0) / jnp.sum(kw, 0)
-        length = jnp.concatenate([0.5 * self.d[2][:1], self.df[2]])
-        top = jnp.clip((T[..., -1] - jnp.broadcast_to(m["T_sol"], T.shape)[..., -1]) / jnp.broadcast_to(m["T_liq"] - m["T_sol"], T.shape)[..., -1], 0.0, 1.0)
-        return jnp.sum(share * length, -1) + (1 - top) * 0.5 * self.d[2][-1]
+        """``solid_layer`` of each column for the base face at Tb, m. Melting ranges below 10 K count as 10 K (``melting``)."""
+        m = self.melting(c, 10.0)
+        return solid_layer(T, Tb, self.d[2], self.df[2], m["T_sol"], m["T_liq"] - m["T_sol"], self.v, self.v["k_liq"])
 
     def fluxes(self, T, k, t, par=None, slopes=False, c=None):
         """Arc heating, radiation plus evaporation, and hearth loss, W/m^2, on the top and base faces. With ``slopes``

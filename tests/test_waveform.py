@@ -42,7 +42,7 @@ def test_no_spot_superheat_after_switch_off():
 
 def test_gradient_in_the_currents_and_the_arc_time_matches_central_differences():
     x = jnp.array([112.0, 96.0, 84.0, 108.0, 12.37])  # segment ends off the time steps
-    skull = jax.jit(lambda x: jnp.min(rows(x[:-1], x[-1])[:, D.KEYS.index("skull")]))
+    skull = jax.jit(lambda x: jnp.min(rows(x[:-1], x[-1])[:, D.KEYS.index("skull_face")]))
     differences = [(skull(x + h) - skull(x - h)) / 2e-3 for h in 1e-3 * jnp.eye(5)]
     np.testing.assert_allclose(jax.grad(skull)(x), differences, rtol=1e-4)
 

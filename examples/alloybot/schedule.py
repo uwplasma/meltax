@@ -65,7 +65,7 @@ def history(current, p, volume, t_on, t_end, n=CELLS):
 def time_to_skull(current, p, volume, n=CELLS):
     """Time until the skull is 1 mm or less, inf if that takes longer than T_ARC_MAX."""
     h, _ = history(current, p, volume, T_ARC_MAX, T_ARC_MAX, n)
-    return D.first_crossing(h["t"], -h["skull"], -D.FULL)
+    return D.first_crossing(h["t"], -h["skull_face"], -D.FULL)
 
 
 _times = jax.jit(jax.vmap(time_to_skull, in_axes=(None, 0, None)))
