@@ -696,7 +696,8 @@ def _layer(cfg, geo, T, phi):
         u0, inside = jnp.clip(u, cfg.sheath_floor, top), (u > cfg.sheath_floor) & (u < top)
         la, dj = jax.jvp(lambda v: _layer_at(cfg, geo, ts, v), (u0,), (jnp.ones_like(u0),))
         j, j_t = la["j"], jax.jvp(lambda t: _layer_at(cfg, geo, t, u0)["j"], (ts,), (jnp.ones_like(ts),))[1]
-        follow = jnp.where(dj["j"] > 0, j_t / jnp.maximum(dj["j"], 1e-300), 0.0)  # V/K by which the voltage falls as the surface warms at a fixed current
+        rises = dj["j"] > 0  # elsewhere the denominator is 1: 1 / 1e-300 squared would give reverse mode 0 times infinity
+        follow = jnp.where(rises, j_t / jnp.where(rises, jnp.maximum(dj["j"], 1e-300), 1.0), 0.0)  # V/K by which the voltage falls as the surface warms at a fixed current
         c = jnp.where(inside, jnp.maximum(dj["j"], 0.02 * j / u0), j / u0)
         face = (gl + gr == 1.0) * 1.0
         out.append(dict(face=face, conductance=c, u=u, source=face * jnp.where(gl > 0, 1.0, -1.0) * (j - c * u0) * inside, te=la["te"], j=jnp.where(inside, j, j * u / u0), ts=ts, follow=follow))
@@ -723,7 +724,7 @@ def cathode_surface(cfg, geo, T, Jf, layer=None):
         j_e = jnp.minimum(j, cfg.richardson * ts**2 * jnp.exp(-QE * cfg.cathode_work_function / (KB * ts)))
         ions = (j - j_e) * cfg.ionisation_potential
         eps = jnp.clip(-0.0266 + 1.8197e-4 * ts - 2.1946e-8 * ts**2, 0.0, 1.0)  # tungsten, 400 to 3600 K
-        cooling = j_e * (cfg.emission_cooling or cfg.cathode_work_function)
+        cooling = j_e * jnp.where(cfg.emission_cooling != 0, cfg.emission_cooling, cfg.cathode_work_function)  # not `or`: the field may be traced
         if layer is not None:
             la, to_rod, _ = _layer_heat(cfg, geo, T, layer, ax)
             into = _cut(Jf[ax], ax, 1, -1) * jnp.where(gl > 0, 1.0, -1.0)  # signed, from the gas into the tungsten, as the electrons' share in energy_terms
