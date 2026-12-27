@@ -164,7 +164,9 @@ The column takes the contact with the hearth from the melted share of its lowest
 that remains at rest and shifts the heat into the hearth while the base melts ([limits of the pool model](physics/pool.md)). The
 time at which the skull reaches 1 mm hardly depends on it. For 64 draws with the newer fit, 96 cells instead of 24 change the
 median arc time by 0.1 % at 80 and at 115 A. No draw changes between melting through and not at 115 A, two do at 80 A, and single
-arc times change by up to 17 %. The numbers will be recalculated when the contact is read at the base face.
+arc times change by up to 17 %. This estimates the effect and does not bound it: 96 cells are 0.11 mm high, and the layer that
+the law gives at rest is thinner. The older fit, other button sizes and buttons that only just melt through were not tested. The
+numbers will be recalculated when the contact is read at the base face.
 
 Nine in ten cases need more current. With the older fit they melt through at 155 A in 7 s with 82 kJ, the lowest energy of the
 currents tested and beyond the 115 A where both fits stop.
