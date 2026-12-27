@@ -453,7 +453,8 @@ def summarize(hist, t_on, volume, qpk, T_boil=None):
 @partial(jax.jit, static_argnames=("t_end", "n", "cut"))
 def predict(p, currents=(115.0,) * 4, t_on=120.0, volume=3.4e-6, t_end=150.0, n=32, geometry=None, cut=CUT):
     """All outputs of one melting cycle for parameters ``p`` (dict), per-electrode ``currents`` (A), arc time ``t_on`` (s) and
-    button ``volume`` (m3); ``geometry`` = (R, H) replaces the drop; ``cut`` parts of each time step. Measurement-model outputs included."""
+    button ``volume`` (m3); ``geometry`` = (R, H) replaces the drop; ``cut`` parts of each time step. Measurement-model outputs included.
+    Near an extremum the time step can change the sign of a gradient: compare values there, not gradients."""
     R, Hh = button(volume) if geometry is None else geometry
     a = arc(currents, p, R)
     n_spots = jnp.sum(jnp.asarray(currents) > 0.5)
