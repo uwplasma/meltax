@@ -147,36 +147,37 @@ python examples/alloybot/schedule.py
 :alt: Arc time and electrical energy to melt a 3.4 cm3 button against current, for both heat fits
 ```
 
-Melted through means a solid skull of 1 mm or less, measured from the base face up (column with 24 cells; energies are fitted nominal electrical power
+Melted through means a solid skull of 1 mm or less, measured from the base face up (column with 32 cells; energies are fitted nominal electrical power
 at `qa = 1`, `eta = 0.77` times the population arc-time quantile, not quantiles of member energies). For half of the cases
 the energy generally falls with the current:
 
 | A per electrode | 80 | 95 | 115 | 135 | 155 |
 |---|---|---|---|---|---|
-| newer fit (kJ) | 74.5 | 67.4 | 63.6 | 62.5 | 62.2 |
-| older fit (kJ) | 58.9 | 55.1 | 52.9 | 52.5 | 52.6 |
+| newer fit (kJ) | 74.7 | 67.4 | 63.6 | 62.3 | 62.1 |
+| older fit (kJ) | 59.0 | 55.1 | 52.8 | 52.0 | 52.2 |
 
-These values changed by at most 0.8 % when the time steps were halved or the cells doubled, so the differences between 135 and
-155 A are not resolved.
+These values changed by at most 0.9 % when the time steps were halved or the cells doubled, and by 1.7 % at 80 A with the newer
+fit. The differences between 135 and 155 A are not resolved.
 
-The cells are 0.44 mm high. For 64 draws with the newer fit, 96 cells instead of 24 change the median arc time by 0.3 % at 80 A and
-by less than 0.1 % at 115 A. No draw changes between melting through and not at 115 A, two do at 80 A, and single arc times change by up
-to 14 %, so take the medians and not a single case. The older fit and other button sizes were not tested this way.
+The cells are 0.33 mm high and the steps of `design.time_grid` are cut in four. Take melt-through times only from cells of 0.35 mm or
+less at the base and with the steps cut in four: uncut steps make them 3 % longer (median of 64 draws at 115 A, single cases up to
+10 %). Even so a single case is less certain than the medians. With 64 cells up to 6 of the 256 cases change between melting
+through and not at a current, and single arc times are up to 32 % shorter with 32 cells than with 64.
 
-Nine in ten cases need more current. With the older fit they melt through at 155 A in 7 s with 81.5 kJ, the lowest energy of the
+Nine in ten cases need more current. With the older fit they melt through at 155 A in 7 s with 81 kJ, the lowest energy of the
 currents tested and beyond the 115 A where both fits stop.
 
 The script prints "not determined" when fewer than 3 percentage points of the sample melt through beyond the case that sets the
 arc time, within the simulated 120 s and unless all melt. With 256 draws a share of 90 % is itself known to 1.9 percentage points
 only (one standard deviation). Nine in ten takes 231 of the 256 cases, and the rule removes two results. The energies given here
-are estimates without the rule, with 16, 24 and 48 cells and with half the time step:
+are estimates without the rule, with 32 and 64 cells and with half the time step:
 
-- Newer fit at 155 A, the only current at which it reaches nine in ten: 234 cases melt through. The estimates range from 143 to
-  151 kJ, and the rule prints none of them.
+- Newer fit at 155 A, the only current at which it reaches nine in ten: 235 cases melt through, with an estimate of 144 to
+  145 kJ. With 64 cells only 230 do, so whether it reaches nine in ten is open.
 - Older fit at 115 A: 238 cases melt through, one fewer than the rule asks for. The estimates range from
-  103 to 106 kJ, and the rule prints only the one with 16 cells, where 240 cases melt.
+  104 to 107 kJ.
 
-The cases are draws from the priors of the unknown inputs. Of such draws 214 of 256 (84 %) melt this button at 4 x 115 A within
+The cases are draws from the priors of the unknown inputs. Of such draws 215 of 256 (84 %) melt this button at 4 x 115 A within
 120 s under the newer fit. They are not weighted by observations.
 
 ### How does the energy depend on a current that changes in time?
@@ -233,5 +234,5 @@ The two scripts answer slightly different questions, so their energies differ at
 reaches 1 mm, `waveform.py` smooths that limit over 0.15 mm. At 80 A the share hardly rises with the arc time, and the smoothing moves
 the arc time: 74.7 against 77.0 kJ for the newer fit, 59.2 against 66.0 kJ for the older one. At 115 A the two agree within 2 %.
 
-`schedule.py` takes 13 minutes on four threads of a shared server and 3 minutes on a recent laptop; `waveform.py` takes about
+`schedule.py` takes 1.5 minutes on four threads of a recent laptop; `waveform.py` takes about
 19 minutes on the server.

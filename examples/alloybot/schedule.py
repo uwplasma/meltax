@@ -32,7 +32,7 @@ PROBS = (0.5, 0.9)
 MEMBERS = 256
 T_ARC_MAX = 120.0  # s, the paper's 2 min cycle, taken as the longest arc [assumed]
 I_MAX = 115.0  # A per electrode, the highest the paper shows; not a supply rating
-CELLS = 24  # column cells
+CELLS = 32  # column cells, 0.33 mm high for 3.4 cm3; melt-through times need 0.35 mm or less at the base
 # Not determined: fewer than this share of the sample melts within the simulated time beyond the rank that sets a quantile, unless
 # all melt. With 256 draws a share of 90 % is itself known to 1.9 percentage points only (one standard deviation).
 MARGIN = 0.03

@@ -499,7 +499,7 @@ def contact_face(T0, g, hs, hl, R, Tsol, D, Tw):
 def solid_layer(T, Tb, dz, df, Tsol, D, v, k_liq):
     """Thickness of solid in columns of cells (last axis of T, heights dz, centres df apart) from the base face at Tb up, m. The heat
     flux is taken as constant between the face and the first centre and between centres, so the solid share of a segment is the mean
-    of 1 - f over it, weighted with the molecular conductivity: exact for a column at rest. f rises from Tsol to Tsol + D."""
+    of 1 - f over it, weighted with the molecular conductivity: exact for a column at rest. f rises from Tsol to Tsol + D, with D > 0."""
     Tsol, D = jnp.broadcast_to(Tsol, T.shape), jnp.broadcast_to(D, T.shape)
     a = jnp.concatenate([Tb[..., None], T[..., :-1]], -1)
     lo, wide = (jnp.concatenate([x[..., :1], x[..., :-1]], -1) for x in (Tsol, D))  # of the cell below; first half: of the lowest cell

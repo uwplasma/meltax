@@ -60,7 +60,8 @@ map, and $\mathbf B$ from all currents, including the electrode rods, by Biot-Sa
   | 0.35 to 0.38 mm | -0.4 and -0.5 % | 4 and 6 % |
   | 0.18 to 0.19 mm | -0.1 % | 2 and 1 % |
 
-  Take the time at which a button melts through only from cells of 0.35 mm or less at the base. `skull_mean` adds up whole cells and
+  Take the time at which a button melts through only from cells of 0.35 mm or less at the base. The time step of a run needs no
+  extra limit for this: on 0.35 mm cells the time until the base starts to melt changes by 0.2 % between steps of 5 and 0.06 ms. `skull_mean` adds up whole cells and
   is not a measure of a layer thinner than a cell. The contact law itself, a straight line between two conductances over the melting
   range, has not been compared with a measured layer.
 - The flow is laminar unless `les` turns on the WALE subgrid model (Nicoud and Ducros, Flow Turbul. Combust. 62,
