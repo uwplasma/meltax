@@ -55,6 +55,17 @@ def test_axisymmetric_field_obeys_ampere_and_charge_is_conserved():
     assert err < 0.03
 
 
+def test_field_of_a_unit_current_needs_layers_of_one_height():
+    """The solver takes one height for all layers. With layers of other heights the button would have the wrong height and the
+    force would be wrong, so em_basis refuses them; em_on carries the field of the uniform grid to them."""
+    fine, plain = P.grid(8e-3, 8e-3, 16, top=4.0), P.grid(8e-3, 8e-3, 16)
+    args = P.electrodes(8e-3, n=1), 2e-3, 6e5
+    with pytest.raises(ValueError, match="layers of one height, not 0.27.* to 1.1.* mm"):
+        P.em_basis(fine, *args)
+    J, _ = P.em_on(fine, plain, *args)
+    assert np.allclose(J[0, 2].sum((0, 1)) * fine["d"][0] * fine["d"][1], -1.0, rtol=1e-9)
+
+
 @pytest.mark.parametrize("n,floor", [(32, 0.55), (64, 0.85)])
 def test_limited_advection_keeps_variance_in_solid_body_rotation(n, floor):
     d = (1.0 / n, 1.0 / n, 1.0)

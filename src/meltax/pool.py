@@ -265,8 +265,12 @@ def em_basis(g, el, sigma_j, sigma_e, ret=0.1, spots=None):
     (copper is 100 times more conducting). The circuit is closed without sources: above the surface the
     spot continues as a column along the rod axis up to the tip and then as the rod; below the base
     the current continues straight down through 2R of copper and then as a line on the axis. Differentiable in ``spots``.
+    All layers of ``g`` must have the same height; ``em_on`` carries the result to other layers.
     """
-    (nx, ny, nz), d, metal = g["n"], (g["d"][0], g["d"][1], float(g["d"][2][0])), g["metal"]
+    heights = np.asarray(g["d"][2])
+    if np.ptp(heights) > 1e-9 * heights.max():
+        raise ValueError(f"em_basis needs layers of one height, not {1e3 * heights.min():.3g} to {1e3 * heights.max():.3g} mm: use em_on with a uniform grid")
+    (nx, ny, nz), d, metal = g["n"], (g["d"][0], g["d"][1], float(heights[0])), g["metal"]
     dx, dy, dz = d
     widths = tuple(np.full(k, h) for k, h in zip(g["n"], d))
     cond = np.where(metal, sigma_e, 1e-6 * sigma_e)
