@@ -190,7 +190,7 @@ python examples/alloybot/waveform.py
 :alt: Current against time after the search, and the slope of the energy in each current segment with central differences
 ```
 
-This search found no saving larger than the observed numerical variation. It ends at a constant 115 A, or within 0.4 A of it,
+This search found no saving larger than the observed numerical variation. It ends within 0.6 A of a constant 115 A,
 so the nearly flat line on the left is the expected result. The example shows how to set up such a search and how to check its
 gradient.
 
@@ -202,37 +202,34 @@ one side just above 115 A) to 1e-6 of its largest entry.
 
 | A per electrode, constant | 80 | 90 | 100 | 110 | 115 |
 |---|---|---|---|---|---|
-| newer fit (kJ) | 77.0 | 69.7 | 66.4 | 63.6 | 62.8 |
-| older fit (kJ) | 66.0 | 57.4 | 55.8 | 53.3 | 52.8 |
+| newer fit (kJ) | 75.6 | 68.9 | 65.5 | 63.1 | 62.3 |
+| older fit (kJ) | 63.5 | 56.9 | 55.1 | 53.1 | 52.5 |
 
 Of these currents 115 A needs the least energy under both heat fits. It is also the highest one tried, because both fits stop there;
 `schedule.py` goes further and finds slightly lower energies.
 
-- Older fit: every slope asks for more current, and the search ends after zero iterations, at 115 A.
-- Newer fit: the slopes of the first six segments ask for less current. One iteration lowers them by up to 0.4 A and saves 0.03 %.
-  Without the 0.1 % rule below, the search made 56 evaluations in 30 minutes. Its best current lies between 113.8 and 115 A and
-  saves 0.038 %. That search had not converged.
+- Newer fit: the slopes of the first six segments ask for less current. One iteration lowers them by up to 0.2 A and saves 0.012 %.
+- Older fit: only the slope of the first segment does. One iteration lowers it by 0.6 A and saves less than 0.001 %.
 
-The numerical variation is larger than that. At 115 A, time steps half as long change the energy by 0.5 % (newer) and 0.1 % (older),
-and 128 cells instead of 32 change it by 0.5 % (newer) and 0.4 % (older). The search therefore also ends when an iteration lowers
-the energy by 0.1 % or less.
+The numerical variation is larger than that. At 115 A, time steps half as long change the energy by 0.2 % with both fits, and 24, 64 or
+128 cells instead of 32 change it by up to 0.3 %. The search therefore also ends when an iteration lowers the energy by 0.1 % or less.
 
-The 128-cell runs and the following comparison used time steps four times longer than the script does now. A larger cut, the first
-tenth of the arc at 90 A, changed the energy by these amounts against constant 115 A:
+A larger cut, the first tenth of the arc at 90 A, changes the energy by these amounts against constant 115 A:
 
 | cells | newer fit | older fit |
 |---|---|---|
-| 24 | -0.19 % | -0.53 % |
-| 32 | +0.11 % | -0.11 % |
-| 64 | -0.23 % | -0.23 % |
-| 128 | -0.18 % | -0.05 % |
+| 24 | -0.020 % | -0.003 % |
+| 32 | +0.037 % | -0.004 % |
+| 32, half the time step | +0.003 % | -0.006 % |
+| 64 | +0.022 % | -0.008 % |
+| 128 | +0.021 % | -0.008 % |
 
-The changes are as small as the numerical variation, and one of them has the other sign. The result shows neither that a varying current saves
-energy nor that it cannot. It is one local search for each fit, with 32 draws.
+The changes are smaller than the numerical variation, and for the newer fit one of them has the other sign. The result shows neither
+that a varying current saves energy nor that it cannot. It is one local search for each fit, with 32 draws.
 
 The two scripts answer slightly different questions, so their energies differ at 80 A: `schedule.py` counts the draws whose skull
 reaches 1 mm, `waveform.py` smooths that limit over 0.15 mm. At 80 A the share hardly rises with the arc time, and the smoothing moves
-the arc time: 74.7 against 77.0 kJ for the newer fit, 59.2 against 66.0 kJ for the older one. At 115 A the two agree within 2 %.
+the arc time: 74.7 against 75.6 kJ for the newer fit, 59.0 against 63.5 kJ for the older one. At 115 A the two differ by 2.1 and 0.6 %.
 
 `schedule.py` takes 1.5 minutes on four threads of a recent laptop; `waveform.py` takes about
-19 minutes on the server.
+9 minutes on four threads of a shared server.
