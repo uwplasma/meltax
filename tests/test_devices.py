@@ -27,7 +27,7 @@ assert len(jax.devices()) == 4
 one = Arc(edges=uniform((15, 14, 12), (0.024, 0.024, 0.018)), rtol=1e-10, em_every=5)
 
 def close(x, y):
-    return np.allclose(x, y, rtol=0, atol=1e-9 * float(np.abs(x).max()))
+    return np.isfinite(x).all() and np.allclose(x, y, rtol=0, atol=1e-9 * float(np.abs(x).max()))
 
 def objective(c, g, s):
     return jnp.mean(s.T) + jnp.mean(s.p**2) + 1e3 * jnp.mean(s.phi)
@@ -100,7 +100,7 @@ for k in out[0]:
     print("split against one device", k, float(np.abs(x - y).max() / np.abs(x).max()), flush=True)
 for k in out[0]:
     x, y = (np.asarray(o[k]) for o in out)
-    assert np.allclose(x, y, rtol=0, atol=1e-9 * float(np.abs(x).max())), k
+    assert np.isfinite(x).all() and np.allclose(x, y, rtol=0, atol=1e-9 * float(np.abs(x).max())), k
 
 # the derivative of the split march itself: reverse, forward, and central differences of the same compiled march
 g4, l4, s4 = _place(four, (geo, lin, s))
