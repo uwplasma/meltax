@@ -42,7 +42,8 @@ ignore = ["E501", "E701", "E702", "E731", "E741"]  # the code keeps long lines a
 
 [tool.pytest.ini_options]
 addopts = "-ra --strict-markers"
-markers = ["slow: longer than about 20 s on a CPU; run weekly in CI"]
+markers = ["slow: longer than about 20 s on a CPU; run weekly in CI",
+           "floor: slow, but also run on every change with the lowest jax and solvax"]
 testpaths = ["tests"]
 pythonpath = ["src", "examples"]
 

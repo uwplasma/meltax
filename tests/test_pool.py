@@ -55,6 +55,17 @@ def test_axisymmetric_field_obeys_ampere_and_charge_is_conserved():
     assert err < 0.03
 
 
+def test_field_of_a_unit_current_needs_layers_of_one_height():
+    """The solver takes one height for all layers. With layers of other heights the button would have the wrong height and the
+    force would be wrong, so em_basis refuses them; em_on carries the field of the uniform grid to them."""
+    fine, plain = P.grid(8e-3, 8e-3, 16, top=4.0), P.grid(8e-3, 8e-3, 16)
+    args = P.electrodes(8e-3, n=1), 2e-3, 6e5
+    with pytest.raises(ValueError, match="layers of one height, not 0.27.* to 1.1.* mm"):
+        P.em_basis(fine, *args)
+    J, _ = P.em_on(fine, plain, *args)
+    assert np.allclose(J[0, 2].sum((0, 1)) * fine["d"][0] * fine["d"][1], -1.0, rtol=1e-9)
+
+
 @pytest.mark.parametrize("n,floor", [(32, 0.55), (64, 0.85)])
 def test_limited_advection_keeps_variance_in_solid_body_rotation(n, floor):
     d = (1.0 / n, 1.0 / n, 1.0)
@@ -224,11 +235,12 @@ def _binary(alloy=("Ti", "Nb")):
 
 
 def test_the_emissivity_and_the_hearth_contact_follow_the_melting_range_of_the_alloy():
-    """Ti with 30 % Nb is solid at 2000 K, above the melting range of Ti-6Al-4V, and liquid at 2300 K."""
+    """Ti with 30 % Nb is solid at 2000 K, above the melting range of Ti-6Al-4V, and liquid at 2300 K. The conductivity is a thousand
+    times too high, so that the base face is as warm as the cell."""
     pool, plain = _binary(), _binary(None)
     metal = np.asarray(pool.metal[..., 0]) > 0
-    c, k = jnp.full(pool.metal.shape, 0.3), jnp.where(pool.metal > 0, 25.0, 0.0)
-    half, v = 0.5 * float(pool.d[2][0]) / 25.0, pool.v
+    c, k = jnp.full(pool.metal.shape, 0.3), jnp.where(pool.metal > 0, 25e3, 0.0)
+    half, v = 0.5 * float(pool.d[2][0]) / 25e3, pool.v
     for T, e, h in ((2000.0, v["emissivity"], 1e3), (2300.0, v["emissivity_liquid"], 3e4)):
         np.testing.assert_allclose(float(pool.loss(jnp.full((1,), T), jnp.full((1, 1), 0.3))[0]), e * M.SB * (T**4 - v["T_water"] ** 4), rtol=1e-6)
         base = np.asarray(pool.fluxes(jnp.full(pool.metal.shape, T), k, 0.0, c=c)[2])[metal]
@@ -238,12 +250,13 @@ def test_the_emissivity_and_the_hearth_contact_follow_the_melting_range_of_the_a
 
 def test_derivatives_in_the_composition_near_a_pure_metal():
     """Pure Ti has no melting range; the emissivity uses at least 50 K, the contact 10 K. Loss and base flux inside both ranges,
-    on both sides of the compositions where the alloy's own range gets wider, against central differences."""
+    on both sides of the compositions where the alloy's own range gets wider, against central differences. The conductivity is a
+    thousand times too high, so that the base face is as warm as the cell."""
     pool = _binary()
     grid = np.linspace(0.0, 0.1, 100001)
     width = np.asarray(pool._phase(jnp.asarray(grid))[3] - pool._phase(jnp.asarray(grid))[2])
     assert width[0] < 1e-6
-    k = jnp.where(pool.metal > 0, 25.0, 0.0)
+    k = jnp.where(pool.metal > 0, 25e3, 0.0)
     column = pool.metal * 0 + 1.0
     m = pool.metal[..., 0]
     grid = np.linspace(0.0, 0.5, 5001)
@@ -264,8 +277,8 @@ def test_derivatives_in_the_composition_near_a_pure_metal():
 
 
 def test_the_slope_of_the_hearth_loss_inside_the_melting_range_of_an_alloy():
-    """``fluxes`` gives the slope of the base loss by hand: against automatic differentiation in the 10 K above the melting
-    point of a Ti base under a Ti-Nb top, with the contact scaled by 0.7."""
+    """``fluxes`` gives the slope of the base loss by hand: against automatic differentiation for a Ti base under a Ti-Nb top, with the contact
+    scaled by 0.7, from a solid to a part-molten base face. The face is colder than the cell."""
     pool = _binary()
     m = np.asarray(pool.metal[..., 0]) > 0
     c = jnp.asarray((pool.g["Z"] > 6e-3) * 0.3)
@@ -279,7 +292,7 @@ def test_the_slope_of_the_hearth_loss_inside_the_melting_range_of_an_alloy():
         base = lambda T: pool.fluxes(column.at[..., 0].set(T), k, 0.0, par, c=c)[2]
         return pool.fluxes(column, k, 0.0, par, slopes=True, c=c)[4], jax.jvp(base, (T,), (jnp.ones_like(T),))[1]
 
-    by_hand, exact = slopes(jnp.asarray(np.linspace(Tm - 5.0, Tm + 15.0, m.size).reshape(m.shape)))
+    by_hand, exact = slopes(jnp.asarray(np.linspace(Tm - 5.0, Tm + 400.0, m.size).reshape(m.shape)))
     np.testing.assert_allclose(np.asarray(by_hand)[m], np.asarray(exact)[m], rtol=1e-6)
     assert np.asarray(exact)[m].max() > 20 * np.asarray(exact)[m].min()  # the points reach into the steep part
 
@@ -620,7 +633,7 @@ def test_a_run_that_goes_invalid_halves_the_step_then_says_where():
     assert pool.retries >= 3
 
 
-@pytest.mark.parametrize("free_surface", [None, pytest.param(True, marks=pytest.mark.slow)])
+@pytest.mark.parametrize("free_surface", [None, pytest.param(True, marks=(pytest.mark.slow, pytest.mark.floor))])
 def test_reverse_derivatives_of_the_monitors_match_forward_ones(free_surface):
     """Solid cells are at rest and the tracer starts uniform (and the free surface flat): the square roots in the speed,
     the tracer spread and the surface slope have no derivative there, and one such term spoils every reverse derivative."""
@@ -644,6 +657,7 @@ def test_reverse_derivatives_of_the_monitors_match_forward_ones(free_surface):
 
 
 @pytest.mark.slow
+@pytest.mark.floor
 def test_reverse_mode_through_advance_keeps_states_not_step_internals():
     pool = P.Pool(5e-3, 5e-3, P.electrodes(5e-3), lambda t: jnp.full(4, 115.0), n=8, h_contact=1e4)
     s0, steps = pool.init(), 1000
@@ -831,6 +845,91 @@ def test_a_limited_face_with_a_small_slope_leaves_the_reverse_gradient_finite(mo
     slopes = [(out(1 + 1e-4, 0.0) - out(1 - 1e-4, 0.0)) / 2e-4, (out(1.0, 1e-2) - out(1.0, -1e-2)) / 2e-2]
     np.testing.assert_allclose(reverse, forward, rtol=1e-12)
     np.testing.assert_allclose(reverse, slopes, rtol=1e-6)
+
+
+def _base_faces(n=4000, seed=1):
+    """Random lowest cells and contacts, half of them with a seat resistance and a sixth without a melting range."""
+    r = np.random.default_rng(seed)
+    hs, Tsol = 10 ** r.uniform(2, 4.5, n), r.uniform(500, 3000, n)
+    g = 2 * r.uniform(7, 400, n) / 10 ** r.uniform(-6, -2.7, n)
+    return [jnp.asarray(x) for x in (r.uniform(301, 4500, n), g, hs, hs * 10 ** r.uniform(0, 2, n), np.where(r.random(n) < 0.5, 0.0, 10 ** r.uniform(-7, -3, n)),
+                                     Tsol, r.choice([0.0, 1e-6, 0.1, 5.0, 50.0, 300.0], n))]
+
+
+def test_the_base_face_balances_its_heat_and_follows_the_contact_law():
+    T0, g, hs, hl, R, Tsol, D = x = _base_faces()
+    f, T, q, _ = (np.asarray(y) for y in P.contact_face(*x, 300.0))
+    part = (f > 0) & (f < 1)
+    assert part.sum() > 100 and (part & (np.asarray(D) == 0)).sum() > 5 and (f == 0).sum() > 100 and (f == 1).sum() > 100
+    scale = np.abs(q) + 1e3
+    np.testing.assert_allclose((q - g * (T0 - T)) / scale, 0, atol=1e-8)
+    np.testing.assert_allclose((q - (T - 300.0) / (1 / (hs + f * (hl - hs)) + R)) / scale, 0, atol=1e-8)
+    np.testing.assert_allclose(T[part], np.asarray(Tsol + f * D)[part], rtol=1e-12)
+    assert (T[f == 0] <= np.asarray(Tsol)[f == 0] + 1e-6).all() and (T[f == 1] >= np.asarray(Tsol + D)[f == 1] - 1e-6).all()
+
+
+def test_derivatives_of_the_base_heat_flux():
+    """In the temperature and conductance of the cell and in both contact values, away from the corners at solidus and liquidus."""
+    x = _base_faces(2000, 2)
+    state = lambda x: np.asarray(jnp.where((f := P.contact_face(*x, 300.0)[0]) <= 0, 0, jnp.where(f >= 1, 2, 1)))
+    flux = jax.jit(lambda *x: P.contact_face(*x, 300.0)[2])
+    for i in range(4):
+        d = 1e-5 * x[i]
+        hi, lo = [[y + s * d if j == i else y for j, y in enumerate(x)] for s in (1, -1)]
+        same = (state(hi) == state(lo)) & (np.asarray(x[3]) > 1.01 * np.asarray(x[2]))
+        want = np.asarray((flux(*hi) - flux(*lo)) / (2 * d))
+        got = np.asarray(jax.vmap(jax.grad(flux, i))(*x))
+        assert np.isfinite(got).all() and same.sum() > 1500
+        size = np.abs(want) + np.abs(np.asarray(flux(*x) / x[i])) + 1e-3
+        np.testing.assert_allclose((got / size)[same], (want / size)[same], atol=1e-5)
+        if i == 0:
+            np.testing.assert_allclose((np.asarray(P.contact_face(*x, 300.0)[3]) / size)[same], (want / size)[same], atol=1e-5)
+
+
+@pytest.mark.parametrize("q, T, f, layer", [(8.159e6, 1885.2, 0.143, 0.0606e-3), (1.018e7, 1887.3, 0.187, 0.0440e-3)])
+def test_the_solid_layer_at_rest_does_not_depend_on_the_cells(q, T, f, layer):
+    """Column of Ti-6Al-4V at rest under heat flux q: temperature and melted share of the base face and the solid layer above it, on cells of
+    1.3 to 0.02 mm. The cell temperatures follow from the integral of k over T."""
+    H = 6e-3
+    pool = P.Pool(5e-3, H, P.electrodes(H), lambda t: jnp.zeros(4), n=4, margin=0.5, film=None, flow=False, forces=(), h_contact=1e3, h_liquid=3e4)
+    v = pool.v
+    # exact face: (h_s + f (h_l - h_s)) (T_sol + f D - T_w) = q
+    D, dh = v["T_liq"] - v["T_sol"], 2.9e4
+    share = np.roots([D * dh, 1e3 * D + dh * (v["T_sol"] - v["T_water"]), 1e3 * (v["T_sol"] - v["T_water"]) - q]).max()
+    face = v["T_sol"] + share * D
+    np.testing.assert_allclose(share, f, atol=1e-3)
+    np.testing.assert_allclose(face, T, atol=0.06)
+    t = np.linspace(face, face + 4000, 400001)
+    s = np.clip((t - v["T_sol"]) / (v["T_liq"] - v["T_sol"]), 0, 1)
+    z = np.concatenate([[0], np.cumsum(0.5 * np.diff(t) * ((k := v["k_sol"] + s * (v["k_liq"] - v["k_sol"]))[1:] + k[:-1]))]) / q
+    for n in (5, 9, 17, 33, 75, 300):
+        dz = np.full(n, H / n)
+        zc = np.cumsum(dz) - dz / 2
+        pool.d, pool.df, pool.metal = (*pool.d[:2], jnp.asarray(dz)), (*pool.df[:2], jnp.asarray(np.diff(zc))), jnp.ones((1, 1, n))
+        Tc = np.interp(zc, z, t)
+        k0 = 0.5 * q * dz[0] / (Tc[0] - face)  # mean conductivity between face and first centre
+        got = pool.hearth(jnp.asarray(Tc)[None, None], jnp.full((1, 1, n), k0))
+        np.testing.assert_allclose(float(got[1][0, 0]), face, atol=1e-2)
+        np.testing.assert_allclose(float(got[0][0, 0]), share, atol=1e-4)
+        np.testing.assert_allclose(float(got[2][0, 0]), q, rtol=1e-5)
+        np.testing.assert_allclose(float(pool.solid_layer(jnp.asarray(Tc)[None, None], got[1])[0, 0]), layer, atol=2e-6)
+
+
+def test_the_solid_layer_is_the_height_when_solid_zero_when_liquid_and_only_given_with_h_liquid():
+    H = 12e-3
+    make = lambda **o: P.Pool(9.5e-3, H, P.electrodes(H), lambda t: jnp.zeros(4), n=8, flow=False, film=None, h_contact=1e3, **o)
+    pool = make(h_liquid=3e4)
+    solid = pool.diagnose(pool.init(1000.0))["skull_face"]
+    assert abs(solid - float(pool.d[2].sum())) < 1e-9
+    assert pool.diagnose(pool.init(4000.0))["skull_face"] == 0.0
+    assert "skull_face" not in make().diagnose(pool.init(1000.0))
+
+
+def test_a_liquid_contact_below_the_solid_one_is_refused():
+    H = 12e-3
+    with pytest.raises(ValueError, match="h_liquid"):
+        P.Pool(9.5e-3, H, P.electrodes(H), lambda t: jnp.zeros(4), n=8, h_contact=1e3, h_liquid=5e2)
+    assert np.isnan(np.asarray(P.contact_face(*map(jnp.asarray, (2000.0, 1e4, 1e3, 5e2, 0.0, 1878.0, 50.0, 300.0))))).all()
 
 
 def test_run_speaks_of_the_temperature_limit_only_when_a_face_is_there(capsys):

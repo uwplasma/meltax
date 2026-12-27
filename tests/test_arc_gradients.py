@@ -106,6 +106,35 @@ def test_tangents_through_the_near_cathode_layer_match_finite_differences(names)
                 assert abs(float(d[q]) - float(fd[q])) <= 2e-3 * max(abs(float(fd[q])), 1e-6 * abs(float(outputs(cfg, geo)[q]))), (k, i, q, float(d[q]), float(fd[q]))
 
 
+def test_reverse_mode_through_a_march_with_the_near_cathode_layer_matches_forward_mode_and_finite_differences():
+    """The layer is evaluated on every interior face; where its current does not rise with the voltage (all but the tungsten faces) reverse mode gave nan."""
+    cfg = Arc(edges=uniform((16, 16, 12), (0.016, 0.016, 0.012)), tips=((0.0, 0.0, 5e-3),), currents=(100.0,), cathode="thermionic", sheath=True, tip_radius=1e-3, t_rod=2500.0,
+              em_every=2, rtol=1e-12, pcg_steps=4000)
+    geo, lin = linearise(cfg, dict(currents=(100.0,)))
+    s = advance(cfg, geo, initial(geo), 20)[0]
+    mean = lambda c, g, s: jnp.sum(s.T * g["gasmask"]) / jnp.sum(g["gasmask"])
+    reverse = float(window_gradient(cfg, geo, lin, s, mean, lin[0], 2)[1]["currents"][0])
+
+    def window(p):
+        c, g = with_par(cfg, geo, lin, p)
+        return mean(c, g, block(c, g, block(c, g, s)))
+    forward = float(jax.jit(lambda t: jax.jvp(window, (lin[0],), (t,))[1])({"currents": jnp.ones(1)}))
+    fd = float(_fd(cfg, "currents", 1e-3, lambda c: dict(m=mean(c, geo, advance(c, setup(c), s, 2)[0])))["m"])
+    print(reverse, forward, fd)
+    assert abs(forward) > 1e-3 and reverse == pytest.approx(forward, rel=1e-8) and reverse == pytest.approx(fd, rel=1e-4)
+
+
+def test_emission_cooling_can_be_differentiated_under_jit():
+    cfg = Arc(edges=uniform((16, 16, 12), (0.016, 0.016, 0.012)), cathode="thermionic", tip_radius=1e-3, emission_cooling=4.52, em_every=2, rtol=1e-12, pcg_steps=4000)
+    geo, lin = linearise(cfg, dict(emission_cooling=4.52))
+    s = advance(cfg, geo, initial(geo), 2)[0]
+    rod = lambda c, g, s: jnp.sum(s.T * (1 - g["gasmask"]))
+    grad = float(window_gradient(cfg, geo, lin, s, rod, lin[0], 1)[1]["emission_cooling"])
+    fd = float(_fd(cfg, "emission_cooling", 1e-3, lambda c: dict(m=rod(c, geo, advance(c, geo, s, 1)[0])))["m"])
+    print(grad, fd)
+    assert abs(fd) > 1e-3 and grad == pytest.approx(fd, rel=1e-5)
+
+
 def test_window_gradient_with_a_thermionic_cathode_and_its_rod_matches_finite_differences():
     cfg = Arc(edges=uniform((16, 16, 12), (0.016, 0.016, 0.012)), cathode="thermionic", tip_radius=1e-3, rod_length=0.03, em_every=2, rtol=1e-12, pcg_steps=4000)
     geo, lin = linearise(cfg, dict(currents=cfg.currents))
