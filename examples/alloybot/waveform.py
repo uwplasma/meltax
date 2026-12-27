@@ -69,7 +69,7 @@ for law, changes in S.LAWS.items():
             a = D.arc(jnp.full(4, S.I_MAX), p, R)
             scale = D.current_scale(currents / S.I_MAX, t_on, exponent, T_END, S.CUT)
             rows = D.column(R, H, a["landed"], a["q_peak"], 4, D.spread_fit()["s1"] * p["width"], t_on, p, t_end=T_END, n=CELLS, nu=p["nu"], scale=scale, cut=S.CUT)
-            return jnp.min(rows[:, D.KEYS.index("skull")])
+            return jnp.min(rows[:, D.KEYS.index("skull_face")])
         return jnp.mean(jax.nn.sigmoid((D.FULL - jax.vmap(smallest_skull)(draws)) / WIDTH))
 
     share_and_slopes = jax.jit(jax.value_and_grad(melted_share, argnums=(0, 1)))
