@@ -75,6 +75,60 @@ for n in (0, 5):  # also when `devices` is changed after setup
         raise AssertionError(n)
 """
 
+SHEATH = """
+from dataclasses import replace
+import jax, jax.numpy as jnp, numpy as np
+from meltax.arc import Arc, _place, advance, block, fields, initial, linearise, setup, uniform, window_gradient, with_par
+
+assert len(jax.devices()) == 4
+one = Arc(edges=uniform((18, 16, 12), (0.018, 0.016, 0.012)), tips=((0.0, 0.0, 5e-3),), currents=(100.0,), cathode="thermionic", sheath=True, tip_radius=1e-3,
+          t_rod=2500.0, em_every=2, rtol=1e-12, pcg_steps=4000)
+four, par = replace(one, devices=4), {"currents": jnp.asarray(one.currents)}
+geo, lin = linearise(one, par)
+
+def mean(c, g, s):
+    return jnp.sum(s.T * g["gasmask"]) / jnp.sum(g["gasmask"])
+
+def objective(c, g, s):
+    return jnp.mean(s.T) + jnp.mean(s.p**2) + 1e3 * jnp.mean(s.phi)
+
+out = []
+for c in (one, four):
+    s, mon = advance(c, geo, advance(c, geo, initial(geo), 10)[0], 10)
+    grads = [window_gradient(c, geo, lin, s, f, par, 2)[1]["currents"] for f in (mean, objective)]
+    em = fields(c, geo, s.T, s.phi)
+    out.append(dict(T=s.T, u=s.u, F0=s.F[0], F1=s.F[1], F2=s.F[2], p=s.p * geo["gasmask"], phi=s.phi, grad=grads[0], grad_all=grads[1], solved=em["phi"], volts=em["volts"], sheath=mon["sheath_0"]))
+assert "all-to-all" in advance.lower(four, geo, s, 1).compile().as_text()  # it is split
+for k in out[0]:
+    x, y = (np.asarray(o[k]) for o in out)
+    print("split against one device", k, float(np.abs(x - y).max() / np.abs(x).max()), flush=True)
+for k in out[0]:
+    x, y = (np.asarray(o[k]) for o in out)
+    assert np.allclose(x, y, rtol=0, atol=1e-9 * float(np.abs(x).max())), k
+
+# the derivative of the split march itself: reverse, forward, central differences
+g4, l4, s4 = _place(four, (geo, lin, s))
+
+def window(p):
+    c, g = with_par(four, g4, l4, p)
+    return mean(c, g, block(c, g, block(c, g, s4)))
+at, along = _place(four, (l4[0], {"currents": jnp.ones(1)}))
+forward = float(jax.jit(lambda p, t: jax.jvp(window, (p,), (t,))[1])(at, along))
+ends = [replace(four, currents=(100.0 + h,)) for h in (1e-3, -1e-3)]
+fd = float(np.subtract(*(float(mean(c, geo, advance(c, setup(c), s, 2)[0])) for c in ends)) / 2e-3)
+reverse = float(out[1]["grad"][0])
+print("reverse, forward, differences", reverse, forward, fd, flush=True)
+assert abs(forward) > 1e-3 and abs(reverse - forward) <= 1e-8 * abs(forward) and abs(reverse - fd) <= 1e-4 * abs(fd)
+"""
+
+
+def on_four_devices(code):
+    env = dict(os.environ, JAX_PLATFORMS="cpu", XLA_FLAGS="--xla_force_host_platform_device_count=4",
+               PYTHONPATH=str(Path(meltax.__file__).parents[1]))
+    r = subprocess.run([sys.executable, "-c", f"EXAMPLE = {EXAMPLE!r}\n" + code], env=env, capture_output=True, text=True, timeout=600)
+    print(r.stdout)
+    assert r.returncode == 0, r.stderr[-3000:]
+
 
 def test_the_march_takes_its_arguments_by_name():
     cfg = Arc(edges=uniform((16, 16, 14), (0.016, 0.016, 0.014)), em_every=2)
@@ -88,7 +142,9 @@ def test_the_march_takes_its_arguments_by_name():
 
 
 def test_split_case_and_sweep_match_one_device():
-    env = dict(os.environ, JAX_PLATFORMS="cpu", XLA_FLAGS="--xla_force_host_platform_device_count=4",
-               PYTHONPATH=str(Path(meltax.__file__).parents[1]))
-    r = subprocess.run([sys.executable, "-c", f"EXAMPLE = {EXAMPLE!r}\n" + CODE], env=env, capture_output=True, text=True, timeout=600)
-    assert r.returncode == 0, r.stderr[-3000:]
+    on_four_devices(CODE)
+
+
+def test_split_case_with_the_near_cathode_layer_matches_one_device_and_its_derivatives_agree():
+    """Reverse mode through the layer on 4 devices: against one device, forward mode and finite differences."""
+    on_four_devices(SHEATH)
