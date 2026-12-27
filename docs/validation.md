@@ -206,7 +206,8 @@ measured on the melt in question.
   the pressure stored from the previous step, which acts on faces that the solid closes. A correction is being tested. In the
   100 A weld above (`top = 16`, 48 cells) it raises the melted volume after 5 s by 7 % and changes the depth by less than 1 %.
   The width, read as in the table, goes from 5.6 to 6.4 mm; taken from the melted area of the surface it grows by 4 %. The
-  other rows of that table have not been run with it. The size of the error in other cases is not known.
+  other rows of that table have not been run with it. This shows how much the correction changes, not which value is right: there
+  is no reference run at 100 A. The size of the error in other cases is not known.
 - Arc gradients are checked against finite differences of the solver itself. That shows they are derivatives
   of the model; their use depends on the accuracy of the model.
 - The near-cathode layer (`sheath = true`) is tested for energy conservation across the cathode surface and
