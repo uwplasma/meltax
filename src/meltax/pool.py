@@ -265,8 +265,12 @@ def em_basis(g, el, sigma_j, sigma_e, ret=0.1, spots=None):
     (copper is 100 times more conducting). The circuit is closed without sources: above the surface the
     spot continues as a column along the rod axis up to the tip and then as the rod; below the base
     the current continues straight down through 2R of copper and then as a line on the axis. Differentiable in ``spots``.
+    All layers of ``g`` must have the same height; ``em_on`` carries the result to other layers.
     """
-    (nx, ny, nz), d, metal = g["n"], (g["d"][0], g["d"][1], float(g["d"][2][0])), g["metal"]
+    heights = np.asarray(g["d"][2])
+    if np.ptp(heights) > 1e-9 * heights.max():
+        raise ValueError(f"em_basis needs layers of one height, not {1e3 * heights.min():.3g} to {1e3 * heights.max():.3g} mm: use em_on with a uniform grid")
+    (nx, ny, nz), d, metal = g["n"], (g["d"][0], g["d"][1], float(heights[0])), g["metal"]
     dx, dy, dz = d
     widths = tuple(np.full(k, h) for k, h in zip(g["n"], d))
     cond = np.where(metal, sigma_e, 1e-6 * sigma_e)
@@ -475,6 +479,47 @@ def rotate_maps(m, k):
 
 
 # ---------------------------------------------------------------- the pool
+def contact_face(T0, g, hs, hl, R, Tsol, D, Tw):
+    """Base face under a contact that rises linearly from hs to hl (W/m2/K) between Tsol and Tsol + D: melted share f and
+    temperature of the face, heat flux q into the hearth and dq/dT0. One root of (T - Tw) / (1/h + R) = g (T0 - T), with T0 and g the
+    temperature and twice the conductance of the lowest cell and R a resistance in series. Between solidus and liquidus f
+    solves a quadratic, linear for D = 0 (a pure metal). nan for hl < hs, which can have several roots."""
+    H = hl - hs
+    res = lambda T, h: (T - Tw) * h - g * (T0 - T) * (1 + R * h)  # > 0: the face is colder than T
+    a, b, c = D * H * (1 + g * R), D * hs + (Tsol - Tw) * H + g * D * (1 + R * hs) - g * (T0 - Tsol) * R * H, res(Tsol, hs)
+    frozen, molten = c >= 0, res(Tsol + D, hl) <= 0
+    part = ~frozen & ~molten
+    root, up = jnp.sqrt(jnp.where(part, b * b - 4 * a * c, 1.0)), part & (b >= 0)  # the form of the root without cancellation
+    f = jnp.where(up, -2 * c / jnp.where(up, b + root, 1.0), (root - b) / jnp.where(part & ~up, 2 * a, 1.0))
+    f = jnp.where(frozen, 0.0, jnp.where(molten, 1.0, f))
+    h = hs + f * H
+    u = 1 / (1 / h + R)
+    T = jnp.where(part, Tsol + f * D, (g * T0 + u * Tw) / (g + u))
+    rise = u * D + (T - Tw) * (u / h) ** 2 * H  # D times the slope of the contact flux in the face temperature
+    slope = jnp.where(part, g * rise / jnp.where(part, rise + g * D, 1.0), g * u / (g + u))
+    return tuple(jnp.where(H < 0, jnp.nan, x) for x in (f, T, u * (T - Tw), slope))
+
+
+def solid_layer(T, Tb, dz, df, Tsol, D, v, k_liq):
+    """Thickness of solid in columns of cells (last axis of T, heights dz, centres df apart) from the base face at Tb up, m. The heat
+    flux is taken as constant between the face and the first centre and between centres, so the solid share of a segment is the mean
+    of 1 - f over it, weighted with the molecular conductivity: exact for a column at rest. f rises from Tsol to Tsol + D, with D > 0."""
+    Tsol, D = jnp.broadcast_to(Tsol, T.shape), jnp.broadcast_to(D, T.shape)
+    a = jnp.concatenate([Tb[..., None], T[..., :-1]], -1)
+    lo, wide = (jnp.concatenate([x[..., :1], x[..., :-1]], -1) for x in (Tsol, D))  # of the cell below; first half: of the lowest cell
+    rise = T - a
+    knots = jnp.stack([(x - a) / jnp.where(rise == 0, 1.0, rise) for x in (300.0 + 0 * lo, v["T_sol"] + 0 * lo, lo, lo + wide)])
+    x = jnp.sort(jnp.clip(jnp.concatenate([knots, 0 * a[None], 1 + 0 * a[None]]), 0.0, 1.0), axis=0)  # k and f are linear between these
+    mid, w = 0.5 * (x[1:] + x[:-1]), 0.5 * jnp.diff(x, axis=0)
+    t = a + jnp.concatenate([mid - w / np.sqrt(3), mid + w / np.sqrt(3)]) * rise  # two Gauss points: exact up to a cubic
+    f = jnp.clip((t - lo) / wide, 0.0, 1.0)
+    ks = v["k_300"] + (v["k_sol"] - v["k_300"]) * jnp.clip((t - 300) / (v["T_sol"] - 300), 0, 1)
+    kw = (ks + f * (k_liq - ks)) * jnp.concatenate([w, w])
+    share = jnp.sum((1 - f) * kw, 0) / jnp.sum(kw, 0)
+    top = 1 - jnp.clip((T[..., -1] - Tsol[..., -1]) / D[..., -1], 0.0, 1.0)
+    return jnp.sum(share * jnp.concatenate([0.5 * dz[:1], df]), -1) + top * 0.5 * dz[-1]
+
+
 FRONT_WARNING = ("the alloy has a melting or freezing front, and the composition near it is not reliable: diffusion moves the elements "
                  "across the front even where it is at rest. Melting temperature and liquid fraction there follow the composition. "
                  "Runs without `alloy` are not affected.")
@@ -490,6 +535,8 @@ class Pool:
     ``maps_period`` turns the maps clockwise by a quarter turn every quarter of that period (stepped stirring).
     ``ny``, ``slip_y`` and ``walls`` set up quasi-two-dimensional side-heated cavities for benchmarks (``slip_y`` True: free-slip
     walls in y; a tuple of axes: free-slip walls normal to each).
+    With ``h_liquid`` set, the contact with the hearth rises from ``h_contact`` to ``h_liquid`` with the melted share at the base
+    face (``contact_face``), and ``diagnose`` gives the solid layer from the face up as ``skull_face``.
     ``alloy=(A, B)`` makes the scalar c the mass fraction of B (elements of ``metal.ELEMENTS``): solidus and liquidus of
     the ideal-solution lens, latent heat and density mixed by mass and volume, solutal buoyancy, Butler surface tension,
     species evaporation, and diffusion of the liquid composition. Without it c is a passive tracer.
@@ -504,6 +551,8 @@ class Pool:
     def __init__(self, R, H, el, currents, n=40, tau=None, flow=True, D=5e-9, margin=1.1, frozen=False, sweeps=2, top=1.0,
                  forces=("lorentz", "marangoni", "buoyancy", "shear"), maps=None, film=1e-3, ny=None, slip_y=False, walls=None, maps_period=None, alloy=None, les=None, free_surface=None, **over):
         v = self.v = _props(over)
+        if v.get("h_liquid") is not None and not isinstance(v["h_liquid"] - v["h_contact"], jax.core.Tracer) and v["h_liquid"] < v["h_contact"]:
+            raise ValueError(f"h_liquid = {v['h_liquid']:g} is below h_contact = {v['h_contact']:g} W/m2/K: the base face can have several temperatures")
         if "emissivity" in over and "emissivity_liquid" not in over:  # one value given: use it for both phases
             v["emissivity_liquid"] = over["emissivity"]
         g, gu = grid(R, H, n, margin, top, ny=ny), grid(R, H, n, margin, ny=ny)
@@ -734,24 +783,33 @@ class Pool:
         return (f"{int(n)} of {int(m)} surface faces are at the temperature limit of {M.T_BOIL + 500.0:.0f} K and do not balance their heat; "
                 f"{100 * float(share):.2g} % of the arc heat is lost there without a loss law for it, and the results are not reliable")
 
+    def hearth(self, T, k, par=None, c=None):
+        """Melted share and temperature of the base face, heat flux into the hearth and its derivative in the temperature of the lowest cell.
+        The contact conductance ``h_contact`` is in series with the crucible seat (``R_seat`` m2K/W) and half the lowest cell. With
+        ``h_liquid`` it rises with the melted share of the face (``contact_face``), in the melting range of the lowest cell."""
+        v = self.melting(None if c is None else c[..., 0], 10.0)
+        T0, s_h, R, half = T[..., 0], 1.0 if par is None else par["h_contact"], v.get("R_seat", 0.0), 0.5 * self.d[2][0] / jnp.maximum(k[..., 0], 1e-9)
+        if v.get("h_liquid") is not None:
+            return contact_face(T0, 1 / half, v["h_contact"] * s_h, v["h_liquid"] * s_h, R, v["T_sol"], v["T_liq"] - v["T_sol"], v["T_water"])
+        Rb = 1 / (v["h_contact"] * s_h) + R + half
+        base = (T0 - v["T_water"]) / Rb
+        Tb = T0 - base * half
+        return jnp.clip((Tb - v["T_sol"]) / (v["T_liq"] - v["T_sol"]), 0.0, 1.0), Tb, base, 1 / Rb
+
+    def solid_layer(self, T, Tb, c=None):
+        """``solid_layer`` of each column for the base face at Tb, m. Melting ranges below 10 K count as 10 K (``melting``)."""
+        m = self.melting(c, 10.0)
+        return solid_layer(T, Tb, self.d[2], self.df[2], m["T_sol"], m["T_liq"] - m["T_sol"], self.v, self.v["k_liq"])
+
     def fluxes(self, T, k, t, par=None, slopes=False, c=None):
         """Arc heating, radiation plus evaporation, and hearth loss, W/m^2, on the top and base faces. With ``slopes``
         also the derivatives of the top-cell gain arc - rad and of the base loss with respect to the end-cell temperatures."""
-        v = self.melting(None if c is None else c[..., 0], 10.0)  # the contact follows the melting range of the bottom cells
         Ts, arc, rad = self.surface(T, k, t, par=par, c=c)
-        # contact conductance: the solid-contact value, rising to ``h_liquid`` where the bottom cell is molten; in series
-        # with the crucible seat (``R_seat`` m2K/W) and half the bottom cell
-        f0 = jnp.clip((T[..., 0] - v["T_sol"]) / (v["T_liq"] - v["T_sol"]), 0.0, 1.0)
-        dh = ((T[..., 0] > v["T_sol"]) & (T[..., 0] < v["T_liq"])) * (v.get("h_liquid", v["h_contact"]) - v["h_contact"]) / (v["T_liq"] - v["T_sol"])
-        s_h = 1.0 if par is None else par["h_contact"]
-        h = v["h_contact"] + f0 * (v.get("h_liquid", v["h_contact"]) - v["h_contact"])
-        Rb = 1 / (h * s_h) + v.get("R_seat", 0.0) + 0.5 * self.d[2][0] / jnp.maximum(k[..., 0], 1e-9)
-        base = (T[..., 0] - v["T_water"]) / Rb * self.metal[..., 0]
+        base, dB = (x * self.metal[..., 0] for x in self.hearth(T, k, par, c)[2:])
         if not slopes:
             return arc, rad, base
         # the face balance Ts = T_top + (arc - loss(Ts)) c gives d(gain)/d T_top = -L'/(1 + L' c), L' = d loss/d Ts
         c_top, Lp = 0.5 * self.d[2][-1] / jnp.maximum(k[..., -1], 1e-9), jax.jvp(lambda x: self.loss(x, c), (Ts,), (jnp.ones_like(Ts),))[1]
-        dB = (1 / Rb + (T[..., 0] - v["T_water"]) * dh * s_h / (Rb * h * s_h) ** 2) * self.metal[..., 0]
         return arc, rad, base, -Lp / (1 + Lp * c_top) * self.metal[..., -1], dB
 
     newton = 2  # Newton iterations of the implicit vertical conduction (tridiagonal Jacobian in each column)
@@ -1014,6 +1072,9 @@ class Pool:
         sd = lambda w: _root(jnp.sum(w * dV * (s["c"] - jnp.sum(w * dV * s["c"]) / jnp.maximum(jnp.sum(w * dV), 1e-30)) ** 2) / jnp.maximum(jnp.sum(w * dV), 1e-30))
         fs = {} if "eta" not in s else dict(eta_min=jnp.min(s["eta"]), eta_max=jnp.max(s["eta"]), eta_over_H=jnp.max(jnp.abs(s["eta"])) / self.g["H"],
                                             slope=jnp.max(_root(sum(a**2 for a in jnp.gradient(s["eta"], self.d[0])))))  # small-amplitude model: both << 1
+        if self.v.get("h_liquid") is not None:  # solid layer from the base face, mean over the base; ``skull_mean`` sums whole cells
+            Tb = self.hearth(T, self.conductivity(T, f, s["U"]), s.get("par"), s["c"])[1]
+            fs = fs | dict(skull_face=(self.solid_layer(T, Tb, s["c"] if self.alloy else None) * self.metal[..., 0]).sum() / self.metal[..., 0].sum())
         return fs | dict(t=(s["t"]), P_arc=P[0], P_rad=P[1], P_hearth=P[2], P_side=P_side, H_total=((s["h"] * self.metal * dV).sum() * self.v["rho"]),
                     melt_fraction=((f * dV).sum() / (self.metal * dV).sum()), u_surface=(jnp.max(speed[..., -1] * liq[..., -1])), T_max=(jnp.max(jnp.where(m, T, 0))),
                     T_surf_mean=((Ts * self.metal[..., -1]).sum() / self.metal[..., -1].sum()), T_surf_max=(jnp.max(jnp.where(self.metal[..., -1] > 0, Ts, 0))), surface_residual=newton_residual,

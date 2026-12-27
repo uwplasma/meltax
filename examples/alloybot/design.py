@@ -26,6 +26,7 @@ import numpy as np
 from jax.scipy.special import i0e, ndtr
 
 from meltax import metal as M
+from meltax import pool as P
 from meltax import theory
 from meltax.surface import zsolve
 
@@ -43,10 +44,11 @@ FLIP_CAP = 20.0  # compartment estimate of melts to homogeneity beyond this is r
 WT_AL = M.WT["Al"][0] / 100.0  # nominal Al mass fraction of Ti-6Al-4V
 FULL = 1.0e-3  # m: the button counts as melted through once its solid skull is this thin or thinner. 1 mm is k_sol / h_liquid
 # (24.6 W/mK over 2.9e4 W/m2K, the nominal liquid contact): below it the contact, not the skull, carries the resistance to
-# the hearth. With two-state contact the bottom cell settles part-molten, so the skull of the column shrinks with the cell
-# toward the thin steady value; a threshold on the melt fraction (formerly 0.965) moved with the grid, 1 mm is resolved by
+# the hearth. The skull is measured from the base face up (``skull_face``); a threshold on the melt fraction (formerly 0.965) moved with the grid, 1 mm is resolved by
 # the 16-cell column (cells 0.67-0.77 mm for 3.4-25 cm3). Mirrored in web.js (D.dsn.FULL).
 NEWTON = 50  # cap on the Newton sweeps of an implicit step, which stops after a Newton step below 1e-6 K (3 sweeps on average, 9 at most in 1000 random runs)
+CUT = 4  # parts of each time step of ``time_grid``. Uncut steps make the time to melt 3.4 cm3 through 3 % longer (median of 64 draws of the
+# priors at 115 A, against 16 parts), 4 parts 0.4 % or less
 UNSOLVED = 1e-3  # K: a step with a larger residual (the 'residual' column of the history) gives nan from there on
 NU_FILE = RES / "design" / "nu.json"  # liquid conductivity multiplier standing in for convection, fitted by examples/alloybot/design_study.py
 NU = json.loads(NU_FILE.read_text())["nu"] if NU_FILE.exists() else 3.0  # 3.0: the fit of 2026-12
@@ -266,7 +268,7 @@ def enthalpy(T):
     return V["cp_sol"] * T + (hl - V["cp_sol"] * V["T_liq"]) * melt_fraction(T) + (V["cp_liq"] - V["cp_sol"]) * _sp(T - V["T_liq"])
 
 
-def time_grid(t_end, dt0=2e-3, growth=1.06, dt_max=0.25, cut=1):
+def time_grid(t_end, dt0=2e-3, growth=1.06, dt_max=0.25, cut=CUT):
     """Steps growing geometrically from dt0 to dt_max, then constant, summing to t_end; each is divided into ``cut`` equal ones."""
     d = [dt0]
     while sum(d) < t_end:
@@ -276,7 +278,7 @@ def time_grid(t_end, dt0=2e-3, growth=1.06, dt_max=0.25, cut=1):
     return np.repeat(d[d > 1e-12] / cut, cut)
 
 
-def arc_steps(t_on, t_end, cut=1):
+def arc_steps(t_on, t_end, cut=CUT):
     """The steps of ``time_grid`` with one more step end, at ``t_on``: the arc is on for whole steps only, and the state at arc-off is
     that of a step, continuous in t_on and with its derivative. Step ends closer to t_on than 1e-6 s are moved that far away."""
     end = jnp.cumsum(jnp.asarray(time_grid(t_end, cut=cut)))
@@ -285,7 +287,7 @@ def arc_steps(t_on, t_end, cut=1):
     return jnp.diff(jnp.sort(jnp.append(end, x)), prepend=0.0)
 
 
-def current_scale(ratios, t_on, exponent, t_end, cut=1):
+def current_scale(ratios, t_on, exponent, t_end, cut=CUT):
     """``scale`` of ``column`` for a current with equal pieces over the arc time ``t_on``: ``ratios`` to the reference current,
     raised to ``exponent``, averaged over the part of each step with the arc on. Zero after ``t_on``."""
     hi = jnp.cumsum(arc_steps(t_on, t_end, cut))
@@ -297,7 +299,7 @@ def current_scale(ratios, t_on, exponent, t_end, cut=1):
 
 
 @partial(jax.jit, static_argnames=("t_end", "n", "cut"))
-def column(R, H, power, q_peak, n_spots, a_spot, t_on, p, t_end=150.0, n=32, T0=300.0, nu=None, scale=1.0, cut=1):
+def column(R, H, power, q_peak, n_spots, a_spot, t_on, p, t_end=150.0, n=32, T0=300.0, nu=None, scale=1.0, cut=CUT):
     """Transient 1-D balance of a cylinder button (radius R, height H) under ``power`` W landed while t < t_on.
 
     Cells in height, temperature as the unknown with the enthalpy of ``enthalpy``; implicit Euler, conductivity taken at
@@ -305,7 +307,7 @@ def column(R, H, power, q_peak, n_spots, a_spot, t_on, p, t_end=150.0, n=32, T0=
     (convection); the top radiates and evaporates at the cell temperature, and the ``n_spots`` spots of radius a_spot at
     the Marangoni superheat, pinned at the boiling point where the excess would exceed it (the boiling-limited
     evaporation of metal.evaporation takes the rest); radiation by metal.radiation with the liquid emittance p["emissivity"]; the side radiates per
-    cell; the base sees h, rising to p["h_liquid"] (default h) where the bottom is molten, plus the seat resistance. ``scale`` (one number or
+    cell; the base sees h, rising to p["h_liquid"] with the melted share of the base face (pool.contact_face), plus the seat resistance. ``scale`` (one number or
     one per step of arc_steps(t_on, t_end, cut)) multiplies power and q_peak, for a current that changes in time; steps with ``scale == 0`` have zero spot
     superheat (dTs = 0). Returns one row per step (KEYS)."""
     nu = NU if nu is None else nu
@@ -336,13 +338,20 @@ def column(R, H, power, q_peak, n_spots, a_spot, t_on, p, t_end=150.0, n=32, T0=
         mix = lambda x0, x1: (1 - cover) * x0 + cover * x1
         return mix(rad(T[-1]), sp[0]), mix(e0, sp[1]), mix(al0, sp[2]), mix(m0, sp[3]), sp[4]
 
-    hcon = lambda T: p["h"] + jnp.clip(melt_fraction(T[0]), 0, 1) * (p.get("h_liquid", p["h"]) - p["h"])  # two-state contact (pool.Pool)
+    seat, melting = p.get("R_seat", V.get("R_seat", 0.0)), V["T_liq"] - V["T_sol"]
 
-    def rhs(T, k, on, sp, s=1.0):  # net heat into each cell per unit top area, W/m2; k lagged one step, contact state hcon(T) implicit
+    def hearth(T0, k0):  # temperature of the base face and heat flux into the hearth
+        g = 2 * k0 / dz
+        if "h_liquid" in p:
+            return P.contact_face(T0, g, p["h"], p["h_liquid"], seat, V["T_sol"], melting, Tw)[1:3]
+        q = (T0 - Tw) / (1 / p["h"] + seat + 1 / g)
+        return T0 - q / g, q
+
+    def rhs(T, k, on, sp, s=1.0):  # net heat into each cell per unit top area, W/m2; k lagged one step, contact state implicit
         kf = 2 * k[1:] * k[:-1] / (k[1:] + k[:-1])
         F = -kf * (T[1:] - T[:-1]) / dz  # upward flux through internal faces
         top, ev, *_ = losses(T, sp)
-        base = (T[0] - Tw) / (1 / hcon(T) + p.get("R_seat", V.get("R_seat", 0.0)) + 0.5 * dz / k[0])
+        base = hearth(T[0], k[0])[1]
         side = rad(T) * 2 * dz / R
         net = jnp.concatenate([-F, jnp.zeros(1)]) + jnp.concatenate([jnp.zeros(1), F]) - side
         return net.at[-1].add(on * s * power / A - top - ev).at[0].add(-base), base, side
@@ -363,13 +372,19 @@ def column(R, H, power, q_peak, n_spots, a_spot, t_on, p, t_end=150.0, n=32, T0=
 
         def newton(f, T):
             """The enthalpy and the hearth contact of a cell are steep between T_sol and T_liq and flat outside. A plain step
-            from one flat side lands on the other and back, without end; so a cell stops at each of the two on its way."""
+            from one flat side lands on the other and back, without end; so a cell stops at each of the two on its way, and the lowest
+            cell also where the base face reaches them."""
+            at = lambda x, h: x + (x - Tw) / (1 / h + seat) * 0.5 * dz / k[0]  # the lowest cell when the face is at x
+            stops = jnp.broadcast_to(jnp.array([V["T_sol"], V["T_liq"], jnp.inf, jnp.inf])[:, None], (4, n))
+            if "h_liquid" in p:
+                stops = stops.at[2:, 0].set(jnp.stack([at(V["T_sol"], p["h"]), at(V["T_liq"], p["h_liquid"])]))
+
             def sweep(c):
                 T, _, i = c
                 r, J = jax.linearize(f, T)
                 dT = -solve(J, r)
-                lo = jnp.where(T > V["T_liq"], V["T_liq"], jnp.where(T > V["T_sol"], V["T_sol"], -jnp.inf))
-                hi = jnp.where(T < V["T_sol"], V["T_sol"], jnp.where(T < V["T_liq"], V["T_liq"], jnp.inf))
+                lo = jnp.max(jnp.where(stops < T, stops, -jnp.inf), axis=0)
+                hi = jnp.min(jnp.where(stops > T, stops, jnp.inf), axis=0)
                 return jnp.clip(T + jnp.clip(dT, -500.0, 500.0), lo, hi), jnp.max(jnp.abs(dT)), i + 1
             return jax.lax.while_loop(lambda c: (c[1] > 1e-6) & (c[2] < NEWTON), sweep, (T, jnp.inf, 0))[0]
 
@@ -379,9 +394,11 @@ def column(R, H, power, q_peak, n_spots, a_spot, t_on, p, t_end=150.0, n=32, T0=
         f = jnp.clip(melt_fraction(T), 0, 1)
         _, base, side = rhs(T, k, on, sp, s)
         rad, ev, al, mt, _ = losses(T, sp)
+        cells = jnp.sum(1 - f) * dz
+        face = P.solid_layer(T, hearth(T[0], k[0])[0], jnp.full(n, dz), jnp.full(n - 1, dz), V["T_sol"], melting, V, nu * V["k_liq"]) if "h_liquid" in p else cells
         Tp = spots(T, dTs)[4]
-        out = jnp.stack([t + dt, jnp.mean(f), jnp.sum(1 - f) * dz, T[-1], Tp, rad * A, ev * A, base * A, jnp.sum(side) * A, al * A, mt * A,
-                         jnp.sum(f * T) / jnp.maximum(jnp.sum(f), 1e-9), on, err, rho * dz * A * jnp.sum(enthalpy(T))])
+        out = jnp.stack([t + dt, jnp.mean(f), cells, T[-1], Tp, rad * A, ev * A, base * A, jnp.sum(side) * A, al * A, mt * A,
+                         jnp.sum(f * T) / jnp.maximum(jnp.sum(f), 1e-9), on, err, rho * dz * A * jnp.sum(enthalpy(T)), face])
         return (T, t + dt), out
 
     steps = arc_steps(t_on, t_end, cut)
@@ -389,7 +406,7 @@ def column(R, H, power, q_peak, n_spots, a_spot, t_on, p, t_end=150.0, n=32, T0=
     return hist
 
 
-KEYS = ("t", "melt", "skull", "T_top", "T_spot", "P_rad", "P_evap", "P_hearth", "P_side", "al_rate", "mass_rate", "T_liquid", "on", "residual", "energy")
+KEYS = ("t", "melt", "skull", "T_top", "T_spot", "P_rad", "P_evap", "P_hearth", "P_side", "al_rate", "mass_rate", "T_liquid", "on", "residual", "energy", "skull_face")
 
 
 def first_crossing(t, x, level):
@@ -419,10 +436,10 @@ def summarize(hist, t_on, volume, qpk, T_boil=None):
     tmix = jnp.where(uM > 0, TH.mixing_time(jnp.maximum(at("melt") * volume ** (1 / 3), 1e-4), jnp.maximum(uM, 1e-9), 5e-9), jnp.inf)
     mixed = jnp.clip(at("melt") * (1 - jnp.exp(-t_liq / tmix)), 1e-3, 0.999)
     cool = lambda s: jnp.interp(t_on + s, H["t"], H["T_top"])  # top temperature s seconds after arc-off
-    t_full = first_crossing(H["t"], -H["skull"], -FULL)  # first time the skull is FULL thin
+    t_full = first_crossing(H["t"], -H["skull_face"], -FULL)  # first time the skull is FULL thin
     Tb = jnp.inf if T_boil is None else T_boil
-    out = dict(melt=at("melt"), melt_max=jnp.max(H["melt"]), skull_min=jnp.min(H["skull"]), t_full=t_full, melts_fully=jnp.isfinite(t_full).astype(float),
-                t_full_or_ton=jnp.where(jnp.isfinite(t_full), t_full, t_on), skull=at("skull"), T_top=jnp.minimum(at("T_top"), Tb),
+    out = dict(melt=at("melt"), melt_max=jnp.max(H["melt"]), skull_min=jnp.min(H["skull_face"]), t_full=t_full, melts_fully=jnp.isfinite(t_full).astype(float),
+                t_full_or_ton=jnp.where(jnp.isfinite(t_full), t_full, t_on), skull=at("skull_face"), T_top=jnp.minimum(at("T_top"), Tb),
                 T_spot=jnp.minimum(at("T_spot"), Tb), superheat=jnp.where(at("melt") > 0.01, jnp.maximum(at("T_liquid") - V["T_liq"], 0.0), 0.0),
                 P_rad=at("P_rad"), P_evap=at("P_evap"), P_hearth=at("P_hearth"), P_side=at("P_side"), al_mg=al * 1e6, mass_mg=lost * 1e6,
                 d_al_wt=100 * (al - w_al * lost) / jnp.maximum(mass - lost, 1e-12), loss_capped=(jnp.sum(H["mass_rate"] * dt) >= mass).astype(float),
@@ -433,14 +450,15 @@ def summarize(hist, t_on, volume, qpk, T_boil=None):
     return {k: jnp.where(solved, v, jnp.nan) for k, v in out.items()}
 
 
-@partial(jax.jit, static_argnames=("t_end", "n"))
-def predict(p, currents=(115.0,) * 4, t_on=120.0, volume=3.4e-6, t_end=150.0, n=32, geometry=None):
+@partial(jax.jit, static_argnames=("t_end", "n", "cut"))
+def predict(p, currents=(115.0,) * 4, t_on=120.0, volume=3.4e-6, t_end=150.0, n=32, geometry=None, cut=CUT):
     """All outputs of one melting cycle for parameters ``p`` (dict), per-electrode ``currents`` (A), arc time ``t_on`` (s) and
-    button ``volume`` (m3); ``geometry`` = (R, H) replaces the drop. Measurement-model outputs included."""
+    button ``volume`` (m3); ``geometry`` = (R, H) replaces the drop; ``cut`` parts of each time step. Measurement-model outputs included.
+    Near an extremum the time step can change the sign of a gradient: compare values there, not gradients."""
     R, Hh = button(volume) if geometry is None else geometry
     a = arc(currents, p, R)
     n_spots = jnp.sum(jnp.asarray(currents) > 0.5)
-    hist = column(R, Hh, a["landed"], a["q_peak"], n_spots, spread_fit()["s1"] * p.get("width", 1.0), t_on, p, t_end=t_end, n=n, nu=p.get("nu"))
+    hist = column(R, Hh, a["landed"], a["q_peak"], n_spots, spread_fit()["s1"] * p.get("width", 1.0), t_on, p, t_end=t_end, n=n, nu=p.get("nu"), cut=cut)
     Tb = t_boil(p["pressure"])
     out = summarize(hist, t_on, volume if geometry is None else jnp.pi * R**2 * Hh, a["q_peak"], Tb)
     I = jnp.asarray(currents, float)

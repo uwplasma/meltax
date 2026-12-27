@@ -32,7 +32,9 @@ map, and $\mathbf B$ from all currents, including the electrode rods, by Biot-Sa
   $\mu\,\partial u_t/\partial z = (\mathrm d\gamma/\mathrm dT)\,\nabla_t T$ and, optionally, the gas shear of the arc
   act on the liquid.
 - **Side wall:** radiation; no slip.
-- **Base:** contact with the water-cooled hearth through a conductance `h_contact`.
+- **Base:** contact with the water-cooled hearth through a conductance `h_contact`. With `h_liquid` set, the conductance
+  rises from `h_contact` to `h_liquid` with the melted share at the base face itself (`pool.contact_face`), and the run reports
+  the solid layer from the face up as `skull_face`.
 
 ## Assumptions and limits
 
@@ -47,6 +49,21 @@ map, and $\mathbf B$ from all currents, including the electrode rods, by Biot-Sa
   surface speed rises from 0.13 to 0.57 m/s and the hottest metal from 3046 to 3524 K as the top cell thins from 667
   to 65 µm, with a smaller step at the thin end, while the largest speed below the top millimetre stays near 0.2 m/s
   (table in the [examples](../examples.md)).
+- With `h_liquid`, the state at rest hardly depends on the lowest cell: in a column of Ti-6Al-4V the solid layer is exact within
+  0.003 mm on cells of 0.02 to 1.2 mm. While the base melts, coarse cells still matter, because the cells above take up their latent heat one
+  at a time. The columns are 3 mm high under 10.2 MW/m² and 2.8 mm high under 13.5 MW/m², heated from 300 K without flow or losses at the
+  top, with 1000 and 30000 W/m²/K at the base, compared with cells of 0.02 mm:
+
+  | cell | time until the base starts to melt | largest difference in the heat into the hearth, of the arc or final heat |
+  |---|---|---|
+  | 0.70 to 0.75 mm | -1.7 and -2.2 % | 14 and 13 % |
+  | 0.35 to 0.38 mm | -0.4 and -0.5 % | 4 and 6 % |
+  | 0.18 to 0.19 mm | -0.1 % | 2 and 1 % |
+
+  Take the time at which a button melts through only from cells of 0.35 mm or less at the base. The time step of a run needs no
+  extra limit for this: on 0.35 mm cells the time until the base starts to melt changes by 0.2 % between steps of 5 and 0.06 ms. `skull_mean` adds up whole cells and
+  is not a measure of a layer thinner than a cell. The contact law itself, a straight line between two conductances over the melting
+  range, has not been compared with a measured layer.
 - The flow is laminar unless `les` turns on the WALE subgrid model (Nicoud and Ducros, Flow Turbul. Combust. 62,
   183, 1999).
 - Properties of Ti-6Al-4V with a value, a range and a source for each (`meltax.metal.P`, listed in the

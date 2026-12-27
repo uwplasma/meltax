@@ -73,9 +73,9 @@ def test_button_smaller_than_the_arc_footprint():
 
 def test_gradient_matches_central_difference():
     f = lambda lh: D.predict(dict(NOM, h=jnp.exp(lh), h_liquid=jnp.exp(lh)), geometry=(25e-3, 12.7e-3), **KW)["melt"]
-    x, eps = jnp.log(3e3), 0.05
+    x, eps = jnp.log(3e3), 1e-3  # the melt share is close to its extremum here: a wider difference sees the curvature
     fd = (f(x + eps) - f(x - eps)) / (2 * eps)
-    assert abs(float(jax.grad(f)(x)) - float(fd)) < 0.05 * abs(float(fd)) + 1e-4
+    assert abs(float(jax.grad(f)(x)) - float(fd)) < 0.01 * abs(float(fd))
 
 
 def test_time_to_full_melt_does_not_depend_on_arc_time():
@@ -89,6 +89,12 @@ def test_time_to_full_melt_does_not_depend_on_arc_time():
 def test_time_to_full_melt_does_not_depend_on_the_grid(volume):
     t = [float(D.predict(NOM, volume=volume, t_on=60.0, t_end=60.0, n=n)["t_full"]) for n in (16, 32, 64)]
     assert all(np.isfinite(t)) and max(t) - min(t) < 0.03 * min(t), t
+
+
+def test_the_default_time_steps_resolve_the_time_to_melt_through():
+    """Against steps cut in 16. Uncut steps are off by more."""
+    t = {cut: float(D.predict(NOM, t_on=30.0, t_end=30.0, cut=cut)["t_full"]) for cut in (1, D.CUT, 16)}
+    assert np.isfinite(t[16]) and abs(t[D.CUT] / t[16] - 1) < 0.01 < abs(t[1] / t[16] - 1), t
 
 
 def test_two_state_contact_is_smooth_and_chatter_free():
