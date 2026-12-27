@@ -168,11 +168,16 @@ calls = dict(
     step=lambda c, g, s, e: A.step(c, g, s, e)[0]._replace(p=0.0),  # the pressure inside the rods is not defined
     block=lambda c, g, s, e: A.block(c, g, s)._replace(p=0.0),
     arc_maps=lambda c, g, s, e: C.arc_maps(c, g, s), restart=restart, gradient=gradient, run_case=run_case)
+
+def apart(x, y):  # np.max, not max: a NaN in any leaf, on one side or on both, has to come through
+    return float(np.max([np.abs(np.asarray(a) - np.asarray(b)).max() / np.maximum(np.abs(np.asarray(a)).max(), 1e-300) for a, b in zip(x, y, strict=True)]))
+assert apart([1.0, 2.0], [1.0, 2.0]) == 0 and np.isnan(apart([1.0, np.nan], [1.0, 2.0])) and np.isnan(apart([1.0, np.nan], [1.0, np.nan]))
+
 bad = []
 for name in list(calls)[:8] if FAST else list(calls)[8:]:
     try:
         x, y = (jax.tree.leaves(calls[name](*case, e)) for case, e in zip(cases, em))
-        off = max(float(np.abs(np.asarray(a) - np.asarray(b)).max() / max(np.abs(np.asarray(a)).max(), 1e-300)) for a, b in zip(x, y, strict=True))
+        off = apart(x, y)
         print(name, "largest difference", off, flush=True)
         ok = off <= 1e-9
     except Exception as e:
