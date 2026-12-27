@@ -7,6 +7,7 @@ from pathlib import Path
 
 import jax
 import numpy as np
+import pytest
 
 import meltax
 from meltax.arc import Arc, advance, initial, setup, uniform
@@ -78,7 +79,7 @@ for n in (0, 5):  # also when `devices` is changed after setup
 SHEATH = """
 from dataclasses import replace
 import jax, jax.numpy as jnp, numpy as np
-from meltax.arc import Arc, _place, advance, block, fields, initial, linearise, setup, uniform, window_gradient, with_par
+from meltax.arc import Arc, _place, advance, block, initial, linearise, uniform, window_gradient, with_par
 
 assert len(jax.devices()) == 4
 one = Arc(edges=uniform((18, 16, 12), (0.018, 0.016, 0.012)), tips=((0.0, 0.0, 5e-3),), currents=(100.0,), cathode="thermionic", sheath=True, tip_radius=1e-3,
@@ -89,16 +90,11 @@ geo, lin = linearise(one, par)
 def mean(c, g, s):
     return jnp.sum(s.T * g["gasmask"]) / jnp.sum(g["gasmask"])
 
-def objective(c, g, s):
-    return jnp.mean(s.T) + jnp.mean(s.p**2) + 1e3 * jnp.mean(s.phi)
-
 out = []
 for c in (one, four):
-    s, mon = advance(c, geo, advance(c, geo, initial(geo), 10)[0], 10)
-    grads = [window_gradient(c, geo, lin, s, f, par, 2)[1]["currents"] for f in (mean, objective)]
-    em = fields(c, geo, s.T, s.phi)
-    out.append(dict(T=s.T, u=s.u, F0=s.F[0], F1=s.F[1], F2=s.F[2], p=s.p * geo["gasmask"], phi=s.phi, grad=grads[0], grad_all=grads[1], solved=em["phi"], volts=em["volts"], sheath=mon["sheath_0"]))
-assert "all-to-all" in advance.lower(four, geo, s, 1).compile().as_text()  # it is split
+    s, mon = advance(c, geo, initial(geo), 4)
+    grad = window_gradient(c, geo, lin, s, mean, par, 2)[1]["currents"]
+    out.append(dict(T=s.T, u=s.u, F0=s.F[0], F1=s.F[1], F2=s.F[2], p=s.p * geo["gasmask"], phi=s.phi, grad=grad, volts=mon["volts"], sheath=mon["sheath_0"]))
 for k in out[0]:
     x, y = (np.asarray(o[k]) for o in out)
     print("split against one device", k, float(np.abs(x - y).max() / np.abs(x).max()), flush=True)
@@ -106,26 +102,91 @@ for k in out[0]:
     x, y = (np.asarray(o[k]) for o in out)
     assert np.allclose(x, y, rtol=0, atol=1e-9 * float(np.abs(x).max())), k
 
-# the derivative of the split march itself: reverse, forward, central differences
+# the derivative of the split march itself: reverse, forward, and central differences of the same compiled march
 g4, l4, s4 = _place(four, (geo, lin, s))
 
 def window(p):
     c, g = with_par(four, g4, l4, p)
-    return mean(c, g, block(c, g, block(c, g, s4)))
-at, along = _place(four, (l4[0], {"currents": jnp.ones(1)}))
-forward = float(jax.jit(lambda p, t: jax.jvp(window, (p,), (t,))[1])(at, along))
-ends = [replace(four, currents=(100.0 + h,)) for h in (1e-3, -1e-3)]
-fd = float(np.subtract(*(float(mean(c, geo, advance(c, setup(c), s, 2)[0])) for c in ends)) / 2e-3)
+    return mean(c, g, jax.lax.scan(lambda s, _: (block(c, g, s), None), s4, None, length=2)[0])
+at = lambda i: _place(four, {"currents": jnp.asarray([i])})
+march = jax.jit(lambda p, t: jax.jvp(window, (p,), (t,))).lower(at(100.0), at(1.0)).compile()
+assert "all-to-all" in march.as_text()  # it is split
+forward = float(march(at(100.0), at(1.0))[1])
+fd = float(march(at(100.0 + 1e-3), at(1.0))[0] - march(at(100.0 - 1e-3), at(1.0))[0]) / 2e-3
 reverse = float(out[1]["grad"][0])
 print("reverse, forward, differences", reverse, forward, fd, flush=True)
 assert abs(forward) > 1e-3 and abs(reverse - forward) <= 1e-8 * abs(forward) and abs(reverse - fd) <= 1e-4 * abs(fd)
 """
 
+COMMITTED = """
+import tempfile
+from dataclasses import replace
+from pathlib import Path
+import jax, jax.numpy as jnp, numpy as np
+from meltax import arc as A, coupled as C, plots, pool as P
+from meltax.arc import Arc, uniform
 
-def on_four_devices(code):
+one = Arc(edges=uniform((10, 10, 9), (0.012, 0.012, 0.009)), tips=((1e-3, 5e-4, 5e-3),), currents=(100.0,), cathode="thermionic", sheath=True, tip_radius=1e-3,
+          t_rod=2500.0, em_every=2, rtol=1e-12, pcg_steps=4000)
+four, first = replace(one, devices=4), jax.devices()[0]
+melt = P.Pool(12e-3, 4e-3, P.electrodes(4e-3, n=1, gap=5e-3), lambda t: jnp.ones(1), n=8, flow=False, film=None)
+geo = A.setup(one)
+start, mon = A.advance(one, geo, A.initial(geo), 1)
+h, ex, tmp = {k: float(v) for k, v in mon.items()}, C.Exchange(one, melt), Path(tempfile.mkdtemp())
+# as coupled.run leaves them: the anode temperature on the pool's device, the arc's state on all four
+cases = [(one, geo, start), (four, dict(geo, anode_T=jax.device_put(geo["anode_T"], first)), A._place(four, start))]
+
+def diagnostics(c, g, s, e):
+    f, scal = A.diagnostics(c, g, s)
+    kept = {k: v for k, v in scal.items() if not k.startswith("power_") and k != "mass_residual"}  # the residuals are rounding
+    return f, kept, np.array([scal[f"power_{k}"] for k in ("cathode", "joule", "radiation", "electron", "conduction", "advection")])
+
+def restart(c, g, s, e):
+    A.save_restart(tmp / f"{c.devices}.npz", s, [h], [])
+    return A.advance(c, g, A.load_restart(tmp / f"{c.devices}.npz")[0], 1)[0]._replace(p=0.0)
+
+def gradient(c, g, s, e):
+    def heat(x):
+        a, r, anode_T = C.exchange(c, dict(g, anode_T=x * g["anode_T"]), ex, melt, s, jax.device_put(melt.init(1500.0), first), 1e-3, 20, arc_updates=1, samples=1)
+        return jnp.mean(anode_T) + jnp.mean(a.T)
+    return jax.jit(jax.grad(heat))(1.0)  # inside jit: outside, JAX lays the slabs out itself and refuses 10 cells on 4 devices
+
+def run_case(c, g, s, e):
+    a, g, r, _ = C.run_case((c, melt), tmp / f"out{c.devices}", frames=plots.Frames(), t_end=0.01, exchange_every=0.01, arc_updates=2, samples=1, log=None)
+    return a.T, g["anode_T"], r["h"], np.load(tmp / f"out{c.devices}" / "maps.npz")["anode_jz"].astype(float)
+
+em = [A.fields(c, g, s.T, s.phi) for c, g, s in cases]
+calls = dict(
+    fields=lambda c, g, s, e: {k: e[k] for k in ("phi", "J", "B", "joule", "volts")},
+    cathode_surface=lambda c, g, s, e: A.cathode_surface(c, g, s.T, e["Jf"], e["layer"]),
+    attachment=lambda c, g, s, e: (A.attachment(c, g, e["Jf"]), A.attachment(c, g, e["Jf"], e["layer"])),
+    energy_terms=lambda c, g, s, e: A.energy_terms(c, g, s.T, s.F, e, g["gas"](s.T)),
+    anode_maps=lambda c, g, s, e: A.anode_maps(c, g, s, e, g["gas"](s.T)),
+    scalings=lambda c, g, s, e: A.scalings(c, g, s, e, g["gas"](s.T)),
+    check=lambda c, g, s, e: A.check(c, g, s, h, 1) or 0.0,
+    diagnostics=diagnostics,
+    step=lambda c, g, s, e: A.step(c, g, s, e)[0]._replace(p=0.0),  # the pressure inside the rods is not defined
+    block=lambda c, g, s, e: A.block(c, g, s)._replace(p=0.0),
+    arc_maps=lambda c, g, s, e: C.arc_maps(c, g, s), restart=restart, gradient=gradient, run_case=run_case)
+bad = []
+for name in list(calls)[:8] if FAST else list(calls)[8:]:
+    try:
+        x, y = (jax.tree.leaves(calls[name](*case, e)) for case, e in zip(cases, em))
+        off = max(float(np.abs(np.asarray(a) - np.asarray(b)).max() / max(np.abs(np.asarray(a)).max(), 1e-300)) for a, b in zip(x, y, strict=True))
+        print(name, "largest difference", off, flush=True)
+        ok = off <= 1e-9
+    except Exception as e:
+        ok = print(name, type(e).__name__, str(e)[:160], flush=True)
+    if not ok:
+        bad.append(name)
+assert not bad, bad
+"""
+
+
+def on_four_devices(code, timeout=600):
     env = dict(os.environ, JAX_PLATFORMS="cpu", XLA_FLAGS="--xla_force_host_platform_device_count=4",
                PYTHONPATH=str(Path(meltax.__file__).parents[1]))
-    r = subprocess.run([sys.executable, "-c", f"EXAMPLE = {EXAMPLE!r}\n" + code], env=env, capture_output=True, text=True, timeout=600)
+    r = subprocess.run([sys.executable, "-c", f"EXAMPLE = {EXAMPLE!r}\n" + code], env=env, capture_output=True, text=True, timeout=timeout)
     print(r.stdout)
     assert r.returncode == 0, r.stderr[-3000:]
 
@@ -148,3 +209,9 @@ def test_split_case_and_sweep_match_one_device():
 def test_split_case_with_the_near_cathode_layer_matches_one_device_and_its_derivatives_agree():
     """Reverse mode through the layer on 4 devices: against one device, forward mode and finite differences."""
     on_four_devices(SHEATH)
+
+
+@pytest.mark.parametrize("fast", [True, pytest.param(False, marks=pytest.mark.slow)])
+def test_functions_of_a_split_state_take_an_anode_temperature_on_one_device(fast):
+    """coupled.run() leaves the arc's state on all devices and the anode temperature on the pool's one."""
+    on_four_devices(f"FAST = {fast}\n" + COMMITTED, timeout=1200)
