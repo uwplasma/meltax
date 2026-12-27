@@ -475,6 +475,9 @@ def rotate_maps(m, k):
 
 
 # ---------------------------------------------------------------- the pool
+CONTACT_WARNING = ("the lowest cells are part-molten and `h_liquid` differs from `h_contact`: the solid layer at the base is then about as thick as "
+                   "the lowest cell on any practical grid, so its thickness is set by the grid and is not a result. The heat into the hearth is "
+                   "affected too while the base melts (docs/physics/pool.md).")
 FRONT_WARNING = ("the alloy has a melting or freezing front, and the composition near it is not reliable: diffusion moves the elements "
                  "across the front even where it is at rest. Melting temperature and liquid fraction there follow the composition. "
                  "Runs without `alloy` are not affected.")
@@ -490,6 +493,9 @@ class Pool:
     ``maps_period`` turns the maps clockwise by a quarter turn every quarter of that period (stepped stirring).
     ``ny``, ``slip_y`` and ``walls`` set up quasi-two-dimensional side-heated cavities for benchmarks (``slip_y`` True: free-slip
     walls in y; a tuple of axes: free-slip walls normal to each).
+    With ``h_liquid`` set, the contact with the hearth rises from ``h_contact`` to ``h_liquid`` with the melted share of the lowest
+    cell. At rest the heat flux fixes that share, whatever the cell's height: the thickness of the solid layer at the base is set by
+    the grid (docs/physics/pool.md). ``run`` and ``advance`` warn once per pool when the lowest cells are part-molten.
     ``alloy=(A, B)`` makes the scalar c the mass fraction of B (elements of ``metal.ELEMENTS``): solidus and liquidus of
     the ideal-solution lens, latent heat and density mixed by mass and volume, solutal buoyancy, Butler surface tension,
     species evaporation, and diffusion of the liquid composition. Without it c is a passive tracer.
@@ -547,7 +553,7 @@ class Pool:
         self.side = jnp.asarray(edge * (np.pi / 4) / g["d"][0])  # area per volume; pi/4 undoes the staircase
         self.hs = v["cp_sol"] * v["T_sol"]
         self.hl = self.hs + v["latent"] + 0.5 * (v["cp_sol"] + v["cp_liq"]) * (v["T_liq"] - v["T_sol"])
-        self.alloy, self.les, self.front_said, self.limit_said = alloy, bool(les), False, False
+        self.alloy, self.les, self.front_said, self.limit_said, self.contact_said = alloy, bool(les), False, False, False
         if alloy:  # lens tabulated in temperature between the two melting points, as mass fractions of B
             Tt = np.linspace(*sorted(M.ELEMENTS[e][0] for e in alloy), 801)[1:-1]
             mass = lambda x: x * M.ELEMENTS[alloy[1]][2] / (x * M.ELEMENTS[alloy[1]][2] + (1 - x) * M.ELEMENTS[alloy[0]][2])
@@ -862,8 +868,9 @@ class Pool:
         call and a plain ``jax.grad`` warn in both cases. Inside ``jax.jit`` and ``jax.vmap`` nothing can warn: return the ratio and
         check it.
 
-        For ``alloy`` runs with a melting front, and once per pool for faces at the surface temperature limit (``at_limit``), it
-        warns too. Both look only at the state at the end of the call. No warning is given inside ``jax.jit`` or ``jax.grad``."""
+        For ``alloy`` runs with a melting front, and once per pool for faces at the surface temperature limit (``at_limit``) and for
+        part-molten lowest cells with ``h_liquid``, it warns too. All look only at the state at the end of the call. No warning is
+        given inside ``jax.jit`` or ``jax.grad``."""
         s, worst = self._advance(s, dt, steps, checkpoint)
         if not isinstance(worst, jax.core.Tracer) and not worst <= 1.0:
             warnings.warn(f"advance: at least one sampled limit of the step was invalid (dt = {float(dt):.3g} s)" if jnp.isnan(worst) else
@@ -875,12 +882,22 @@ class Pool:
             if not self.limit_said and (hot := self.at_limit(s))[0] > 0:
                 self.limit_said = True  # once per pool
                 warnings.warn("advance: " + self.limit_text(*hot), stacklevel=2)
+            if not self.contact_said and self.base_part_molten(s):
+                self.contact_said = True  # once per pool
+                warnings.warn("advance: " + CONTACT_WARNING, stacklevel=2)
         return (s, worst) if ratio else s
 
     def front(self, s):
         """True where an ``alloy`` run holds both wholly solid metal and melt, with diffusion of composition switched on."""
         f, m = self.thermo(s["h"], s["c"])[1], self.metal > 0
         return bool(self.alloy) and bool(jnp.any(jnp.asarray(self.D) > 0) & jnp.any(m & (f <= 0)) & jnp.any(m & (f > 0)))
+
+    def base_part_molten(self, s):
+        """True where ``h_liquid`` differs from ``h_contact`` and a lowest cell lies inside the melting range."""
+        if self.v.get("h_liquid", self.v["h_contact"]) == self.v["h_contact"]:
+            return False
+        f = self.thermo(s["h"], s["c"])[1][..., 0]
+        return bool(jnp.any((self.metal[..., 0] > 0) & (f > 0) & (f < 1)))
 
     @partial(jax.jit, static_argnums=(0, 3, 4))
     def _advance(self, s, dt, steps, checkpoint):
@@ -969,6 +986,9 @@ class Pool:
             if self.alloy and not self.front_said and self.front(s):
                 self.front_said = True  # once per pool
                 print(f"warning: from t = {d['t']:.6g} s: " + FRONT_WARNING, flush=True)
+            if not self.contact_said and self.base_part_molten(s):
+                self.contact_said = True  # once per pool
+                print(f"warning: from t = {d['t']:.6g} s: " + CONTACT_WARNING, flush=True)
             if log is not None:
                 log.append(d)
             if watch:
