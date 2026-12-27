@@ -159,7 +159,7 @@ class Arc:
     rtol: float = 1e-6  # of the pressure solve; the potential solve, scaled by its coefficient, stops at a third of it
     pcg_steps: int = 2000  # iteration cap of those solves
     single_preconditioner: bool = False  # apply their preconditioner in single precision (the iteration and all derivatives stay in double): for GPUs with slow double precision, at rtol near 1e-6
-    devices: int = 1  # > 1: the updates of this one case run on that many of jax.devices(), in slabs along x (see sweep for one case per device); sensitivity() still runs on one
+    devices: int = 1  # > 1: the updates of this one case run on that many of jax.devices(), in slabs along x (see sweep for one case per device); sensitivity() still runs on one; take other derivatives inside jax.jit
     radiation_scale: float = 1.0  # multiplies the net emission; other than 1 only in sensitivity studies
     electron_enthalpy: float = 1.0  # multiplies the electron enthalpy terms, in the gas and 2.5 k T / e at the anode (0: Lowke and Tanaka 2006)
     sheath: bool = False  # thermionic cathode: a near-cathode layer (meltax.sheath) carries current and heat across every tungsten face
@@ -248,6 +248,16 @@ def _place(cfg, tree):
         return tree
     put = lambda a: jax.device_put(a, _sharding(cfg)) if isinstance(a, (jax.Array, np.ndarray)) and not isinstance(a, jax.core.Tracer) else a
     return jax.tree.map(put, tree)
+
+
+def _placed(f):
+    """f(cfg, ...) with its inputs placed for cfg.devices, for use outside jit: a geometry with an anode temperature from the
+    pool has that array on the pool's device, whoever put it there, and JAX refuses to mix it with a split state."""
+    @wraps(f)
+    def call(cfg, *args, **kwargs):
+        args, kwargs = _place(cfg, (args, kwargs))
+        return f(cfg, *args, **kwargs)
+    return call
 
 
 def _jit(f, static_argnums):
@@ -915,6 +925,7 @@ def fields(cfg, geo, T, phi0):
                 volts_axis=-_pick(phi, geo["sink_peak"]), t_held=held[0], rod_residual=held[1])
 
 
+@_placed
 def energy_terms(cfg, geo, T, F, em, pr):
     """Volumetric terms of the enthalpy equation, W/m^3, as a dict; pr are the gas properties at T.
 
@@ -939,6 +950,7 @@ def energy_terms(cfg, geo, T, F, em, pr):
                 electron=electron, conduction=_diffusion(T, k, w, geo["anode_T"], *((g, pr["kint"], cfg.sheath) if cfg.cathode == "thermionic" else ()), wall=_wall_mean(geo, pr, T)), advection=-g * _advection(pr["h"], F, w, h_in, cfg.upwind))
 
 
+@_placed
 def step(cfg: Arc, geo, s: State, em):
     """One pseudo-time step at fixed electromagnetic fields `em`; returns the new state and monitoring scalars."""
     geo, s, em = _split(cfg, (geo, s, em))
@@ -1036,6 +1048,7 @@ advance = _jit(advance, static_argnums=(0, 3))
 _step = _jit(step, static_argnums=0)
 
 
+@_placed
 def anode_maps(cfg: Arc, geo, s: State, em, pr):
     """Anode-plane maps as NumPy arrays: current density leaving the anode (A/m^2; electrons enter where it is positive),
     electron and conduction heat fluxes (W/m^2), pressure and gas temperature in the first cell."""
@@ -1045,6 +1058,7 @@ def anode_maps(cfg: Arc, geo, s: State, em, pr):
                 q_conduction=np.asarray(2 * _wall_mean(geo, pr, s.T)[:, :, 0] * (s.T[:, :, 0] - geo["anode_T"][:, :, 0]) / widths(cfg)[2][0]))
 
 
+@_placed
 def diagnostics(cfg: Arc, geo, s: State):
     """Fields, anode-plane maps and integral balances of a state, as NumPy arrays and floats."""
     w, g = widths(cfg), geo["gasmask"]
@@ -1384,6 +1398,7 @@ def with_par(cfg, geo, lin, par):
     return _Par(cfg, par), geo
 
 
+@_placed
 def block(cfg, geo, s: State):
     """One field update and its cfg.em_every steps: the map whose fixed point is a steady state."""
     em = fields(cfg, geo, s.T, s.phi)

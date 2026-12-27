@@ -67,6 +67,7 @@ class Exchange:
         return ((self.wx.T @ T @ self.wy + t_outside * (self.arc_area - covered)) / self.arc_area)[..., None]
 
 
+@A._placed
 def arc_maps(cfg, geo, s):
     """Anode maps of an arc state in JAX: current density leaving the anode jz (A/m^2), total heat flux q (W/m^2, as in
     ``arc.diagnostics``: electron, conduction and the view factor of the optically thin column, here from every gas cell),
@@ -145,6 +146,7 @@ def advance_pool(pool, s, ld, end, chunk=200, watch=None):
     return s
 
 
+@A._placed
 def exchange(cfg, geo, ex, pool, a, s, end, steps, arc_updates=100, samples=4, t_outside=None):
     """One exchange of ``run`` (with ``relax=1``) as a pure function, for derivatives through the arc, the anode maps, the
     current and the field in the metal, and the pool: the arc under ``geo["anode_T"]``, then the pool to time ``end`` in at
