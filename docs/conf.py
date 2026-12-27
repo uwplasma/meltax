@@ -73,7 +73,7 @@ def _inputs():
     pool = _signature(P.Pool.__init__, ("R", "H", "el", "currents", "tau"), "pool")
     extra = {"gravity": (M.G, "m/s^2, buoyancy and the free surface"), "sulphur": (None, "mass fraction of S: d gamma/dT of Sahoo et al. (1988) in place of dgamma_dT"),
              "vapour": (None, "table of evaporating species {name = [A, B, M kg/mol, activity]}, log10 p/atm = A + B/T; default Al and Ti"),
-             "h_liquid": (None, "W/m^2/K, hearth contact conductance where the bottom cell is molten; default h_contact"), "x_Al": (M.V["x_Al"], "mole fraction of Al in the melt")}
+             "h_liquid": (None, "W/m^2/K, hearth contact conductance where the bottom cell is molten; the solid layer at the base is then set by the grid; default h_contact"), "x_Al": (M.V["x_Al"], "mole fraction of Al in the melt")}
     pool += [(k, *extra.get(k, (None, ""))) for k in sorted(config.POOL_KEYS - set(M.P) - {k for k, *_ in pool})]
     props = [(k, v[0], f"range {v[1]:g} to {v[2]:g}; {v[3]}") for k, v in M.P.items()]
     out = ["# Input reference\n\nGenerated from the code when the documentation is built. A case file sets `model = \"arc\"` "

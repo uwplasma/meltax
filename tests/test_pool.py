@@ -834,6 +834,22 @@ def test_a_limited_face_with_a_small_slope_leaves_the_reverse_gradient_finite(mo
     np.testing.assert_allclose(reverse, slopes, rtol=1e-6)
 
 
+@pytest.mark.parametrize("h_liquid, T, warned", [(3e4, 1890.0, True), (3e4, 1800.0, False), (3e4, 2000.0, False), (None, 1890.0, False), (1e3, 1890.0, False)])
+def test_a_part_molten_base_under_a_two_state_contact_warns_once(capsys, h_liquid, T, warned):
+    """The thickness of the solid layer at the base is set by the grid there; a single contact value has no such layer."""
+    H = 12e-3
+    make = lambda: P.Pool(9.5e-3, H, P.electrodes(H), lambda t: jnp.zeros(4), n=8, flow=False, film=None, h_contact=1e3, **({"h_liquid": h_liquid} if h_liquid else {}))
+    pool = make()
+    s = pool.init(T)
+    pool.run(pool.run(s, 1e-3), 1e-3)
+    assert capsys.readouterr().out.count("lowest cells are part-molten") == (1 if warned else 0)  # once per pool
+    pool = make()
+    with warnings.catch_warnings(record=True) as seen:
+        warnings.simplefilter("always")
+        pool.advance(s, 1e-4, 1), pool.advance(s, 1e-4, 1)
+    assert sum("lowest cells are part-molten" in str(w.message) for w in seen) == (1 if warned else 0)
+
+
 def test_run_speaks_of_the_temperature_limit_only_when_a_face_is_there(capsys):
     make = lambda amperes: P.Pool(4e-3, 4e-3, P.electrodes(4e-3, n=1), lambda t: jnp.full(1, amperes), n=8, flow=False, film=None)
     pool = make(0.0)  # an unmet balance in a pool far below the limit

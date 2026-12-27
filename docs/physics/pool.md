@@ -32,7 +32,8 @@ map, and $\mathbf B$ from all currents, including the electrode rods, by Biot-Sa
   $\mu\,\partial u_t/\partial z = (\mathrm d\gamma/\mathrm dT)\,\nabla_t T$ and, optionally, the gas shear of the arc
   act on the liquid.
 - **Side wall:** radiation; no slip.
-- **Base:** contact with the water-cooled hearth through a conductance `h_contact`.
+- **Base:** contact with the water-cooled hearth through a conductance `h_contact`. With `h_liquid` set, the conductance
+  rises from `h_contact` to `h_liquid` with the melted share of the lowest cell.
 
 ## Assumptions and limits
 
@@ -47,6 +48,20 @@ map, and $\mathbf B$ from all currents, including the electrode rods, by Biot-Sa
   surface speed rises from 0.13 to 0.57 m/s and the hottest metal from 3046 to 3524 K as the top cell thins from 667
   to 65 µm, with a smaller step at the thin end, while the largest speed below the top millimetre stays near 0.2 m/s
   (table in the [examples](../examples.md)).
+- With `h_liquid`, the thickness of the solid layer at the base is not a result. At rest the heat flux fixes the melted share
+  of the lowest cell, whatever its height, so the layer is 0.7 to 0.85 cells thick on cells of 0.25 mm and more. The heat into
+  the hearth is less affected at rest, but not while the base melts. In a 3 mm column of Ti-6Al-4V without flow, heated from
+  300 K with 13.5 MW/m² and with 1000 and 30000 W/m²/K at the base, compared with cells of 0.03 mm:
+
+  | cell | layer after 8 s | heat into the hearth after 8 s | largest difference while the base melts, of the final heat |
+  |---|---|---|---|
+  | 1 mm | 0.73 mm | +2.7 % | 53 % |
+  | 0.5 mm | 0.38 mm | +1.4 % | 38 % |
+  | 0.25 mm | 0.19 mm | +0.7 % | 16 % |
+  | 0.125 mm | 0.10 mm | +0.3 % | 7 % |
+
+  With the contact read at the base face the same law gives a layer of 0.035 mm, all of it part-molten. The effect on a button
+  with flow has not been separated from other effects of the grid. A run prints a warning.
 - The flow is laminar unless `les` turns on the WALE subgrid model (Nicoud and Ducros, Flow Turbul. Combust. 62,
   183, 1999).
 - Properties of Ti-6Al-4V with a value, a range and a source for each (`meltax.metal.P`, listed in the
