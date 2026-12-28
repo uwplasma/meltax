@@ -17,10 +17,8 @@ CODE = """
 import time
 from dataclasses import replace
 import jax, jax.numpy as jnp, numpy as np
-from meltax.arc import Arc, advance, diagnostics, fields, initial, linearise, setup, sweep, uniform, window_gradient
-
 from meltax import config
-from meltax import coupled, pool
+from meltax.arc import Arc, advance, fields, initial, linearise, setup, sweep, uniform, window_gradient
 from meltax.coupled import _arc_maps
 
 assert len(jax.devices()) == 4
@@ -43,6 +41,7 @@ def device(_):
 assert len(set(sweep(device, range(2), jax.devices()[:2]))) == 2  # side by side on two devices
 cases = [replace(one, currents=(i,)) for i in (150.0, 200.0, 250.0)]
 assert np.allclose(sweep(run, cases, jax.devices()[:2]), [run(c) for c in cases], rtol=1e-9)
+print("sweep: same", flush=True)
 
 # 4 devices, 26 cells: the march is handed its own output again, then differentiated outside and inside jit
 free = config.load(EXAMPLE, ["grid.fine=8e-4", "grid.coarse=1.4e-3"]).system
@@ -55,18 +54,40 @@ for c in (one, four):
     g = window_gradient(c, geo, lin, s, objective, par, 1)[1]["currents"]
     maps = _arc_maps(c, geo, s)
     assert all(m.sharding.is_fully_replicated for m in maps.values())
+    print("free arc: done with devices =", c.devices, flush=True)
     out.append((*jax.tree.leaves(s), g, fields(c, geo, s.T, s.phi)["phi"], *maps.values()))
 assert "all-to-all" in advance.lower(four, geo, s, 1).compile().as_text()  # it is split
 for x, y in zip(*out):
     assert close(x, y)
 
+for n in (0, 5):  # also when `devices` is changed after setup
+    try:
+        advance(replace(one, devices=n), geo, s, 1)
+    except ValueError as e:
+        assert "4 available" in str(e)
+    else:
+        raise AssertionError(n)
+"""
+
+POOL = """
+from dataclasses import replace
+import jax, jax.numpy as jnp, numpy as np
+from meltax import coupled, pool
+from meltax.arc import Arc, diagnostics, uniform
+
+assert len(jax.devices()) == 4
+
+def close(x, y):
+    return np.isfinite(x).all() and np.allclose(x, y, rtol=0, atol=1e-9 * float(np.abs(x).max()))
+
 # an arc on 4 devices over a pool on one
 melt = pool.Pool(12e-3, 4e-3, pool.electrodes(4e-3, n=1, gap=5e-3), lambda t: jnp.ones(1), n=8, flow=False, film=None)
 arc = Arc(edges=uniform((10, 10, 9), (0.012, 0.012, 0.009)), tips=((0.0, 0.0, 5e-3),), currents=(150.0,), em_every=2, rtol=1e-10,
           cathode="thermionic", tip_radius=1e-3, t_rod=2500.0)  # diagnostics() itself reads the anode temperature only with such a cathode
-(_, _, x, _), (a, g, y, _) = (coupled.run(c, melt, t_end=0.02, exchange_every=0.01, arc_updates=4, samples=2, log=None)
+(_, _, x, _), (a, g, y, _) = (coupled.run(c, melt, t_end=0.02, exchange_every=0.01, arc_updates=1, samples=2, log=None)  # one length of march, compiled once
                               for c in (arc, replace(arc, devices=4)))
 assert close(x["h"], y["h"]) and len(y["h"].devices()) == 1
+print("arc over a pool: same", flush=True)
 host = lambda tree: jax.tree.map(lambda v: jnp.asarray(np.asarray(v)) if isinstance(v, jax.Array) else v, tree)
 
 def maps_and_numbers(c, g, s):
@@ -79,14 +100,6 @@ x, y = maps_and_numbers(arc, host(g), host(a)), maps_and_numbers(replace(arc, de
 assert set(x) == set(y) and "volts" in x
 for k in x:
     assert close(x[k], y[k]), k
-
-for n in (0, 5):  # also when `devices` is changed after setup
-    try:
-        advance(replace(one, devices=n), geo, s, 1)
-    except ValueError as e:
-        assert "4 available" in str(e)
-    else:
-        raise AssertionError(n)
 """
 
 SHEATH = """
@@ -208,9 +221,8 @@ assert not bad, bad
 def on_four_devices(code, timeout=600):
     env = dict(os.environ, JAX_PLATFORMS="cpu", XLA_FLAGS="--xla_force_host_platform_device_count=4",
                PYTHONPATH=str(Path(meltax.__file__).parents[1]))
-    r = subprocess.run([sys.executable, "-c", f"EXAMPLE = {EXAMPLE!r}\n" + code], env=env, capture_output=True, text=True, timeout=timeout)
-    print(r.stdout)
-    assert r.returncode == 0, r.stderr[-3000:]
+    # not captured here but by pytest, which then also shows what was printed before a timeout
+    assert subprocess.run([sys.executable, "-u", "-c", f"EXAMPLE = {EXAMPLE!r}\n" + code], env=env, timeout=timeout).returncode == 0
 
 
 def test_the_march_takes_its_arguments_by_name():
@@ -226,6 +238,10 @@ def test_the_march_takes_its_arguments_by_name():
 
 def test_split_case_and_sweep_match_one_device():
     on_four_devices(CODE)
+
+
+def test_split_arc_over_a_pool_on_one_device_matches_one_device():
+    on_four_devices(POOL)
 
 
 def test_split_case_with_the_near_cathode_layer_matches_one_device_and_its_derivatives_agree():
