@@ -269,7 +269,7 @@ def test_single_precision_preconditioner_changes_neither_the_arc_nor_its_derivat
 def test_single_precision_preconditioner_leaves_the_derivatives_as_in_double():
     """A thermionic arc five updates from the start, coarse: with derivative solves in single its gradient was off by up to 1e-3."""
     cfg = Arc(edges=arc_grid(6e-4, 0.012, 3e-3, 3e-3, 5e-3, 7e-4), currents=(200.0,), tips=((0.0, 0.0, 5e-3),), t_anode=1000.0,
-              cathode="thermionic", tip_radius=7e-4, single_preconditioner=False)
+              cathode="thermionic", tip_radius=7e-4, single_preconditioner=False, rtol=1e-8)  # each side below is only as exact as its own solves
     geo = setup(cfg)
     s, _ = advance(cfg, geo, initial(geo), 5)
     one = replace(cfg, single_preconditioner=True)
@@ -279,7 +279,7 @@ def test_single_precision_preconditioner_leaves_the_derivatives_as_in_double():
 
     def along_T(c):  # compiled: eager, the error is far smaller
         return float(jnp.vdot(jax.jit(jax.grad(sum_B2(c)))(s.T) * geo["gasmask"], s.T))
-    assert along_T(one) == pytest.approx(along_T(cfg), rel=1e-6)
+    assert along_T(one) == pytest.approx(along_T(cfg), rel=3e-8)
     assert "f32" in str(jax.make_jaxpr(sum_B2(one))(s.T))  # the solve itself is in single and shows: the next check is not empty
     forward, reverse = jax.linearize(sum_B2(one), s.T)[1], jax.vjp(sum_B2(one), s.T)[1]
     for jaxpr in (jax.make_jaxpr(forward)(s.T), jax.make_jaxpr(reverse)(jnp.ones(()))):
