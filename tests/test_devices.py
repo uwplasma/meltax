@@ -144,6 +144,25 @@ print("reverse, forward, differences", reverse, forward, fd, flush=True)
 assert abs(forward) > 1e-3 and abs(reverse - forward) <= 1e-8 * abs(forward) and abs(reverse - fd) <= 1e-4 * abs(fd)
 """
 
+SENSITIVITY = """
+from dataclasses import replace
+import jax, jax.numpy as jnp, numpy as np
+from meltax.arc import Arc, _place, advance, fields, initial, linearise, sensitivity, uniform
+
+assert len(jax.devices()) == 4
+one = Arc(edges=uniform((10, 10, 9), (0.012, 0.012, 0.009)), tips=((0.0, 0.0, 5e-3),), currents=(150.0,), em_every=2, rtol=1e-10)
+par = {"currents": jnp.asarray(one.currents)}
+geo, lin = linearise(one, par)
+s = advance(one, geo, initial(geo), 50)[0]  # not steady yet: only the two device counts are compared, the value means nothing
+
+def volts(c, g, s):
+    return fields(c, g, s.T, s.phi)["volts"]
+
+x, y = (float(sensitivity(c, geo, lin, _place(c, s), volts, par, rtol=1e-2)[0]["currents"][0]) for c in (one, replace(one, devices=4)))
+print("one device, four devices", x, y, flush=True)
+assert np.isfinite([x, y]).all() and abs(x) > 1e-3 and abs(x - y) <= 1e-9 * abs(x)
+"""
+
 COMMITTED = """
 import tempfile
 from dataclasses import replace
@@ -247,6 +266,10 @@ def test_split_arc_over_a_pool_on_one_device_matches_one_device():
 def test_split_case_with_the_near_cathode_layer_matches_one_device_and_its_derivatives_agree():
     """Reverse mode through the layer on 4 devices: against one device, forward mode and finite differences."""
     on_four_devices(SHEATH)
+
+
+def test_sensitivity_of_a_split_state_matches_one_device():
+    on_four_devices(SENSITIVITY)
 
 
 @pytest.mark.slow
