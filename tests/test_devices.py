@@ -17,7 +17,7 @@ CODE = """
 import time
 from dataclasses import replace
 import jax, jax.numpy as jnp, numpy as np
-from meltax.arc import Arc, advance, fields, initial, linearise, setup, sweep, uniform, window_gradient
+from meltax.arc import Arc, advance, diagnostics, fields, initial, linearise, setup, sweep, uniform, window_gradient
 
 from meltax import config
 from meltax import coupled, pool
@@ -62,10 +62,23 @@ for x, y in zip(*out):
 
 # an arc on 4 devices over a pool on one
 melt = pool.Pool(12e-3, 4e-3, pool.electrodes(4e-3, n=1, gap=5e-3), lambda t: jnp.ones(1), n=8, flow=False, film=None)
-arc = Arc(edges=uniform((10, 10, 9), (0.012, 0.012, 0.009)), tips=((0.0, 0.0, 5e-3),), currents=(150.0,), em_every=2, rtol=1e-10)
-(_, _, x, _), (_, _, y, _) = (coupled.run(c, melt, t_end=0.02, exchange_every=0.01, arc_updates=4, samples=2, log=None)
+arc = Arc(edges=uniform((10, 10, 9), (0.012, 0.012, 0.009)), tips=((0.0, 0.0, 5e-3),), currents=(150.0,), em_every=2, rtol=1e-10,
+          cathode="thermionic", tip_radius=1e-3, t_rod=2500.0)  # diagnostics() itself reads the anode temperature only with such a cathode
+(_, _, x, _), (a, g, y, _) = (coupled.run(c, melt, t_end=0.02, exchange_every=0.01, arc_updates=4, samples=2, log=None)
                               for c in (arc, replace(arc, devices=4)))
 assert close(x["h"], y["h"]) and len(y["h"].devices()) == 1
+host = lambda tree: jax.tree.map(lambda v: jnp.asarray(np.asarray(v)) if isinstance(v, jax.Array) else v, tree)
+
+def maps_and_numbers(c, g, s):
+    f, n = diagnostics(c, g, s)
+    power = {"power": np.array([n.pop(k) for k in sorted(n) if k.startswith("power_") and k != "power_residual"])}
+    for k in ("power_residual", "mass_residual", "electrodes"):  # rounding; on a centred arc so are the sideways entries per electrode
+        n.pop(k)
+    return f | n | power
+x, y = maps_and_numbers(arc, host(g), host(a)), maps_and_numbers(replace(arc, devices=4), g, a)  # the anode temperature lies on one device, the arc on 4
+assert set(x) == set(y) and "volts" in x
+for k in x:
+    assert close(x[k], y[k]), k
 
 for n in (0, 5):  # also when `devices` is changed after setup
     try:
@@ -79,7 +92,7 @@ for n in (0, 5):  # also when `devices` is changed after setup
 SHEATH = """
 from dataclasses import replace
 import jax, jax.numpy as jnp, numpy as np
-from meltax.arc import Arc, _place, advance, block, initial, linearise, uniform, window_gradient, with_par
+from meltax.arc import Arc, _place, block, initial, linearise, uniform, window_gradient, with_par
 
 assert len(jax.devices()) == 4
 one = Arc(edges=uniform((18, 16, 12), (0.018, 0.016, 0.012)), tips=((0.0, 0.0, 5e-3),), currents=(100.0,), cathode="thermionic", sheath=True, tip_radius=1e-3,
@@ -90,30 +103,30 @@ geo, lin = linearise(one, par)
 def mean(c, g, s):
     return jnp.sum(s.T * g["gasmask"]) / jnp.sum(g["gasmask"])
 
+def march(c):
+    # From the cold start, 6 updates, all of them differentiated: the slope is that of this march, not of a settled arc.
+    # Current and its tangent to (gas mean of T after 6 updates from the start, its derivative, the state), compiled for c.devices.
+    g0, l0, s0 = _place(c, (geo, lin, initial(geo)))
+    def window(p):
+        cp, g = with_par(c, g0, l0, p)
+        s = jax.lax.scan(lambda s, _: (block(cp, g, s), None), s0, None, length=6)[0]
+        return mean(c, g, s), s
+    at = lambda i: _place(c, {"currents": jnp.asarray([i])})
+    run = jax.jit(lambda p, t: jax.jvp(window, (p,), (t,), has_aux=True)).lower(at(100.0), at(1.0)).compile()
+    return run, lambda i: run(at(i), at(1.0))
+
+(_, single), (compiled, split) = march(one), march(four)
+assert "all-to-all" in compiled.as_text()  # it is split
 out = []
-for c in (one, four):
-    s, mon = advance(c, geo, initial(geo), 4)
-    grad = window_gradient(c, geo, lin, s, mean, par, 2)[1]["currents"]
-    out.append(dict(T=s.T, u=s.u, F0=s.F[0], F1=s.F[1], F2=s.F[2], p=s.p * geo["gasmask"], phi=s.phi, grad=grad, volts=mon["volts"], sheath=mon["sheath_0"]))
+for v, d, s in (single(100.0), split(100.0)):
+    out.append(dict(value=v, forward=d, T=s.T, u=s.u, F0=s.F[0], F1=s.F[1], F2=s.F[2], p=s.p * geo["gasmask"], phi=s.phi))
 for k in out[0]:
     x, y = (np.asarray(o[k]) for o in out)
     print("split against one device", k, float(np.abs(x - y).max() / np.abs(x).max()), flush=True)
-for k in out[0]:
-    x, y = (np.asarray(o[k]) for o in out)
     assert np.isfinite(x).all() and np.allclose(x, y, rtol=0, atol=1e-9 * float(np.abs(x).max())), k
-
-# the derivative of the split march itself: reverse, forward, and central differences of the same compiled march
-g4, l4, s4 = _place(four, (geo, lin, s))
-
-def window(p):
-    c, g = with_par(four, g4, l4, p)
-    return mean(c, g, jax.lax.scan(lambda s, _: (block(c, g, s), None), s4, None, length=2)[0])
-at = lambda i: _place(four, {"currents": jnp.asarray([i])})
-march = jax.jit(lambda p, t: jax.jvp(window, (p,), (t,))).lower(at(100.0), at(1.0)).compile()
-assert "all-to-all" in march.as_text()  # it is split
-forward = float(march(at(100.0), at(1.0))[1])
-fd = float(march(at(100.0 + 1e-3), at(1.0))[0] - march(at(100.0 - 1e-3), at(1.0))[0]) / 2e-3
-reverse = float(out[1]["grad"][0])
+forward = float(out[1]["forward"])
+fd = float(split(100.0 + 1e-3)[0] - split(100.0 - 1e-3)[0]) / 2e-3
+reverse = float(window_gradient(four, geo, lin, initial(geo), mean, par, 6)[1]["currents"][0])
 print("reverse, forward, differences", reverse, forward, fd, flush=True)
 assert abs(forward) > 1e-3 and abs(reverse - forward) <= 1e-8 * abs(forward) and abs(reverse - fd) <= 1e-4 * abs(fd)
 """
@@ -145,9 +158,13 @@ def restart(c, g, s, e):
     A.save_restart(tmp / f"{c.devices}.npz", s, [h], [])
     return A.advance(c, g, A.load_restart(tmp / f"{c.devices}.npz")[0], 1)[0]._replace(p=0.0)
 
+def exchange(c, g, s, e=None):
+    a, r, anode_T = C.exchange(c, g, ex, melt, s, jax.device_put(melt.init(1500.0), first), 1e-3, 20, arc_updates=1, samples=1)
+    return a._replace(p=0.0), r["h"], anode_T
+
 def gradient(c, g, s, e):
     def heat(x):
-        a, r, anode_T = C.exchange(c, dict(g, anode_T=x * g["anode_T"]), ex, melt, s, jax.device_put(melt.init(1500.0), first), 1e-3, 20, arc_updates=1, samples=1)
+        a, _, anode_T = exchange(c, dict(g, anode_T=x * g["anode_T"]), s)
         return jnp.mean(anode_T) + jnp.mean(a.T)
     return jax.jit(jax.grad(heat))(1.0)  # inside jit: outside, JAX lays the slabs out itself and refuses 10 cells on 4 devices
 
@@ -167,14 +184,14 @@ calls = dict(
     diagnostics=diagnostics,
     step=lambda c, g, s, e: A.step(c, g, s, e)[0]._replace(p=0.0),  # the pressure inside the rods is not defined
     block=lambda c, g, s, e: A.block(c, g, s)._replace(p=0.0),
-    arc_maps=lambda c, g, s, e: C.arc_maps(c, g, s), restart=restart, gradient=gradient, run_case=run_case)
+    arc_maps=lambda c, g, s, e: C.arc_maps(c, g, s), exchange=exchange, restart=restart, gradient=gradient, run_case=run_case)
 
 def apart(x, y):  # np.max, not max: a NaN in any leaf, on one side or on both, has to come through
     return float(np.max([np.abs(np.asarray(a) - np.asarray(b)).max() / np.maximum(np.abs(np.asarray(a)).max(), 1e-300) for a, b in zip(x, y, strict=True)]))
 assert apart([1.0, 2.0], [1.0, 2.0]) == 0 and np.isnan(apart([1.0, np.nan], [1.0, 2.0])) and np.isnan(apart([1.0, np.nan], [1.0, np.nan]))
 
 bad = []
-for name in list(calls)[:8] if FAST else list(calls)[8:]:
+for name in calls:
     try:
         x, y = (jax.tree.leaves(calls[name](*case, e)) for case, e in zip(cases, em))
         off = apart(x, y)
@@ -216,7 +233,7 @@ def test_split_case_with_the_near_cathode_layer_matches_one_device_and_its_deriv
     on_four_devices(SHEATH)
 
 
-@pytest.mark.parametrize("fast", [True, pytest.param(False, marks=pytest.mark.slow)])
-def test_functions_of_a_split_state_take_an_anode_temperature_on_one_device(fast):
+@pytest.mark.slow
+def test_functions_of_a_split_state_take_an_anode_temperature_on_one_device():
     """coupled.run() leaves the arc's state on all devices and the anode temperature on the pool's one."""
-    on_four_devices(f"FAST = {fast}\n" + COMMITTED, timeout=1200)
+    on_four_devices(COMMITTED, timeout=1200)
