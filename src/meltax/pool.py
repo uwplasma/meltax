@@ -727,7 +727,7 @@ class Pool:
         gains at most this radiation from the lid. Both need an arc flux of at least 0 and evaporation that rises with Ts. The
         upper end is capped at T_boil + 500 K. The derivative is that of the implicit function theorem with the true slope dr
         of the residual, about 0.98 in the melting range of a 12-cell furnace button and at least 1 elsewhere. A thicker or
-        less conducting top cell lowers dr there; the ten steps then converge slowly, and the derivative is nan for dr <= 0.5
+        less conducting top cell lowers dr there; Newton then converges slowly, and the derivative is nan for dr <= 0.5
         (``_divide``). A face at the upper limit does not meet the balance: its temperature is that constant and its derivative
         is zero. Where a face reaches or leaves the limit only one-sided derivatives exist. ``diagnose`` reports the relative
         residual, ``at_limit`` the faces and the heat concerned.
@@ -743,17 +743,21 @@ class Pool:
         lo = jnp.maximum(lo, jnp.minimum(top, 100.0))  # a physical temperature: at 100 K the walls are warmer and nothing evaporates
         hi = jnp.maximum(jnp.minimum(top + (arc - jnp.minimum(grey, 0.0)) * c, M.T_BOIL + 500.0), top)  # residual >= 0 before the cap
 
-        def newton(i, b):  # kept inside the bracket
-            x, lo, hi = b
+        def newton(b):  # kept inside the bracket
+            i, x, lo, hi, _ = b
             r, dr = jax.jvp(res, (x,), (jnp.ones_like(x),))
             lo, hi = jnp.where(r < 0, x, lo), jnp.where(r < 0, hi, x)
             n = x - r / jnp.maximum(dr, 1.0)
-            return jnp.clip(n, lo, hi), lo, hi
+            n = jnp.clip(n, lo, hi)
+            return i + 1, n, lo, hi, jnp.any((self.metal[..., -1] > 0) & (jnp.abs(n - x) > 1e-9 * x))
 
+        # after a step below 1e-9 of the temperature the next one is below rounding; where dr < 1 (the slope is held at 1) convergence
+        # is linear and for dr above 0.5 the root is good to about 1e-9 of the temperature
+        root = lambda x: jax.lax.while_loop(lambda b: b[4] & (b[0] < iterations), newton, (0, x, lo, hi, jnp.asarray(True)))[1:3]
         # value: the Newton root; derivatives: implicit function theorem. The face outside the metal is discarded below
         slope = lambda dr: jnp.where(self.metal[..., -1] > 0, dr, jnp.maximum(dr, 1.0))
         lo, hi = jax.lax.stop_gradient((lo, hi))
-        Ts, below = jax.lax.custom_root(res, hi, lambda _, x: jax.lax.fori_loop(0, iterations, newton, (x, lo, hi))[:2],
+        Ts, below = jax.lax.custom_root(res, hi, lambda _, x: root(x),
                                         lambda g, b: _divide(b, slope(g(jnp.ones_like(b)))), has_aux=True)
         # Newton starts at ``hi`` and raises its lower end to it if the residual is negative there. At the limit this means that
         # the balance has no root below: the face is at the limit, a constant and not a root (or at T_top, if hotter)
