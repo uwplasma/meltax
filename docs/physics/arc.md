@@ -194,6 +194,13 @@ for amps, (v, stopped) in zip(anode, sweep(volts, anode)):
 - If several cases of one shape fit on a device, give `sweep` batches and use `jax.vmap` inside `run`, as in
   `sweep(jax.jit(jax.vmap(f)), jnp.split(x, len(jax.local_devices())))`.
 
+## One case on several devices
+
+`Arc(devices=N)` runs one case on the first `N` of `jax.devices()`, cut in slabs along x. `N` need not divide the
+number of cells. In a coupled run the melt pool stays on one device. Results are whole arrays on every device of the
+case. Take derivatives inside `jax.jit`, as `window_gradient` does; outside it, JAX stops with an error if `N` does not
+divide the mesh. `sensitivity` takes such a case too, but computes on one device.
+
 ## API
 
 ```{eval-rst}
