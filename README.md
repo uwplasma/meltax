@@ -167,8 +167,9 @@ New physics comes with a test against an analytic or published result that runs 
 
 ## Citing
 
-Cite meltax with the metadata in [CITATION.cff](CITATION.cff), and cite the papers behind the cases and
-properties you use; each case file names its source.
+Cite meltax as UW Plasma group, University of Wisconsin-Madison, *meltax: arc and melt-pool simulation in JAX*,
+<https://github.com/uwplasma/meltax>. Also cite the papers behind the cases and properties you use; each case
+file names its source.
 
 ## Licence
 
